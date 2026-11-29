@@ -10,7 +10,13 @@ import {
 } from '../lib/core.mjs';
 import { available, chooseProvider, methodList } from '../lib/payments.mjs';
 
+const PURCHASES_DISABLED = true;
+
 const handle = async event => {
+  if (PURCHASES_DISABLED) {
+    return json(503, { error: 'All products are currently in development. Purchases are not available.' });
+  }
+
   if (event.httpMethod === 'GET') {
     return json(200, {
       ok: true,
