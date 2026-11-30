@@ -61,7 +61,7 @@ const has = k => get(k).length > 0;
 const rows = [];
 const add = (group, name, state, note = '') => rows.push({ group, name, state, note });
 
-const PLACEHOLDER = /your-domain|example\.com|strata\.sh\/?$|changeme|xxx/i;
+const PLACEHOLDER = /your-domain|example\.com|changeme|xxx/i;
 const masked = v => (v.length <= 8 ? '*'.repeat(v.length) : `${v.slice(0, 3)}…${v.slice(-2)} (${v.length})`);
 
 // ---- payments: at least one complete provider --------------------------
