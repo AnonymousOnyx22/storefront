@@ -22,6 +22,7 @@
 <script>document.documentElement.className='js';try{if(localStorage.getItem('slate:still')==='1')document.documentElement.classList.add('still')}catch(e){}</script>
 </head>
 <body>
+<a class="skip" href="#main">skip to content</a>
 <canvas id="field" aria-hidden="true"></canvas>
 
 <div class="topbar">
@@ -32,9 +33,6 @@
     <span class="tb-sep">/</span>
     <span>24/7 support</span>
     <span class="tb-right">
-      <a href="reviews.html">reviews</a>
-      <a href="status.html">status</a>
-      <span class="tb-sep">|</span>
       <span class="d">existing user?</span>
       <a href="login.html">sign in</a>
       <a class="tb-cta" href="checkout.html">buy a key</a>
@@ -57,23 +55,21 @@
       <li><a href="index.html">~/</a></li>
       <li><a href="products.html" aria-current="page">products</a></li>
       <li><a href="games.html">games</a></li>
-      <li><a href="pricing.html">pricing</a></li>
       <li><a href="status.html">status</a></li>
+      <li><a href="reviews.html">reviews</a></li>
       <li><a href="guide.html">install</a></li>
       <li><a href="help.html">help</a></li>
       <li><a href="login.html">my key</a></li>
     </ul>
     <button class="kbd motion" data-motion aria-pressed="false">&#9632; stop animations</button>
-    <button class="kbd" data-pal aria-label="Open command palette"><b>/</b> jump</button>
     <button class="kbd menu-btn" aria-expanded="false" aria-controls="mmenu">[menu]</button>
   </nav>
 </header>
-<div class="mmenu" id="mmenu">
+<div class="mmenu" id="mmenu" role="dialog" aria-label="Navigation menu">
   <button class="kbd close">[close]</button>
   <a href="index.html"><span class="d">cd</span> ~/</a>
   <a href="products.html"><span class="d">cd</span> ~/products</a>
   <a href="games.html"><span class="d">cd</span> ~/games</a>
-  <a href="pricing.html"><span class="d">cd</span> ~/pricing</a>
   <a href="status.html"><span class="d">cd</span> ~/status</a>
   <a href="guide.html"><span class="d">cd</span> ~/install</a>
   <a href="help.html"><span class="d">cd</span> ~/help</a>
@@ -83,16 +79,24 @@
   <a href="terms.html"><span class="d">cd</span> ~/terms</a>
 </div>
 
-<main>
+<main id="main">
   <section class="wrap" style="padding-top:48px;padding-bottom:24px">
     <h1 class="prompt-head" data-reveal data-scramble>$ Slate / Products</h1>
-    <p class="sub" data-reveal>Everything we ship. Each product is standalone with its own key and subscription.</p>
+    <p class="sub" data-reveal>Everything we ship and everything we are building. Each product is standalone with its own key.</p>
   </section>
 
   <section class="wrap" style="padding-bottom:64px">
-    <div class="prod-grid" data-rise>
+    <nav class="cat-tabs" aria-label="Product categories">
+      <button class="cat-tab active" data-cat="all">all</button>
+      <button class="cat-tab" data-cat="spoofer">HWID spoofer</button>
+      <button class="cat-tab" data-cat="rust">Rust</button>
+      <button class="cat-tab" data-cat="eac">EAC tools</button>
+      <button class="cat-tab" data-cat="soon">coming soon</button>
+    </nav>
 
-      <a href="index.html" class="prod-card">
+    <div class="prod-grid" id="prodGrid" data-rise>
+
+      <a href="checkout.html" class="prod-card" data-cats="spoofer eac">
         <div class="prod-status"><span class="badge">available</span></div>
         <h2>Onyx</h2>
         <p class="prod-type">HWID spoofer</p>
@@ -109,7 +113,7 @@
         </div>
       </a>
 
-      <a href="basalt.html" class="prod-card prod-dev">
+      <a href="basalt.html" class="prod-card prod-dev" data-cats="rust eac soon">
         <div class="prod-status"><span class="badge">in development</span></div>
         <h2>Basalt</h2>
         <p class="prod-type">Rust external</p>
@@ -125,7 +129,7 @@
         </div>
       </a>
 
-      <a href="obsidian.html" class="prod-card prod-dev">
+      <a href="obsidian.html" class="prod-card prod-dev" data-cats="rust eac soon">
         <div class="prod-status"><span class="badge">in development</span></div>
         <h2>Obsidian</h2>
         <p class="prod-type">Rust internal</p>
@@ -137,20 +141,63 @@
           <li>aimbot, weapon mods, movement hacks</li>
         </ul>
         <div class="prod-price">
-          <span><b>TBD</b></span>
           <span class="btn ghost disabled" style="padding:4px 14px;font-size:13px">in development</span>
         </div>
       </a>
 
+      <div class="prod-card prod-dev" data-cats="eac soon">
+        <div class="prod-status"><span class="badge">planned</span></div>
+        <h2>Granite</h2>
+        <p class="prod-type">Fortnite external</p>
+        <p class="prod-desc">External Fortnite tool. ESP, softaim, FOV circle, exploits. Capture-proof overlay, same driver stack as Basalt. Pairs with Onyx for a clean HWID on every session.</p>
+        <ul class="prod-features">
+          <li>EAC bypass via mapped driver</li>
+          <li>player and loot ESP</li>
+          <li>softaim with FOV control</li>
+          <li>capture-proof DX11 overlay</li>
+        </ul>
+        <div class="prod-price">
+          <span class="btn ghost disabled" style="padding:4px 14px;font-size:13px">planned</span>
+        </div>
+      </div>
+
+      <div class="prod-card prod-dev" data-cats="eac soon">
+        <div class="prod-status"><span class="badge">planned</span></div>
+        <h2>Pumice</h2>
+        <p class="prod-type">Apex Legends external</p>
+        <p class="prod-desc">External Apex Legends tool. Player ESP, glow, spectator warning, recoil control. Same external read pipeline, same overlay. Onyx keeps your HWID clean between matches.</p>
+        <ul class="prod-features">
+          <li>EAC bypass via mapped driver</li>
+          <li>player ESP, box and glow</li>
+          <li>recoil control</li>
+          <li>spectator count warning</li>
+        </ul>
+        <div class="prod-price">
+          <span class="btn ghost disabled" style="padding:4px 14px;font-size:13px">planned</span>
+        </div>
+      </div>
+
     </div>
+
+    <p class="prod-empty" id="prodEmpty" hidden>No products in this category yet.</p>
+  </section>
+
+  <section class="wrap" style="padding-bottom:64px">
+    <h2 class="prompt-head" data-reveal data-scramble>$ The pipeline</h2>
+    <p class="sub" data-reveal>Slate products work together. Onyx gives you a fresh identity, then the game-specific tool handles the rest.</p>
+    <ul class="blocks" data-rise>
+      <li><span class="d">01</span> <b>spoof first.</b> Onyx changes every hardware serial before you launch. One click, every anti-cheat.</li>
+      <li><span class="d">02</span> <b>play with an edge.</b> Basalt, Obsidian, Granite, Pumice. Each tool is built for one game, not a generic loader.</li>
+      <li><span class="d">03</span> <b>one account.</b> your email and key work across everything we ship. buy once, sign in anywhere.</li>
+    </ul>
   </section>
 
   <section class="wrap" style="padding-bottom:64px">
     <h2 class="prompt-head" data-reveal data-scramble>$ Why Slate</h2>
     <ul class="blocks" data-rise>
-      <li><span class="d">01</span> <b>one account, all products.</b> your email and key work across everything we ship. buy once, sign in anywhere.</li>
-      <li><span class="d">02</span> <b>instant delivery.</b> key by email in under a minute. no waiting, no manual review.</li>
-      <li><span class="d">03</span> <b>real support.</b> discord tickets answered by a person, usually same day. not a bot, not a form that goes nowhere.</li>
+      <li><span class="d">01</span> <b>instant delivery.</b> key by email in under a minute. no waiting, no manual review.</li>
+      <li><span class="d">02</span> <b>real support.</b> <a href="https://discord.gg/GGMAPD3dv" target="_blank" rel="noopener">discord</a> tickets answered by a person, usually same day. not a bot, not a form that goes nowhere.</li>
+      <li><span class="d">03</span> <b>shared driver stack.</b> every game tool uses the same kernel pipeline. one update hardens them all.</li>
     </ul>
   </section>
 </main>
@@ -164,11 +211,9 @@
     <nav class="foot-col" aria-label="Store">
       <p>store</p>
       <a href="products.html">products</a>
-      <a href="pricing.html">pricing</a>
       <a href="checkout.html">buy a key</a>
       <a href="games.html">supported games</a>
       <a href="status.html">status</a>
-      <a href="reviews.html">reviews</a>
     </nav>
     <nav class="foot-col" aria-label="Support">
       <p>support</p>
@@ -176,6 +221,7 @@
       <a href="help.html">help &amp; faq</a>
       <a href="help.html#refunds">refunds</a>
       <a href="help.html#contact">contact</a>
+      <a href="https://discord.gg/GGMAPD3dv" target="_blank" rel="noopener">discord</a>
       <a href="terms.html">terms</a>
       <a href="privacy.html">privacy</a>
     </nav>
@@ -183,7 +229,7 @@
       <p>account</p>
       <a href="login.html">my key</a>
       <a href="checkout.html">buy a key</a>
-      <a href="help.html#refunds">resend key</a>
+      <a href="help.html#resend">resend key</a>
       <a href="help.html#contact">open a ticket</a>
     </nav>
   </div>

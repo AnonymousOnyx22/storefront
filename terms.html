@@ -22,6 +22,7 @@
 <script>document.documentElement.className='js';try{if(localStorage.getItem('slate:still')==='1')document.documentElement.classList.add('still')}catch(e){}</script>
 </head>
 <body>
+<a class="skip" href="#main">skip to content</a>
 <canvas id="field" aria-hidden="true"></canvas>
 
 <div class="topbar">
@@ -32,9 +33,6 @@
     <span class="tb-sep">/</span>
     <span>24/7 support</span>
     <span class="tb-right">
-      <a href="reviews.html">reviews</a>
-      <a href="status.html">status</a>
-      <span class="tb-sep">|</span>
       <span class="d">existing user?</span>
       <a href="login.html">sign in</a>
       <a class="tb-cta" href="checkout.html">buy a key</a>
@@ -57,23 +55,21 @@
       <li><a href="index.html">~/</a></li>
       <li><a href="products.html">products</a></li>
       <li><a href="games.html">games</a></li>
-      <li><a href="pricing.html">pricing</a></li>
       <li><a href="status.html">status</a></li>
+      <li><a href="reviews.html">reviews</a></li>
       <li><a href="guide.html">install</a></li>
       <li><a href="help.html">help</a></li>
       <li><a href="login.html">my key</a></li>
     </ul>
     <button class="kbd motion" data-motion aria-pressed="false">&#9632; stop animations</button>
-    <button class="kbd" data-pal aria-label="Open command palette"><b>/</b> jump</button>
     <button class="kbd menu-btn" aria-expanded="false" aria-controls="mmenu">[menu]</button>
   </nav>
 </header>
-<div class="mmenu" id="mmenu">
+<div class="mmenu" id="mmenu" role="dialog" aria-label="Navigation menu">
   <button class="kbd close">[close]</button>
   <a href="index.html"><span class="d">cd</span> ~/</a>
   <a href="products.html"><span class="d">cd</span> ~/products</a>
   <a href="games.html"><span class="d">cd</span> ~/games</a>
-  <a href="pricing.html"><span class="d">cd</span> ~/pricing</a>
   <a href="status.html"><span class="d">cd</span> ~/status</a>
   <a href="guide.html"><span class="d">cd</span> ~/install</a>
   <a href="help.html"><span class="d">cd</span> ~/help</a>
@@ -83,7 +79,7 @@
   <a href="terms.html"><span class="d">cd</span> ~/terms</a>
 </div>
 
-<main>
+<main id="main">
   <div class="page-head wrap">
 <pre aria-label="terms" data-load-scramble="900">████████╗███████╗██████╗ ███╗   ███╗███████╗
 ╚══██╔══╝██╔════╝██╔══██╗████╗ ████║██╔════╝
@@ -123,8 +119,8 @@
     <p>We may suspend or cancel a key, without refund, if it is being shared or resold, if activation is being bypassed, or if it is being used to attack a service or a person. We will tell you why if we do it. Ordinary use, including changing identity repeatedly, is never a reason to suspend a key.</p>
 
     <h2 id="warranty">8. No warranty</h2>
-    <p>slate is provided <b>as is</b>. We do not warrant that it will work with any particular game, launcher or Windows build, or that a service will not change in a way that stops it working. Hardware identity is a moving target and no tool can promise otherwise.</p>
-    <p>Keep a backup of anything important before making system-level changes. onyx saves your original values and can restore them, but a backup is still a backup.</p>
+    <p>Slate is provided <b>as is</b>. We do not warrant that it will work with any particular game, launcher or Windows build, or that a service will not change in a way that stops it working. Hardware identity is a moving target and no tool can promise otherwise.</p>
+    <p>Keep a backup of anything important before making system-level changes. Onyx saves your original values and can restore them, but a backup is still a backup.</p>
 
     <h2 id="liability">9. Limit of liability</h2>
     <p>To the extent the law allows, our total liability to you is limited to what you paid for the key in the twelve months before the claim. We are not liable for lost data, lost accounts, lost time, or a ban applied by a third party service. Nothing here excludes liability for death, personal injury, or fraud.</p>
@@ -133,7 +129,7 @@
     <p>What we collect and why is set out in the <a href="privacy.html">privacy policy</a>, which forms part of this agreement.</p>
 
     <h2 id="law">11. Governing law</h2>
-    <p>This agreement is governed by the laws of the jurisdiction slate is registered in, without affecting your right as a consumer to bring a claim in your own country of residence.</p>
+    <p>This agreement is governed by the laws of the jurisdiction Slate is registered in, without affecting your right as a consumer to bring a claim in your own country of residence.</p>
 
     <h2 id="changes">12. Changes to these terms</h2>
     <p>We may update these terms. The date at the top changes when we do, and material changes are emailed to active customers before they take effect. The terms you agreed to at purchase continue to apply to that purchase.</p>
@@ -153,11 +149,9 @@
     </div>
     <nav class="foot-col" aria-label="Store">
       <p>store</p>
-      <a href="pricing.html">pricing</a>
       <a href="checkout.html">buy a key</a>
       <a href="games.html">supported games</a>
       <a href="status.html">status</a>
-      <a href="reviews.html">reviews</a>
       <a href="changelog.html">updates</a>
     </nav>
     <nav class="foot-col" aria-label="Support">
@@ -166,6 +160,7 @@
       <a href="help.html">help &amp; faq</a>
       <a href="help.html#refunds">refunds</a>
       <a href="help.html#contact">contact</a>
+      <a href="https://discord.gg/GGMAPD3dv" target="_blank" rel="noopener">discord</a>
       <a href="terms.html">terms</a>
       <a href="privacy.html">privacy</a>
     </nav>
@@ -173,7 +168,7 @@
       <p>account</p>
       <a href="login.html">my key</a>
       <a href="checkout.html">buy a key</a>
-      <a href="help.html#refunds">resend key</a>
+      <a href="help.html#resend">resend key</a>
       <a href="help.html#contact">open a ticket</a>
     </nav>
   </div>

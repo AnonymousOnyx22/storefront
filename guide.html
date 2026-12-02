@@ -22,6 +22,7 @@
 <script>document.documentElement.className='js';try{if(localStorage.getItem('slate:still')==='1')document.documentElement.classList.add('still')}catch(e){}</script>
 </head>
 <body>
+<a class="skip" href="#main">skip to content</a>
 <canvas id="field" aria-hidden="true"></canvas>
 
 <div class="topbar">
@@ -32,9 +33,6 @@
     <span class="tb-sep">/</span>
     <span>24/7 support</span>
     <span class="tb-right">
-      <a href="reviews.html">reviews</a>
-      <a href="status.html">status</a>
-      <span class="tb-sep">|</span>
       <span class="d">existing user?</span>
       <a href="login.html">sign in</a>
       <a class="tb-cta" href="checkout.html">buy a key</a>
@@ -57,23 +55,21 @@
       <li><a href="index.html">~/</a></li>
       <li><a href="products.html">products</a></li>
       <li><a href="games.html">games</a></li>
-      <li><a href="pricing.html">pricing</a></li>
       <li><a href="status.html">status</a></li>
+      <li><a href="reviews.html">reviews</a></li>
       <li><a href="guide.html" aria-current="page">install</a></li>
       <li><a href="help.html">help</a></li>
       <li><a href="login.html">my key</a></li>
     </ul>
     <button class="kbd motion" data-motion aria-pressed="false">&#9632; stop animations</button>
-    <button class="kbd" data-pal aria-label="Open command palette"><b>/</b> jump</button>
     <button class="kbd menu-btn" aria-expanded="false" aria-controls="mmenu">[menu]</button>
   </nav>
 </header>
-<div class="mmenu" id="mmenu">
+<div class="mmenu" id="mmenu" role="dialog" aria-label="Navigation menu">
   <button class="kbd close">[close]</button>
   <a href="index.html"><span class="d">cd</span> ~/</a>
   <a href="products.html"><span class="d">cd</span> ~/products</a>
   <a href="games.html"><span class="d">cd</span> ~/games</a>
-  <a href="pricing.html"><span class="d">cd</span> ~/pricing</a>
   <a href="status.html"><span class="d">cd</span> ~/status</a>
   <a href="guide.html"><span class="d">cd</span> ~/install</a>
   <a href="help.html"><span class="d">cd</span> ~/help</a>
@@ -83,8 +79,9 @@
   <a href="terms.html"><span class="d">cd</span> ~/terms</a>
 </div>
 
-<main>
+<main id="main">
   <div class="page-head wrap">
+    <h1 class="sr">Install Guide</h1>
 <pre aria-label="install" data-load-scramble="900"> ██╗███╗   ██╗███████╗████████╗ █████╗ ██╗     ██╗
  ██║████╗  ██║██╔════╝╚══██╔══╝██╔══██╗██║     ██║
  ██║██╔██╗ ██║███████╗   ██║   ███████║██║     ██║
@@ -114,7 +111,7 @@
         <span class="gnum">01</span>
         <div>
           <h2>Check your PC is supported</h2>
-          <p>Onyx runs on <b>Windows 10 or 11, 64-bit, on a UEFI machine</b>. That is nearly every PC built since 2012. It does not run on 32-bit Windows, Windows on ARM, or older machines that still boot in legacy BIOS mode.</p>
+          <p>Onyx runs on <b>Windows 10 or 11, 64-bit, Intel or AMD, UEFI boot</b>. That is nearly every PC built since 2012. It does not run on 32-bit Windows, Windows on ARM, or older machines that still boot in legacy BIOS mode.</p>
           <p>Not sure? Press <b>Win + R</b>, type <b>msinfo32</b> and press enter. Look at <b>System Type</b> and <b>BIOS Mode</b>. You want <b>x64-based PC</b> and <b>UEFI</b>.</p>
           <p>You will need administrator rights on the PC, the same permission you need to install any program. If it is a work or school machine, ask before installing.</p>
           <div class="pc-check" id="pc">
@@ -125,7 +122,7 @@
             </div>
             <div class="pc-bar" id="pcBar" hidden aria-hidden="true"><i></i></div>
             <div class="pc-rows" id="pcOut"></div>
-            <div class="pc-verdict" id="pcVerdict">Not checked yet. Press <b>check my pc</b> - it reads what this browser already knows, installs nothing and sends nothing.</div>
+            <div class="pc-verdict" id="pcVerdict">Not checked yet. Press <b>check my pc</b>. It reads what your browser already knows: OS, CPU, RAM, GPU. Nothing is installed or sent. The installer confirms UEFI boot mode separately.</div>
           </div>
         </div>
       </li>
@@ -134,7 +131,7 @@
         <span class="gnum">02</span>
         <div>
           <h2>Buy a key</h2>
-          <p>Pick a tier on the <a href="pricing.html">pricing page</a> and enter your email at checkout. The key is emailed to that address, usually within a minute. Nothing appears on screen, so check your spam folder if it has not arrived after five minutes.</p>
+          <p>Pick a tier on the <a href="checkout.html">checkout page</a> and enter your email. The key is emailed to that address, usually within a minute. Nothing appears on screen, so check your spam folder if it has not arrived after five minutes.</p>
           <p>That email plus the key is your account. There is no password to create or forget. Keep the email. You will need it if you ever sign in on a different PC or ask for a reset.</p>
           <div class="code"><pre>subject   your Onyx key
 
@@ -228,11 +225,9 @@
     </div>
     <nav class="foot-col" aria-label="Store">
       <p>store</p>
-      <a href="pricing.html">pricing</a>
       <a href="checkout.html">buy a key</a>
       <a href="games.html">supported games</a>
       <a href="status.html">status</a>
-      <a href="reviews.html">reviews</a>
       <a href="changelog.html">updates</a>
     </nav>
     <nav class="foot-col" aria-label="Support">
@@ -241,6 +236,7 @@
       <a href="help.html">help &amp; faq</a>
       <a href="help.html#refunds">refunds</a>
       <a href="help.html#contact">contact</a>
+      <a href="https://discord.gg/GGMAPD3dv" target="_blank" rel="noopener">discord</a>
       <a href="terms.html">terms</a>
       <a href="privacy.html">privacy</a>
     </nav>
@@ -248,7 +244,7 @@
       <p>account</p>
       <a href="login.html">my key</a>
       <a href="checkout.html">buy a key</a>
-      <a href="help.html#refunds">resend key</a>
+      <a href="help.html#resend">resend key</a>
       <a href="help.html#contact">open a ticket</a>
     </nav>
   </div>

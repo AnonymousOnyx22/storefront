@@ -10,7 +10,7 @@ import {
 } from '../lib/core.mjs';
 import { available, chooseProvider, methodList } from '../lib/payments.mjs';
 
-const PURCHASES_DISABLED = true;
+const PURCHASES_DISABLED = false;
 
 const handle = async event => {
   if (PURCHASES_DISABLED) {
@@ -48,7 +48,7 @@ const handle = async event => {
       return json(200, { ok: true, url: session.url, provider: provider.id, ref: session.id });
     } catch (e) {
       console.error('slate checkout:', provider.id, e && e.message);
-      return json(502, { error: 'payment_failed', provider: provider.id, detail: String(e && e.message || e) });
+      return json(502, { error: 'payment_failed', provider: provider.id });
     }
   }
 

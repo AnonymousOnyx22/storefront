@@ -22,6 +22,7 @@
 <script>document.documentElement.className='js';try{if(localStorage.getItem('slate:still')==='1')document.documentElement.classList.add('still')}catch(e){}</script>
 </head>
 <body>
+<a class="skip" href="#main">skip to content</a>
 <canvas id="field" aria-hidden="true"></canvas>
 
 <div class="topbar">
@@ -32,9 +33,6 @@
     <span class="tb-sep">/</span>
     <span>24/7 support</span>
     <span class="tb-right">
-      <a href="reviews.html">reviews</a>
-      <a href="status.html">status</a>
-      <span class="tb-sep">|</span>
       <span class="d">existing user?</span>
       <a href="login.html">sign in</a>
       <a class="tb-cta" href="checkout.html">buy a key</a>
@@ -57,23 +55,21 @@
       <li><a href="index.html">~/</a></li>
       <li><a href="products.html">products</a></li>
       <li><a href="games.html">games</a></li>
-      <li><a href="pricing.html">pricing</a></li>
       <li><a href="status.html">status</a></li>
+      <li><a href="reviews.html">reviews</a></li>
       <li><a href="guide.html">install</a></li>
       <li><a href="help.html">help</a></li>
       <li><a href="login.html">my key</a></li>
     </ul>
     <button class="kbd motion" data-motion aria-pressed="false">&#9632; stop animations</button>
-    <button class="kbd" data-pal aria-label="Open command palette"><b>/</b> jump</button>
     <button class="kbd menu-btn" aria-expanded="false" aria-controls="mmenu">[menu]</button>
   </nav>
 </header>
-<div class="mmenu" id="mmenu">
+<div class="mmenu" id="mmenu" role="dialog" aria-label="Navigation menu">
   <button class="kbd close">[close]</button>
   <a href="index.html"><span class="d">cd</span> ~/</a>
   <a href="products.html"><span class="d">cd</span> ~/products</a>
   <a href="games.html"><span class="d">cd</span> ~/games</a>
-  <a href="pricing.html"><span class="d">cd</span> ~/pricing</a>
   <a href="status.html"><span class="d">cd</span> ~/status</a>
   <a href="guide.html"><span class="d">cd</span> ~/install</a>
   <a href="help.html"><span class="d">cd</span> ~/help</a>
@@ -83,9 +79,9 @@
   <a href="terms.html"><span class="d">cd</span> ~/terms</a>
 </div>
 
-<main>
+<main id="main">
   <section class="hero wrap">
-<pre class="logo" id="logo" aria-label="basalt" data-load-scramble="1100">██████╗  █████╗ ███████╗ █████╗ ██╗  ████████╗
+<pre class="logo" id="logo" aria-label="Basalt" data-load-scramble="1100">██████╗  █████╗ ███████╗ █████╗ ██╗  ████████╗
 ██╔══██╗██╔══██╗██╔════╝██╔══██╗██║  ╚══██╔══╝
 ██████╔╝███████║███████╗███████║██║     ██║
 ██╔══██╗██╔══██║╚════██║██╔══██║██║     ██║
@@ -95,7 +91,7 @@
     <div class="hero-row">
       <div data-rise>
         <h1 class="h1">See everything.<br>Hit everything.</h1>
-        <p class="subhead">basalt reads Rust from outside and renders ESP, aimbot and movement features on a capture-excluded overlay. Nothing is injected into the game.<br><span class="dim">external read via mapped driver &middot; DX11 overlay &middot; no injection</span></p>
+        <p class="subhead">Basalt reads Rust from outside and renders ESP, aimbot and movement features on a capture-excluded overlay. Nothing is injected into the game.<br><span class="dim">external read via mapped driver &middot; DX11 overlay &middot; no injection</span></p>
         <div class="badge-row">
           <span class="badge">in development</span>
           <span class="badge">external only</span>
@@ -113,15 +109,15 @@
     </div>
 
     <ul class="blocks" data-rise>
-      <li><span class="d">//</span> <b>external read.</b> basalt reads game memory through a mapped driver. no handle on the game process, no DLL injection.</li>
+      <li><span class="d">//</span> <b>external read.</b> Basalt reads game memory through a mapped driver. no handle on the game process, no DLL injection.</li>
       <li><span class="d">//</span> <b>invisible overlay.</b> DX11 window with WDA_EXCLUDEFROMCAPTURE. screen recordings, streams and screenshots see the game, not you.</li>
-      <li><span class="d">//</span> <b>one exe, no install.</b> run basalt.exe, open Rust, press INSERT. close it when done. settings save to INI.</li>
+      <li><span class="d">//</span> <b>one exe, no install.</b> run basalt.exe, open Rust, press INSERT. close it when done. Settings save to INI.</li>
     </ul>
   </section>
 
   <section class="wrap" id="features" aria-labelledby="featTitle">
     <h2 class="prompt-head" id="featTitle" data-reveal data-scramble>$ features</h2>
-    <p class="sub" data-reveal>Everything basalt ships with. All features are toggleable and configurable from the in-game menu.</p>
+    <p class="sub" data-reveal>Everything Basalt ships with. All features are toggleable and configurable from the in-game menu.</p>
     <ul class="specs" data-rise>
       <li><span class="k">player ESP</span><span class="v">boxes, skeletons, health bars, names, distance, held item, flags. separate colours for visible/hidden, configurable render distance</span></li>
       <li><span class="k">NPC ESP</span><span class="v">scientists and animals with boxes, skeletons, names, distance. independent toggle and render distance</span></li>
@@ -191,18 +187,18 @@
     <h2 class="prompt-head" id="howTitle" data-reveal data-scramble>$ how it works</h2>
     <p class="sub" data-reveal>Five layers from driver to screen. Nothing touches the game process.</p>
     <ul class="blocks" data-rise>
-      <li><span class="d">01</span> <b>external read.</b> basalt reads game memory through a mapped driver via DeviceIoControl. no handle on the game process, no DLL injection, no hooks inside Rust.</li>
+      <li><span class="d">01</span> <b>external read.</b> Basalt reads game memory through a mapped driver via DeviceIoControl. no handle on the game process, no DLL injection, no hooks inside Rust.</li>
       <li><span class="d">02</span> <b>offset resolution.</b> after each Rust update, offsets are re-derived from an Il2CppDumper pass and pushed. the client loads them from config on start, with compiled fallbacks.</li>
       <li><span class="d">03</span> <b>capture-proof overlay.</b> a DX11 window composited with DirectComposition and WDA_EXCLUDEFROMCAPTURE. per-pixel alpha transparency. screen recordings, streams and screenshots see the game, not the overlay.</li>
-      <li><span class="d">04</span> <b>silent aim.</b> no mouse movement. basalt computes the direction to the target bone and rewrites the shot vector before the server sees it. the anti-cheat sees a normal shot.</li>
-      <li><span class="d">05</span> <b>one exe, no install.</b> run basalt.exe, open Rust, press INSERT. close it when you are done. settings save to an INI beside the exe.</li>
+      <li><span class="d">04</span> <b>silent aim.</b> no mouse movement. Basalt computes the direction to the target bone and rewrites the shot vector before the server sees it. the anti-cheat sees a normal shot.</li>
+      <li><span class="d">05</span> <b>one exe, no install.</b> run basalt.exe, open Rust, press INSERT. close it when you are done. Settings save to an INI beside the exe.</li>
     </ul>
 
     <div class="bv-flow" data-rise>
       <div class="bv-title">architecture</div>
       <div class="bv-flow-row">
         <div class="bv-node">
-          <div class="bv-node-head">basalt.exe</div>
+          <div class="bv-node-head">Basalt.exe</div>
           <div class="bv-node-body">
             <span>resolve offsets</span>
             <span>entity cache</span>
@@ -291,16 +287,7 @@
         <li>instant email</li>
         <li class="tier-buy"><span class="btn ghost disabled">in development</span></li>
       </ul>
-      <ul class="tier">
-        <li class="tier-name">90 days</li>
-        <li class="tier-price">$89.99</li>
-        <li>1 PC</li>
-        <li>all features</li>
-        <li>all updates</li>
-        <li>instant email</li>
-        <li class="tier-buy"><span class="btn ghost disabled">in development</span></li>
-      </ul>
-      <ul class="tier">
+      <ul class="tier tier-perm">
         <li class="tier-name">permanent <span class="dim">// best value</span></li>
         <li class="tier-price">$149.99</li>
         <li>1 PC</li>
@@ -310,7 +297,7 @@
         <li class="tier-buy"><span class="btn ghost disabled">in development</span></li>
       </ul>
     </div>
-    <p class="note" data-rise style="margin-top:16px">basalt is in active development. join the discord for release announcements. <a href="products.html">all products &rarr;</a></p>
+    <p class="note" data-rise style="margin-top:16px">Basalt is in active development. <a href="https://discord.gg/GGMAPD3dv" target="_blank" rel="noopener">Join the Discord</a> for release announcements. <a href="products.html">all products &rarr;</a></p>
   </section>
 
   <section class="wrap" id="faq" aria-labelledby="faqTitle">
@@ -318,7 +305,7 @@
     <div class="faq" data-rise>
       <details open>
         <summary>When does it release?</summary>
-        <p>No fixed date. It ships when testing is done. Join the Discord for announcements.</p>
+        <p>No fixed date. It ships when testing is done. <a href="https://discord.gg/GGMAPD3dv" target="_blank" rel="noopener">Join the Discord</a> for announcements.</p>
       </details>
       <details>
         <summary>Is it detected?</summary>
@@ -330,11 +317,11 @@
       </details>
       <details>
         <summary>Can I use it with Onyx?</summary>
-        <p>Yes. Onyx changes your hardware identity, basalt provides in-game features. They are separate products with separate keys but designed to work together.</p>
+        <p>Yes. Onyx changes your hardware identity, Basalt provides in-game features. They are separate products with separate keys but designed to work together.</p>
       </details>
       <details>
         <summary>How much will it cost?</summary>
-        <p>Starts at $9.99 for a day pass. 7 days is $24.99, 30 days $44.99, 90 days $89.99, permanent $149.99.</p>
+        <p>Starts at $9.99 for a day pass. 7 days is $24.99, 30 days $44.99, permanent $149.99.</p>
       </details>
     </div>
   </section>
@@ -342,7 +329,8 @@
   <section class="wrap" style="padding-bottom:64px">
     <div class="cta" data-rise>
       <h2>Basalt is in development</h2>
-      <p class="sub">Onyx is available now. Basalt and Obsidian are coming soon.</p>
+      <p class="sub">While you wait, make sure your hardware is clean. Onyx changes every serial on your machine so you start each session fresh. If you have ever been banned, you need this before anything else.</p>
+      <div style="margin-top:16px"><a class="btn" href="index.html">get Onyx now</a></div>
     </div>
   </section>
 </main>
@@ -356,11 +344,9 @@
     <nav class="foot-col" aria-label="Store">
       <p>store</p>
       <a href="products.html">products</a>
-      <a href="pricing.html">pricing</a>
       <a href="checkout.html">buy a key</a>
       <a href="games.html">supported games</a>
       <a href="status.html">status</a>
-      <a href="reviews.html">reviews</a>
     </nav>
     <nav class="foot-col" aria-label="Support">
       <p>support</p>
@@ -368,6 +354,7 @@
       <a href="help.html">help &amp; faq</a>
       <a href="help.html#refunds">refunds</a>
       <a href="help.html#contact">contact</a>
+      <a href="https://discord.gg/GGMAPD3dv" target="_blank" rel="noopener">discord</a>
       <a href="terms.html">terms</a>
       <a href="privacy.html">privacy</a>
     </nav>
@@ -375,7 +362,7 @@
       <p>account</p>
       <a href="login.html">my key</a>
       <a href="checkout.html">buy a key</a>
-      <a href="help.html#refunds">resend key</a>
+      <a href="help.html#resend">resend key</a>
       <a href="help.html#contact">open a ticket</a>
     </nav>
   </div>

@@ -55,7 +55,7 @@ export default serve(async event => {
     online = cached.online;
   }
 
-  // null means "no figure right now" — widget off, discord unreachable, or a
+  // null means "no figure right now" - widget off, discord unreachable, or a
   // cold cache. the page keeps whatever it is already showing.
   return json(200, { online }, {
     'cache-control': online === null ? 'no-store' : 'public, max-age=60, stale-while-revalidate=300',

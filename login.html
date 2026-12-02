@@ -4,10 +4,15 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Slate - My Key</title>
-<meta name="description" content="sign in with your email and Onyx key. see your tier, expiry, bound machine and resets.">
+<meta name="description" content="Sign in with your email and Onyx key. See your tier, expiry, bound machine, resets, and resend your key.">
 <meta name="theme-color" content="#000000">
 <meta name="robots" content="noindex, nofollow">
 <link rel="canonical" href="https://useslate.net/login.html">
+<meta property="og:title" content="Slate - My Key">
+<meta property="og:description" content="Sign in with your email and key to manage your Onyx account.">
+<meta property="og:site_name" content="Slate">
+<meta property="og:image" content="https://useslate.net/assets/og.svg">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23000'/%3E%3Crect x='4' y='4' width='24' height='24' fill='none' stroke='%23fff' stroke-width='2'/%3E%3Crect x='8' y='8' width='7' height='7' fill='%23fff'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -16,6 +21,7 @@
 <script>document.documentElement.className='js';try{if(localStorage.getItem('slate:still')==='1')document.documentElement.classList.add('still')}catch(e){}</script>
 </head>
 <body>
+<a class="skip" href="#main">skip to content</a>
 <canvas id="field" aria-hidden="true"></canvas>
 
 <div class="topbar">
@@ -26,9 +32,6 @@
     <span class="tb-sep">/</span>
     <span>24/7 support</span>
     <span class="tb-right">
-      <a href="reviews.html">reviews</a>
-      <a href="status.html">status</a>
-      <span class="tb-sep">|</span>
       <span class="d">existing user?</span>
       <a href="login.html">sign in</a>
       <a class="tb-cta" href="checkout.html">buy a key</a>
@@ -51,23 +54,21 @@
       <li><a href="index.html">~/</a></li>
       <li><a href="products.html">products</a></li>
       <li><a href="games.html">games</a></li>
-      <li><a href="pricing.html">pricing</a></li>
       <li><a href="status.html">status</a></li>
+      <li><a href="reviews.html">reviews</a></li>
       <li><a href="guide.html">install</a></li>
       <li><a href="help.html">help</a></li>
       <li><a href="login.html" aria-current="page">my key</a></li>
     </ul>
     <button class="kbd motion" data-motion aria-pressed="false">&#9632; stop animations</button>
-    <button class="kbd" data-pal aria-label="Open command palette"><b>/</b> jump</button>
     <button class="kbd menu-btn" aria-expanded="false" aria-controls="mmenu">[menu]</button>
   </nav>
 </header>
-<div class="mmenu" id="mmenu">
+<div class="mmenu" id="mmenu" role="dialog" aria-label="Navigation menu">
   <button class="kbd close">[close]</button>
   <a href="index.html"><span class="d">cd</span> ~/</a>
   <a href="products.html"><span class="d">cd</span> ~/products</a>
   <a href="games.html"><span class="d">cd</span> ~/games</a>
-  <a href="pricing.html"><span class="d">cd</span> ~/pricing</a>
   <a href="status.html"><span class="d">cd</span> ~/status</a>
   <a href="guide.html"><span class="d">cd</span> ~/install</a>
   <a href="help.html"><span class="d">cd</span> ~/help</a>
@@ -77,7 +78,7 @@
   <a href="terms.html"><span class="d">cd</span> ~/terms</a>
 </div>
 
-<main class="wrap">
+<main id="main" class="wrap">
   <div class="auth">
     <div class="lockwrap">
       <pre class="obj" id="lock" data-obj="lock" aria-hidden="true"></pre>
@@ -120,11 +121,9 @@
     </div>
     <nav class="foot-col" aria-label="Store">
       <p>store</p>
-      <a href="pricing.html">pricing</a>
       <a href="checkout.html">buy a key</a>
       <a href="games.html">supported games</a>
       <a href="status.html">status</a>
-      <a href="reviews.html">reviews</a>
       <a href="changelog.html">updates</a>
     </nav>
     <nav class="foot-col" aria-label="Support">
@@ -133,6 +132,7 @@
       <a href="help.html">help &amp; faq</a>
       <a href="help.html#refunds">refunds</a>
       <a href="help.html#contact">contact</a>
+      <a href="https://discord.gg/GGMAPD3dv" target="_blank" rel="noopener">discord</a>
       <a href="terms.html">terms</a>
       <a href="privacy.html">privacy</a>
     </nav>
@@ -140,7 +140,7 @@
       <p>account</p>
       <a href="login.html">my key</a>
       <a href="checkout.html">buy a key</a>
-      <a href="help.html#refunds">resend key</a>
+      <a href="help.html#resend">resend key</a>
       <a href="help.html#contact">open a ticket</a>
     </nav>
   </div>

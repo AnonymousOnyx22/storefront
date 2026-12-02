@@ -58,7 +58,16 @@ export const serve = handler => async request => {
     body,
     isBase64Encoded: false,
   };
-  const result = await handler(event);
+  let result;
+  try {
+    result = await handler(event);
+  } catch (e) {
+    console.error('serve: unhandled', e);
+    return new Response(JSON.stringify({ error: 'internal' }), {
+      status: 500,
+      headers: { 'content-type': 'application/json; charset=utf-8' },
+    });
+  }
   if (result instanceof Response) return result;
   const { statusCode = 200, headers = {}, body: out = '', isBase64Encoded = false } = result || {};
   const payload = isBase64Encoded ? Buffer.from(out, 'base64') : out;
@@ -158,7 +167,7 @@ export async function notify(title, lines = [], level = 'info', fields = []) {
     const r = await fetch(hook, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ username: 'slate', embeds: [embed] }),
+      body: JSON.stringify({ username: 'Slate', embeds: [embed] }),
     });
     return { sent: r.ok, reason: r.ok ? null : `discord ${r.status}` };
   } catch (e) {
@@ -345,9 +354,10 @@ export function adminRow(acct) {
 
 /* ---------- admin auth: bearer token + totp ---------- */
 export function safeEq(a, b) {
-  const x = Buffer.from(String(a), 'utf8');
-  const y = Buffer.from(String(b), 'utf8');
-  return x.length === y.length && timingSafeEqual(x, y);
+  const key = randomBytes(32);
+  const x = createHmac('sha256', key).update(String(a)).digest();
+  const y = createHmac('sha256', key).update(String(b)).digest();
+  return timingSafeEqual(x, y);
 }
 
 export function adminTokenOk(headers = {}) {
@@ -419,10 +429,10 @@ export function keyEmail(acct) {
   const help = `${siteUrl()}/help.html#contact`;
 
   const isBasalt = prod === 'basalt';
-  const prodName = isBasalt ? 'basalt' : 'onyx';
+  const prodName = isBasalt ? 'Basalt' : 'Onyx';
 
   const text = isBasalt
-? `your basalt key
+? `your Basalt key
 
 key       ${acct.key}
 tier      ${t.label}
@@ -430,7 +440,7 @@ expires   ${expTxt}
 resets    ${resets}
 
 set up:
-  1. download basalt   ${dl}
+  1. download Basalt   ${dl}
   2. run basalt.exe as administrator
   3. paste the key above when prompted
   4. open Rust, press INSERT to open the menu
@@ -442,9 +452,9 @@ manage your key:
 if the download link ever stops working, your key was refunded or
 revoked. open a ticket: ${help}
 
-basalt is by slate. windows 10 and 11, 64-bit.
+Basalt is by Slate. windows 10 and 11, 64-bit.
 `
-: `your onyx key
+: `your Onyx key
 
 key       ${acct.key}
 tier      ${t.label}
@@ -452,7 +462,7 @@ expires   ${expTxt}
 resets    ${resets}
 
 set up:
-  1. download onyx   ${dl}
+  1. download Onyx   ${dl}
   2. run the installer and allow it
   3. paste the key above when the app asks
   4. press SPOOF MY PC, then restart
@@ -464,7 +474,7 @@ manage your key, resets, and the PC it is bound to:
 if the download link ever stops working, your key was refunded or
 revoked. open a ticket: ${help}
 
-onyx is by slate. windows 10 and 11, 64-bit, uefi.
+Onyx is by Slate. windows 10 and 11, 64-bit, uefi.
 `;
 
   const mono = "ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace";
@@ -525,11 +535,11 @@ onyx is by slate. windows 10 and 11, 64-bit, uefi.
               <p style="margin:0 0 10px;color:#7a7a7a;font:11px ${mono};letter-spacing:.1em;text-transform:uppercase;">set up</p>
               <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 26px;">
                 ${isBasalt
-                  ? `${step(1, 'download basalt')}
+                  ? `${step(1, 'download Basalt')}
                 ${step(2, 'run basalt.exe as administrator')}
                 ${step(3, 'paste the key above when prompted')}
                 ${step(4, 'open Rust, press INSERT to open the menu')}`
-                  : `${step(1, 'download onyx')}
+                  : `${step(1, 'download Onyx')}
                 ${step(2, 'run the installer and allow it')}
                 ${step(3, 'paste the key above when the app asks')}
                 ${step(4, 'press SPOOF MY PC, then restart')}`}
@@ -564,7 +574,7 @@ onyx is by slate. windows 10 and 11, 64-bit, uefi.
 export async function sendKeyEmail(acct) {
   const apiKey = process.env.RESEND_API_KEY;
   if (!apiKey) return { emailed: false, reason: 'RESEND_API_KEY not set' };
-  const from = process.env.SLATE_FROM || 'slate <keys@useslate.net>';
+  const from = process.env.SLATE_FROM || 'Slate <keys@useslate.net>';
   const { subject, text, html } = keyEmail(acct);
   try {
     const r = await fetch('https://api.resend.com/emails', {

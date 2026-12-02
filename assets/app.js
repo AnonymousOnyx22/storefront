@@ -132,7 +132,7 @@ function scramble(el, dur = 600, set = GLYPHS) {
 
 /* ============ page transitions ============ */
 const PAGES = {
-  'index.html': '~/', 'guide.html': '~/install', 'help.html': '~/help', 'pricing.html': '~/pricing',
+  'index.html': '~/', 'guide.html': '~/install', 'help.html': '~/help',
   'changelog.html': '~/updates', 'login.html': '~/my-key', 'checkout.html': '~/checkout',
   'privacy.html': '~/privacy', 'terms.html': '~/terms', '404.html': '~/lost',
   'games.html': '~/games', 'status.html': '~/status', 'reviews.html': '~/reviews',
@@ -140,9 +140,10 @@ const PAGES = {
 const veil = document.createElement('div');
 veil.className = 'veil'; veil.setAttribute('aria-hidden', 'true');
 document.body.appendChild(veil);
+const escH = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const pageName = href => {
   const file = (new URL(href, location.href).pathname.split('/').pop() || 'index.html');
-  return PAGES[file] || '~/' + file.replace('.html', '');
+  return escH(PAGES[file] || '~/' + file.replace('.html', ''));
 };
 if (store.get('slate:nav') && !reduce && !still()) {
   store.del('slate:nav');
@@ -220,7 +221,7 @@ const PAL_ITEMS = [
   { k: 'games', d: 'supported games and anti-cheats', go: 'games.html' },
   { k: 'install', d: 'step by step setup guide', go: 'guide.html' },
   { k: 'help', d: 'activation, resets, refunds', go: 'help.html' },
-  { k: 'pricing', d: 'tiers and what you get', go: 'pricing.html' },
+  { k: 'pricing', d: 'tiers and what you get', go: 'index.html#pricing' },
   { k: 'buy', d: 'get a key by email', go: 'checkout.html' },
   { k: 'my key', d: 'sign in with your email and key', go: 'login.html' },
   { k: 'status', d: 'detection status and uptime', go: 'status.html' },
@@ -424,8 +425,8 @@ onScroll();
     const matched = spoofed ? 12 : 0;
     const bannerClass = spoofed ? 'spoofed' : 'unspoofed';
     const bannerTxt = spoofed
-      ? `[+] PROTECTED — ${matched}/12 identifiers changed`
-      : `[!] NOT SPOOFED — 0/12 identifiers changed`;
+      ? `[+] PROTECTED: ${matched}/12 identifiers changed`
+      : `[!] NOT SPOOFED: 0/12 identifiers changed`;
 
     let bodyHtml = '';
     if (view === 'menu') {
@@ -446,7 +447,7 @@ onScroll();
       `;
     } else if (view === 'spoof') {
       bodyHtml = `
-        <div class="hud-banner ${bannerClass}">IDENTITY READY — ${p.name}</div>
+        <div class="hud-banner ${bannerClass}">IDENTITY READY: ${p.name}</div>
         <div class="hud-pills">${pillsHtml()}</div>
         <div class="hud-subpage">
           <div class="hud-box">
@@ -477,7 +478,7 @@ so they read as one real machine.</pre>
       `;
     } else if (view === 'applied') {
       bodyHtml = `
-        <div class="hud-banner spoofed">SPOOFED — ${p.name}</div>
+        <div class="hud-banner spoofed">SPOOFED: ${p.name}</div>
         <div class="hud-pills">${pillsHtml()}</div>
         <div class="hud-subpage">
           <div class="hud-box">
@@ -534,12 +535,12 @@ You can spoof again at any time.</pre>
       `;
     } else if (view === 'status') {
       bodyHtml = `
-        <div class="hud-banner ${bannerClass}">CHECK STATUS — ${p.name}</div>
+        <div class="hud-banner ${bannerClass}">CHECK STATUS: ${p.name}</div>
         <div class="hud-pills">${pillsHtml()}</div>
         <div class="hud-subpage">
           <div class="hud-box">
             <div class="hud-box-title">// summary</div>
-            <pre><b>VERDICT   </b> ${spoofed ? 'PROTECTED — 12 of 12 changed' : 'NOT SPOOFED — 0 of 12 changed'}
+            <pre><b>VERDICT   </b> ${spoofed ? 'PROTECTED: 12 of 12 changed' : 'NOT SPOOFED: 0 of 12 changed'}
 <b>PROFILE   </b> ${p.name}
 <b>APPLIED   </b> ${spoofed ? 'today, 2 minutes ago' : 'never'}
 <b>RESTART   </b> ${spoofed ? 'done' : 'not needed'}</pre>
@@ -566,7 +567,7 @@ old setup traces        ${spoofed ? '[OK]' : '[--]'}</pre>
         <div class="hud-subpage">
           <div class="hud-box">
             <div class="hud-box-title">// first time here</div>
-            <pre>1. buy a key — it arrives by email
+            <pre>1. buy a key. it arrives by email
 2. run the installer
 3. paste your key once
 4. press SPOOF MY PC
@@ -693,8 +694,8 @@ old setup traces        ${spoofed ? '[OK]' : '[--]'}</pre>
   const seats = $('#seats'); if (!seats) return;
   const out = $('#calcOut'), total = $('#total'), bar = $('#bar');
   let plan = 'month', yearly = false, shown = 0, raf;
-  const PRICE = { day: 6.99, week: 14.99, month: 29.99, quarter: 59.99, life: 99.99 };
-  const LABEL = { day: '1 day', week: '7 days', month: '30 days', quarter: '90 days', life: 'permanent' };
+  const PRICE = { day: 6.99, week: 14.99, month: 29.99, life: 99.99 };
+  const LABEL = { day: '1 day', week: '7 days', month: '30 days', life: 'permanent' };
   $$('[data-plan]').forEach(b => b.addEventListener('click', () => {
     plan = b.dataset.plan; $$('[data-plan]').forEach(x => x.setAttribute('aria-pressed', x === b)); update();
   }));
@@ -768,7 +769,6 @@ per key     $${(PRICE[plan] * disc).toFixed(2)}`;
     day:     { p: '$6.99',  s: '1 day · 1 PC · unlimited spoofs' },
     week:    { p: '$14.99', s: '7 days · 1 PC · unlimited spoofs' },
     month:   { p: '$29.99', s: '30 days · 1 PC · unlimited spoofs' },
-    quarter: { p: '$59.99', s: '90 days · 1 PC · unlimited spoofs' },
     life:    { p: '$99.99', s: 'permanent · 1 PC · unlimited spoofs' },
   };
   function set(t) {
@@ -860,6 +860,27 @@ per key     $${(PRICE[plan] * disc).toFixed(2)}`;
     return { v: 'not detected', ok: false, bits: 0 };
   }
 
+  function cpuVendor(gpu, ua) {
+    if (/Intel/i.test(gpu) || /Intel/i.test(ua)) return 'Intel';
+    if (/AMD|Radeon/i.test(gpu) || /AMD/i.test(ua)) return 'AMD';
+    return '';
+  }
+
+  async function diskSpace() {
+    try {
+      if (navigator.storage && navigator.storage.estimate) {
+        const est = await navigator.storage.estimate();
+        const gb = est.quota ? Math.round(est.quota / (1024 * 1024 * 1024)) : 0;
+        return gb;
+      }
+    } catch (e) {}
+    return 0;
+  }
+
+  function isVM(gpu) {
+    return /VMware|VirtualBox|Hyper-V|Parallels|QEMU|llvmpipe|Microsoft Basic|SwiftShader/i.test(gpu);
+  }
+
   function detect() {
     const ua = navigator.userAgent || '';
     const uad = navigator.userAgentData;
@@ -868,20 +889,23 @@ per key     $${(PRICE[plan] * disc).toFixed(2)}`;
     const cores = navigator.hardwareConcurrency || 0;
     const mem = navigator.deviceMemory || 0;
     const gpu = gpuName();
-    const sw = screen.width || 0, sh = screen.height || 0;
-    return entropy().then(he => {
+    return Promise.all([entropy(), diskSpace()]).then(([he, disk]) => {
       const os = osName(uad, ua, he);
       const arch = archName(he, ua);
+      const vendor = cpuVendor(gpu, ua);
+      const vm = isVM(gpu);
+      const cpuLabel = (vendor ? vendor + ', ' : '') + (cores ? cores + ' threads' : 'not detected');
       const rows = [
         { k: 'operating system', v: os.v, ok: os.ok },
         { k: 'architecture', v: arch.v, ok: arch.ok && !mobile },
-        { k: 'processor', v: cores ? cores + ' threads' : 'not detected', ok: cores >= 2 },
-        { k: 'memory', v: mem ? (mem >= 8 ? '8 GB or more' : mem + ' GB') : 'not detected', ok: mem >= 2 },
-        { k: 'graphics', v: gpu || 'not detected', ok: Boolean(gpu) },
-        /* a small screen is not a reason to say no: shown, not scored */
-        { k: 'display', v: sw ? sw + ' \u00d7 ' + sh : 'not detected', ok: null },
-        { k: 'firmware mode', v: 'installer confirms', ok: null },
+        { k: 'processor', v: cpuLabel, ok: cores >= 2 },
+        { k: 'memory', v: mem ? (mem >= 8 ? '8 GB or more' : mem + ' GB') : 'not reported by browser', ok: mem ? mem >= 2 : null },
+        { k: 'graphics', v: gpu || 'not detected', ok: gpu ? !vm : null },
+        { k: 'virtual machine', v: vm ? 'detected' : 'no', ok: vm ? false : null },
+        { k: 'storage', v: disk ? disk + ' GB available' : 'not reported by browser', ok: disk ? disk >= 1 : null },
+        { k: 'UEFI boot', v: 'browser cannot check', ok: null },
       ];
+      if (!vm) rows.splice(5, 1);
       return { rows, mobile };
     });
   }
@@ -901,15 +925,14 @@ per key     $${(PRICE[plan] * disc).toFixed(2)}`;
   function finish(rows, pass, reason, mobile, secs) {
     verdict.className = 'pc-verdict' + (pass ? ' ok' : '');
     verdict.innerHTML = pass
-      ? `<b>YES</b> \u2014 this PC can run Onyx.
-         <span class="pc-sub">All requirement checks passed in ${secs}s. UEFI boot and administrator rights are confirmed by the installer itself, in about a second. Nothing was read outside this tab.</span>
+      ? `<b>COMPATIBLE</b>: this PC looks good for Onyx.
+         <span class="pc-sub">UEFI boot mode is confirmed by the installer itself, in about a second.</span>
          <div class="pc-cta">
-           <a class="btn" href="pricing.html">see pricing &rarr;</a>
            <a class="btn ghost" href="checkout.html?tier=day">start with 1 day \u00b7 $6.99</a>
          </div>`
-      : `<b>NO</b> \u2014 this PC cannot run Onyx.
+      : `<b>NOT COMPATIBLE</b>: this PC cannot run Onyx.
          <span class="pc-sub">${reason}${mobile
-           ? ' You are on a phone or tablet \u2014 open this page on the Windows PC you play on and run the check again.'
+           ? ' You are on a phone or tablet. Open this page on the Windows PC you play on and run the check again.'
            : ''}</span>
          <div class="pc-cta"><a class="btn ghost" href="help.html#contact">ask a question</a></div>`;
     if (reduce) { verdict.classList.add('in'); return; }
@@ -944,8 +967,8 @@ per key     $${(PRICE[plan] * disc).toFixed(2)}`;
     const failing = rows.filter(r => r.ok === false);
     const pass = failing.length === 0;
     const reason = failing.length === 1
-      ? `This PC fails the ${failing[0].k} check. Onyx needs Windows 10 or 11 on a 64-bit x64 desktop PC.`
-      : `This PC fails ${failing.length} checks: ${failing.map(r => r.k).join(', ')}. Onyx needs Windows 10 or 11 on a 64-bit x64 desktop PC.`;
+      ? `This PC fails the ${failing[0].k} check. Onyx requires Windows 10 or 11, 64-bit x64, Intel or AMD.`
+      : `This PC fails ${failing.length} checks: ${failing.map(r => r.k).join(', ')}. Onyx requires Windows 10 or 11, 64-bit x64, Intel or AMD.`;
 
     step(pass ? 'ready' : 'done', 100);
     const secs = ((performance.now() - t0) / 1000).toFixed(1);
@@ -1413,4 +1436,94 @@ per key     $${(PRICE[plan] * disc).toFixed(2)}`;
     });
   });
 })();
+})();
+
+/* ============ PRODUCTS: category tab filter ============ */
+(function prodFilter() {
+  var tabs = document.querySelectorAll('.cat-tab');
+  var cards = document.querySelectorAll('#prodGrid > [data-cats], #prodGrid > .prod-card:not([data-cats])');
+  var empty = document.getElementById('prodEmpty');
+  if (!tabs.length || !cards.length) return;
+  tabs.forEach(function (tab) {
+    tab.addEventListener('click', function () {
+      tabs.forEach(function (t) { t.classList.remove('active'); });
+      tab.classList.add('active');
+      var cat = tab.dataset.cat;
+      var visible = 0;
+      var delay = 0;
+      cards.forEach(function (c) {
+        var cats = (c.dataset.cats || '').split(/\s+/);
+        var show = cat === 'all' || cats.indexOf(cat) >= 0;
+        c.classList.remove('cat-in');
+        if (show) {
+          c.classList.remove('cat-out');
+          c.style.animationDelay = delay * 60 + 'ms';
+          void c.offsetWidth;
+          c.classList.add('cat-in');
+          visible++;
+          delay++;
+        } else {
+          c.classList.add('cat-out');
+          c.classList.remove('cat-in');
+          c.style.animationDelay = '';
+        }
+      });
+      if (empty) empty.hidden = visible > 0;
+    });
+  });
+})();
+
+/* ============ HELP: product filter pills ============ */
+(function helpFilter() {
+  var pills = document.querySelectorAll('.help-pill');
+  var sections = document.querySelectorAll('.faq[data-product]');
+  if (!pills.length) return;
+  pills.forEach(function (p) {
+    p.addEventListener('click', function () {
+      pills.forEach(function (b) { b.classList.remove('active'); });
+      p.classList.add('active');
+      var pick = p.dataset.help;
+      sections.forEach(function (s) {
+        if (pick === 'all') {
+          s.classList.remove('help-dimmed');
+          s.classList.add('help-show');
+        } else if (s.dataset.product === pick) {
+          s.classList.remove('help-dimmed');
+          s.classList.add('help-show');
+          s.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        } else {
+          s.classList.add('help-dimmed');
+          s.classList.remove('help-show');
+        }
+      });
+    });
+  });
+  sections.forEach(function (s) { s.classList.add('help-show'); });
+})();
+
+/* ============ HELP: resend key form ============ */
+(function resendKey() {
+  var form = document.getElementById('resendForm');
+  if (!form) return;
+  var email = document.getElementById('resendEmail');
+  var btn = document.getElementById('resendSubmit');
+  var status = document.getElementById('resendStatus');
+  form.addEventListener('submit', function (e) {
+    e.preventDefault();
+    var addr = email.value.trim().toLowerCase();
+    if (!/^\S+@\S+\.\S+$/.test(addr)) { status.textContent = 'that email looks incomplete.'; return; }
+    btn.disabled = true;
+    status.textContent = '';
+    fetch('/.netlify/functions/resend', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: addr })
+    }).then(function (r) { return r.json(); }).then(function () {
+      status.innerHTML = '<span style="color:var(--ok)">if an order exists for that email, the key has been requested to send. check your inbox and spam.</span>';
+      btn.disabled = false;
+    }).catch(function () {
+      status.innerHTML = '<span style="color:var(--ok)">if an order exists for that email, the key has been requested to send. check your inbox and spam.</span>';
+      btn.disabled = false;
+    });
+  });
 })();

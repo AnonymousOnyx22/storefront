@@ -22,6 +22,7 @@
 <script>document.documentElement.className='js';try{if(localStorage.getItem('slate:still')==='1')document.documentElement.classList.add('still')}catch(e){}</script>
 </head>
 <body>
+<a class="skip" href="#main">skip to content</a>
 <canvas id="field" aria-hidden="true"></canvas>
 
 <div class="topbar">
@@ -32,9 +33,6 @@
     <span class="tb-sep">/</span>
     <span>24/7 support</span>
     <span class="tb-right">
-      <a href="reviews.html">reviews</a>
-      <a href="status.html">status</a>
-      <span class="tb-sep">|</span>
       <span class="d">existing user?</span>
       <a href="login.html">sign in</a>
       <a class="tb-cta" href="checkout.html">buy a key</a>
@@ -57,23 +55,21 @@
       <li><a href="index.html">~/</a></li>
       <li><a href="products.html">products</a></li>
       <li><a href="games.html">games</a></li>
-      <li><a href="pricing.html">pricing</a></li>
       <li><a href="status.html">status</a></li>
+      <li><a href="reviews.html">reviews</a></li>
       <li><a href="guide.html">install</a></li>
       <li><a href="help.html">help</a></li>
       <li><a href="login.html">my key</a></li>
     </ul>
     <button class="kbd motion" data-motion aria-pressed="false">&#9632; stop animations</button>
-    <button class="kbd" data-pal aria-label="Open command palette"><b>/</b> jump</button>
     <button class="kbd menu-btn" aria-expanded="false" aria-controls="mmenu">[menu]</button>
   </nav>
 </header>
-<div class="mmenu" id="mmenu">
+<div class="mmenu" id="mmenu" role="dialog" aria-label="Navigation menu">
   <button class="kbd close">[close]</button>
   <a href="index.html"><span class="d">cd</span> ~/</a>
   <a href="products.html"><span class="d">cd</span> ~/products</a>
   <a href="games.html"><span class="d">cd</span> ~/games</a>
-  <a href="pricing.html"><span class="d">cd</span> ~/pricing</a>
   <a href="status.html"><span class="d">cd</span> ~/status</a>
   <a href="guide.html"><span class="d">cd</span> ~/install</a>
   <a href="help.html"><span class="d">cd</span> ~/help</a>
@@ -83,9 +79,9 @@
   <a href="terms.html"><span class="d">cd</span> ~/terms</a>
 </div>
 
-<main>
+<main id="main">
   <section class="hero wrap">
-<pre class="logo" id="logo" aria-label="obsidian" data-load-scramble="1100"> ██████╗ ██████╗ ███████╗██╗██████╗ ██╗ █████╗ ███╗   ██╗
+<pre class="logo" id="logo" aria-label="Obsidian" data-load-scramble="1100"> ██████╗ ██████╗ ███████╗██╗██████╗ ██╗ █████╗ ███╗   ██╗
 ██╔═══██╗██╔══██╗██╔════╝██║██╔══██╗██║██╔══██╗████╗  ██║
 ██║   ██║██████╔╝███████╗██║██║  ██║██║███████║██╔██╗ ██║
 ██║   ██║██╔══██╗╚════██║██║██║  ██║██║██╔══██║██║╚██╗██║
@@ -95,7 +91,7 @@
     <div class="hero-row">
       <div data-rise>
         <h1 class="h1">Inside<br>the game.</h1>
-        <p class="subhead">obsidian injects directly into Rust and renders features using the game's own engine. In-game ESP, aimbot, weapon mods and movement with zero external windows.<br><span class="dim">DLL injection &middot; direct memory &middot; in-game rendering</span></p>
+        <p class="subhead">Obsidian injects directly into Rust and renders features using the game's own engine. In-game ESP, aimbot, weapon mods and movement with zero external windows.<br><span class="dim">DLL injection &middot; direct memory &middot; in-game rendering</span></p>
         <div class="badge-row">
           <span class="badge">in development</span>
           <span class="badge">internal injection</span>
@@ -152,7 +148,7 @@
     </div>
 
     <ul class="blocks" data-rise>
-      <li><span class="d">//</span> <b>internal injection.</b> obsidian loads as a DLL inside Rust. direct access to game memory, structures and the renderer. no external windows.</li>
+      <li><span class="d">//</span> <b>internal injection.</b> Obsidian loads as a DLL inside Rust. direct access to game memory, structures and the renderer. no external windows.</li>
       <li><span class="d">//</span> <b>in-game rendering.</b> ESP, chams and overlays draw through the game's own render pipeline. no separate overlay to detect or capture.</li>
       <li><span class="d">//</span> <b>world ESP.</b> ore nodes, stashes, tool cupboards, supply drops and traps. things an external can not see because they are not networked the same way.</li>
     </ul>
@@ -160,7 +156,7 @@
 
   <section class="wrap" id="features" aria-labelledby="featTitle">
     <h2 class="prompt-head" id="featTitle" data-reveal data-scramble>$ features</h2>
-    <p class="sub" data-reveal>Everything obsidian will ship with. Internal access unlocks features an external tool cannot reach.</p>
+    <p class="sub" data-reveal>Everything Obsidian will ship with. Internal access unlocks features an external tool cannot reach.</p>
     <ul class="specs" data-rise>
       <li><span class="k">player ESP</span><span class="v">boxes, skeletons, health bars, names, distance, held weapon, flags. in-game rendered, not on a separate overlay</span></li>
       <li><span class="k">chams</span><span class="v">material override on player models. visible through walls with custom colours for visible/hidden. per-team colouring</span></li>
@@ -331,14 +327,14 @@
 
   <section class="wrap" id="compare" aria-labelledby="cmpTitle">
     <h2 class="prompt-head" id="cmpTitle" data-reveal data-scramble>$ internal vs external</h2>
-    <p class="sub" data-reveal>obsidian (internal) and basalt (external) take different approaches. pick whichever fits.</p>
+    <p class="sub" data-reveal>Obsidian (internal) and Basalt (external) take different approaches. Pick whichever fits.</p>
     <ul class="specs" data-rise>
-      <li><span class="k">rendering</span><span class="v">obsidian draws through the game engine. basalt draws on a separate DX11 overlay</span></li>
+      <li><span class="k">rendering</span><span class="v">Obsidian draws through the game engine. Basalt draws on a separate DX11 overlay</span></li>
       <li><span class="k">chams + glow</span><span class="v">internal only. material overrides require access to the game's render pipeline</span></li>
       <li><span class="k">world ESP</span><span class="v">internal only. ore nodes, stashes and traps are not in the networked entity list an external reads</span></li>
-      <li><span class="k">aimbot</span><span class="v">obsidian moves the mouse directly. basalt uses silent aim (rewrites shot direction)</span></li>
+      <li><span class="k">aimbot</span><span class="v">Obsidian moves the mouse directly. Basalt uses silent aim (rewrites shot direction)</span></li>
       <li><span class="k">detection</span><span class="v">external has a smaller footprint (no code in game). internal has deeper access but more surface area</span></li>
-      <li><span class="k">capture</span><span class="v">basalt overlay is excluded from screen capture. obsidian renders in-game, so it shows in recordings unless toggled off</span></li>
+      <li><span class="k">capture</span><span class="v">Basalt overlay is excluded from screen capture. Obsidian renders in-game, so it shows in recordings unless toggled off</span></li>
     </ul>
   </section>
 
@@ -347,9 +343,9 @@
     <p class="sub" data-reveal>Four steps from injector to game.</p>
     <ul class="blocks" data-rise>
       <li><span class="d">01</span> <b>manual map injection.</b> the injector maps the DLL into the Rust process without calling LoadLibrary. no entry in the loaded module list, no file path on disk after injection.</li>
-      <li><span class="d">02</span> <b>hook installation.</b> obsidian hooks into the game's update loop and render pipeline. ESP and chams draw through the game's own renderer. weapon mods intercept fire events directly.</li>
-      <li><span class="d">03</span> <b>direct memory access.</b> no driver, no DeviceIoControl. obsidian reads and writes game structures from inside the process. lower latency, more data available.</li>
-      <li><span class="d">04</span> <b>offset updates.</b> after each Rust patch, updated offsets are pushed. the client loads them on inject, same as basalt.</li>
+      <li><span class="d">02</span> <b>hook installation.</b> Obsidian hooks into the game's update loop and render pipeline. ESP and chams draw through the game's own renderer. weapon mods intercept fire events directly.</li>
+      <li><span class="d">03</span> <b>direct memory access.</b> no driver, no DeviceIoControl. Obsidian reads and writes game structures from inside the process. lower latency, more data available.</li>
+      <li><span class="d">04</span> <b>offset updates.</b> after each Rust patch, updated offsets are pushed. the client loads them on inject, same as Basalt.</li>
     </ul>
   </section>
 
@@ -365,7 +361,7 @@
 
   <section class="wrap" id="pricing" aria-labelledby="obsPriceTitle">
     <h2 class="prompt-head" id="obsPriceTitle" data-reveal data-scramble>$ pricing</h2>
-    <p class="sub" data-reveal>Pricing will be announced when obsidian is ready. Join the Discord for updates.</p>
+    <p class="sub" data-reveal>Pricing will be announced when Obsidian is ready. <a href="https://discord.gg/GGMAPD3dv" target="_blank" rel="noopener">Join the Discord</a> for updates.</p>
     <div class="tiers" data-rise>
       <ul class="tier">
         <li class="tier-name">1 day</li>
@@ -394,7 +390,7 @@
         <li>instant email</li>
         <li class="tier-buy"><span class="btn ghost disabled">in development</span></li>
       </ul>
-      <ul class="tier">
+      <ul class="tier tier-perm">
         <li class="tier-name">permanent</li>
         <li class="tier-price">TBD</li>
         <li>1 PC</li>
@@ -411,18 +407,18 @@
     <div class="faq" data-rise>
       <details open>
         <summary>When does it release?</summary>
-        <p>No date announced. Obsidian is in early development. Join the Discord for updates.</p>
+        <p>No date announced. Obsidian is in early development. <a href="https://discord.gg/GGMAPD3dv" target="_blank" rel="noopener">Join the Discord</a> for updates.</p>
       </details>
       <details>
-        <summary>What is the difference between obsidian and basalt?</summary>
+        <summary>What is the difference between Obsidian and Basalt?</summary>
         <p>Basalt is external: it reads memory from outside and draws on a separate overlay. Obsidian is internal: it injects into the game and renders through the game engine. Internal gives you chams, glow, world ESP and direct aim. External gives you a capture-proof overlay and a smaller detection surface.</p>
       </details>
       <details>
-        <summary>Can I use obsidian with Onyx?</summary>
+        <summary>Can I use Obsidian with Onyx?</summary>
         <p>Yes. Onyx changes your hardware identity. Obsidian provides in-game features. They are separate products with separate keys.</p>
       </details>
       <details>
-        <summary>Can I use obsidian with basalt?</summary>
+        <summary>Can I use Obsidian with Basalt?</summary>
         <p>Running both at the same time is not recommended. Use one or the other per session.</p>
       </details>
       <details>
@@ -434,12 +430,9 @@
 
   <section class="wrap" style="padding-bottom:64px">
     <div class="cta" data-rise>
-      <h2>Need something now?</h2>
-      <p class="sub">Onyx is available now. Obsidian is coming soon.</p>
-      <div class="install" style="margin-top:16px">
-        <a class="btn" href="index.html">see Onyx</a>
-        <a href="basalt.html" class="btn ghost">see basalt &rarr;</a>
-      </div>
+      <h2>Obsidian is in development</h2>
+      <p class="sub">While you wait, make sure your hardware is clean. Onyx changes every serial on your machine so you start each session fresh. If you have ever been banned, you need this before anything else.</p>
+      <div style="margin-top:16px"><a class="btn" href="index.html">get Onyx now</a></div>
     </div>
   </section>
 </main>
@@ -453,11 +446,9 @@
     <nav class="foot-col" aria-label="Store">
       <p>store</p>
       <a href="products.html">products</a>
-      <a href="pricing.html">pricing</a>
       <a href="checkout.html">buy a key</a>
       <a href="games.html">supported games</a>
       <a href="status.html">status</a>
-      <a href="reviews.html">reviews</a>
     </nav>
     <nav class="foot-col" aria-label="Support">
       <p>support</p>
@@ -465,6 +456,7 @@
       <a href="help.html">help &amp; faq</a>
       <a href="help.html#refunds">refunds</a>
       <a href="help.html#contact">contact</a>
+      <a href="https://discord.gg/GGMAPD3dv" target="_blank" rel="noopener">discord</a>
       <a href="terms.html">terms</a>
       <a href="privacy.html">privacy</a>
     </nav>
@@ -472,7 +464,7 @@
       <p>account</p>
       <a href="login.html">my key</a>
       <a href="checkout.html">buy a key</a>
-      <a href="help.html#refunds">resend key</a>
+      <a href="help.html#resend">resend key</a>
       <a href="help.html#contact">open a ticket</a>
     </nav>
   </div>

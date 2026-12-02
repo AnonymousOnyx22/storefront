@@ -49,7 +49,7 @@ const handle = async event => {
     { name: 'from', value: email },
     ...(rec.key ? [{ name: 'key', value: `\`${rec.key}\`` }] : []),
     { name: 'message', value: text.slice(0, 800), inline: false },
-    { name: 'admin', value: `[open console](${siteUrl()}/admin.html)`, inline: false },
+    { name: 'admin', value: `[open console](${siteUrl()}/admin)`, inline: false },
   ]).catch(() => {});
 
   return json(200, { ok: true, id });

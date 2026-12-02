@@ -19,9 +19,11 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="assets/style.css">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"Where is my key?","acceptedAnswer":{"@type":"Answer","text":"In the email you used at checkout. It arrives within a minute. Check your spam folder first. Still nothing after five minutes? Enter your address on the my key page and it will be sent again."}},{"@type":"Question","name":"How long does setup take?","acceptedAnswer":{"@type":"Answer","text":"About five minutes: two to install, one to paste the key, forty seconds to spoof, and a restart."}},{"@type":"Question","name":"Does Onyx need to stay open?","acceptedAnswer":{"@type":"Answer","text":"No. Run it once, press spoof, restart. It does not sit in the background, does not start with Windows, and does not need an internet connection after activation."}},{"@type":"Question","name":"Antivirus flagged it. Is something wrong?","acceptedAnswer":{"@type":"Answer","text":"No, and it is expected. Anything that changes hardware identity looks suspicious to antivirus. Add the install folder to your exclusions before running the installer."}},{"@type":"Question","name":"What is the refund policy?","acceptedAnswer":{"@type":"Answer","text":"Unused keys can be refunded within 72 hours of purchase. Once a key has been activated on a PC, it cannot be refunded."}}]}</script>
 <script>document.documentElement.className='js';try{if(localStorage.getItem('slate:still')==='1')document.documentElement.classList.add('still')}catch(e){}</script>
 </head>
 <body>
+<a class="skip" href="#main">skip to content</a>
 <canvas id="field" aria-hidden="true"></canvas>
 
 <div class="topbar">
@@ -32,9 +34,6 @@
     <span class="tb-sep">/</span>
     <span>24/7 support</span>
     <span class="tb-right">
-      <a href="reviews.html">reviews</a>
-      <a href="status.html">status</a>
-      <span class="tb-sep">|</span>
       <span class="d">existing user?</span>
       <a href="login.html">sign in</a>
       <a class="tb-cta" href="checkout.html">buy a key</a>
@@ -57,23 +56,21 @@
       <li><a href="index.html">~/</a></li>
       <li><a href="products.html">products</a></li>
       <li><a href="games.html">games</a></li>
-      <li><a href="pricing.html">pricing</a></li>
       <li><a href="status.html">status</a></li>
+      <li><a href="reviews.html">reviews</a></li>
       <li><a href="guide.html">install</a></li>
       <li><a href="help.html" aria-current="page">help</a></li>
       <li><a href="login.html">my key</a></li>
     </ul>
     <button class="kbd motion" data-motion aria-pressed="false">&#9632; stop animations</button>
-    <button class="kbd" data-pal aria-label="Open command palette"><b>/</b> jump</button>
     <button class="kbd menu-btn" aria-expanded="false" aria-controls="mmenu">[menu]</button>
   </nav>
 </header>
-<div class="mmenu" id="mmenu">
+<div class="mmenu" id="mmenu" role="dialog" aria-label="Navigation menu">
   <button class="kbd close">[close]</button>
   <a href="index.html"><span class="d">cd</span> ~/</a>
   <a href="products.html"><span class="d">cd</span> ~/products</a>
   <a href="games.html"><span class="d">cd</span> ~/games</a>
-  <a href="pricing.html"><span class="d">cd</span> ~/pricing</a>
   <a href="status.html"><span class="d">cd</span> ~/status</a>
   <a href="guide.html"><span class="d">cd</span> ~/install</a>
   <a href="help.html"><span class="d">cd</span> ~/help</a>
@@ -83,7 +80,7 @@
   <a href="terms.html"><span class="d">cd</span> ~/terms</a>
 </div>
 
-<main>
+<main id="main">
   <div class="page-head wrap">
 <pre aria-label="help" data-load-scramble="900">██╗  ██╗███████╗██╗     ██████╗
 ██║  ██║██╔════╝██║     ██╔══██╗
@@ -91,10 +88,16 @@
 ██╔══██║██╔══╝  ██║     ██╔═══╝
 ██║  ██║███████╗███████╗██║
 ╚═╝  ╚═╝╚══════╝╚══════╝╚═╝</pre>
-    <p data-rise>Everything you might need after you buy. Where your key is, moving to a new PC, refunds, and how to reach a person. Covers all Slate products: <a href="index.html">Onyx</a>, <a href="basalt.html">Basalt</a>, and <a href="obsidian.html">Obsidian</a>. If you are still setting up Onyx, start with the <a href="guide.html">install guide</a>.</p>
+    <p data-rise>Everything you might need after you buy. If you are still setting up Onyx, start with the <a href="guide.html">install guide</a>.</p>
+    <nav class="help-filter" aria-label="Filter by product" data-rise>
+      <button class="help-pill active" data-help="all">all</button>
+      <button class="help-pill" data-help="onyx">Onyx</button>
+      <button class="help-pill" data-help="basalt">Basalt</button>
+      <button class="help-pill" data-help="obsidian">Obsidian</button>
+    </nav>
   </div>
 
-  <section class="wrap faq" aria-labelledby="commonTitle">
+  <section class="wrap faq" data-product="onyx" aria-labelledby="commonTitle">
     <h2 class="prompt-head" id="commonTitle" data-reveal data-scramble>$ common questions</h2>
     <div data-rise>
       <details>
@@ -127,7 +130,7 @@
       </details>
       <details>
         <summary>What is a reset, and do I have one?</summary>
-        <p>A reset frees your key from the PC it is attached to so you can use it on a different one. 7 days includes one reset, 30 days includes three, 90 days includes six, and permanent is unlimited. The 1 day key allows unlimited spoofs but expires after 24 hours. Reinstalling on the same PC does not use one. Resets are on your <a href="login.html">my key</a> page and cost nothing to use.</p>
+        <p>A reset frees your key from the PC it is attached to so you can use it on a different one. 7 days includes one reset, 30 days includes three, and permanent is unlimited. The 1 day key allows unlimited spoofs but expires after 24 hours. Reinstalling on the same PC does not use one. Resets are on your <a href="login.html">my key</a> page and cost nothing to use.</p>
       </details>
       <details>
         <summary>I am building a new PC. What do I do?</summary>
@@ -148,7 +151,7 @@
     </div>
   </section>
 
-  <section class="wrap faq" aria-labelledby="basaltTitle">
+  <section class="wrap faq" data-product="basalt" aria-labelledby="basaltTitle">
     <h2 class="prompt-head" id="basaltTitle" data-reveal data-scramble>$ Basalt (Rust External)</h2>
     <div data-rise>
       <details>
@@ -174,7 +177,7 @@
     </div>
   </section>
 
-  <section class="wrap faq" aria-labelledby="obsidianTitle">
+  <section class="wrap faq" data-product="obsidian" aria-labelledby="obsidianTitle">
     <h2 class="prompt-head" id="obsidianTitle" data-reveal data-scramble>$ Obsidian (Rust Internal)</h2>
     <div data-rise>
       <details>
@@ -219,6 +222,25 @@
     </div>
   </section>
 
+  <section class="wrap" id="resend" aria-labelledby="resendTitle">
+    <h2 class="prompt-head" id="resendTitle" data-reveal data-scramble>$ resend key</h2>
+    <p class="sub" data-reveal>Lost your key email? Enter the address you bought with and we will send it again.</p>
+    <form class="term" id="resendForm" data-rise novalidate>
+      <div class="term-bar"><span>~/resend</span></div>
+      <div class="term-body">
+        <div class="co-fields">
+          <div class="co-field">
+            <label for="resendEmail">email</label>
+            <span class="co-hint">the address you used at checkout</span>
+            <input type="email" id="resendEmail" placeholder="you@example.com" required autocomplete="email">
+          </div>
+        </div>
+        <button type="submit" class="btn" id="resendSubmit" style="margin-top:8px">resend key</button>
+        <div id="resendStatus" role="status" aria-live="polite"></div>
+      </div>
+    </form>
+  </section>
+
   <section class="wrap faq" id="contact" aria-labelledby="contactTitle">
     <h2 class="prompt-head" id="contactTitle" data-reveal data-scramble>$ contact</h2>
     <div data-rise>
@@ -243,7 +265,7 @@
       <h2>Still stuck? Ask before you buy another key.</h2>
       <div class="install">
         <a href="guide.html" class="btn">install guide</a>
-        <a href="pricing.html" class="btn ghost">pricing</a>
+        <a href="checkout.html" class="btn ghost">buy a key</a>
       </div>
     </div>
   </section>
@@ -257,11 +279,9 @@
     </div>
     <nav class="foot-col" aria-label="Store">
       <p>store</p>
-      <a href="pricing.html">pricing</a>
       <a href="checkout.html">buy a key</a>
       <a href="games.html">supported games</a>
       <a href="status.html">status</a>
-      <a href="reviews.html">reviews</a>
       <a href="changelog.html">updates</a>
     </nav>
     <nav class="foot-col" aria-label="Support">
@@ -270,6 +290,7 @@
       <a href="help.html">help &amp; faq</a>
       <a href="help.html#refunds">refunds</a>
       <a href="help.html#contact">contact</a>
+      <a href="https://discord.gg/GGMAPD3dv" target="_blank" rel="noopener">discord</a>
       <a href="terms.html">terms</a>
       <a href="privacy.html">privacy</a>
     </nav>
@@ -277,7 +298,7 @@
       <p>account</p>
       <a href="login.html">my key</a>
       <a href="checkout.html">buy a key</a>
-      <a href="help.html#refunds">resend key</a>
+      <a href="help.html#resend">resend key</a>
       <a href="help.html#contact">open a ticket</a>
     </nav>
   </div>

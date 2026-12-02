@@ -131,8 +131,8 @@ const token = get('ADMIN_TOKEN');
 add('console', 'ADMIN_TOKEN',
   token.length >= 24 ? 'OK' : token ? 'WEAK' : 'MISSING',
   token ? (token.length >= 24 ? masked(token) : `${token.length} chars, use 32+`) : 'admin.html refuses every call');
-add('console', 'ADMIN_TOTP_SECRET', has('ADMIN_TOTP_SECRET') ? 'OK' : 'MISSING',
-  has('ADMIN_TOTP_SECRET') ? 'second factor on' : 'required; admin.html refuses every call without it');
+add('console', 'ADMIN_TOTP_SECRET', has('ADMIN_TOTP_SECRET') ? 'OK' : 'off',
+  has('ADMIN_TOTP_SECRET') ? 'second factor on' : 'optional; token-only auth is active');
 
 // ---- optional ----------------------------------------------------------
 const hooks = ['DISCORD_WEBHOOK_SALES', 'DISCORD_WEBHOOK_TICKETS'].filter(has);
@@ -143,7 +143,7 @@ add('optional', 'discord feeds',
 
 // ---- safety ------------------------------------------------------------
 add('safety', 'SLATE_DEMO', get('SLATE_DEMO') === '1' ? 'DANGER' : 'OK',
-  get('SLATE_DEMO') === '1' ? 'free keys are being issued — turn this off' : 'off');
+  get('SLATE_DEMO') === '1' ? 'free keys are being issued - turn this off' : 'off');
 
 // --------------------------------------------------------------- live
 
@@ -180,7 +180,7 @@ await probe('resend', async () => {
   if (!r.ok) throw new Error(`status ${r.status}`);
   const j = await r.json();
   const verified = (j.data || []).filter(d => d.status === 'verified').map(d => d.name);
-  if (!verified.length) throw new Error('no verified domain — add spf/dkim first');
+  if (!verified.length) throw new Error('no verified domain - add spf/dkim first');
   return `verified: ${verified.join(', ')}`;
 });
 

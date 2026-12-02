@@ -22,6 +22,7 @@
 <script>document.documentElement.className='js';try{if(localStorage.getItem('slate:still')==='1')document.documentElement.classList.add('still')}catch(e){}</script>
 </head>
 <body>
+<a class="skip" href="#main">skip to content</a>
 <canvas id="field" aria-hidden="true"></canvas>
 
 <div class="topbar">
@@ -32,9 +33,6 @@
     <span class="tb-sep">/</span>
     <span>24/7 support</span>
     <span class="tb-right">
-      <a href="reviews.html">reviews</a>
-      <a href="status.html">status</a>
-      <span class="tb-sep">|</span>
       <span class="d">existing user?</span>
       <a href="login.html">sign in</a>
       <a class="tb-cta" href="checkout.html">buy a key</a>
@@ -57,23 +55,21 @@
       <li><a href="index.html">~/</a></li>
       <li><a href="products.html">products</a></li>
       <li><a href="games.html">games</a></li>
-      <li><a href="pricing.html">pricing</a></li>
       <li><a href="status.html">status</a></li>
+      <li><a href="reviews.html">reviews</a></li>
       <li><a href="guide.html">install</a></li>
       <li><a href="help.html">help</a></li>
       <li><a href="login.html">my key</a></li>
     </ul>
     <button class="kbd motion" data-motion aria-pressed="false">&#9632; stop animations</button>
-    <button class="kbd" data-pal aria-label="Open command palette"><b>/</b> jump</button>
     <button class="kbd menu-btn" aria-expanded="false" aria-controls="mmenu">[menu]</button>
   </nav>
 </header>
-<div class="mmenu" id="mmenu">
+<div class="mmenu" id="mmenu" role="dialog" aria-label="Navigation menu">
   <button class="kbd close">[close]</button>
   <a href="index.html"><span class="d">cd</span> ~/</a>
   <a href="products.html"><span class="d">cd</span> ~/products</a>
   <a href="games.html"><span class="d">cd</span> ~/games</a>
-  <a href="pricing.html"><span class="d">cd</span> ~/pricing</a>
   <a href="status.html"><span class="d">cd</span> ~/status</a>
   <a href="guide.html"><span class="d">cd</span> ~/install</a>
   <a href="help.html"><span class="d">cd</span> ~/help</a>
@@ -83,7 +79,7 @@
   <a href="terms.html"><span class="d">cd</span> ~/terms</a>
 </div>
 
-<main>
+<main id="main">
   <div class="page-head wrap">
 <pre aria-label="privacy" data-load-scramble="900">██████╗ ██████╗ ██╗██╗   ██╗ █████╗  ██████╗██╗   ██╗
 ██╔══██╗██╔══██╗██║██║   ██║██╔══██╗██╔════╝╚██╗ ██╔╝
@@ -102,7 +98,7 @@
     <p><b>At checkout.</b> Your email address, the tier you bought, the amount, and the time of purchase. If you pay by card, the payment provider handles the card. We receive only a confirmation and the last four digits, never the full number.</p>
     <p><b>When you activate.</b> The key, and a short machine fingerprint so the key knows which PC it belongs to. It is derived from your hardware at that moment and is not linked to any other data about you.</p>
     <p><b>When you use the site.</b> Standard web server logs: page requested, time, IP address, browser type. These exist so the site works and stays up.</p>
-    <p><b>What we never collect.</b> Your name, address, phone number, date of birth, browsing history, files, screenshots, keystrokes, or anything about what you run on your PC. onyx does not have telemetry and does not phone home after activation.</p>
+    <p><b>What we never collect.</b> Your name, address, phone number, date of birth, browsing history, files, screenshots, keystrokes, or anything about what you run on your PC. Onyx does not have telemetry and does not phone home after activation.</p>
 
     <h2 id="why">Why we keep it</h2>
     <p>To deliver your key, to let you sign in and use a reset, to answer support mail, to prevent one key being shared across dozens of PCs, and to meet tax and accounting obligations. Nothing else.</p>
@@ -140,11 +136,9 @@
     </div>
     <nav class="foot-col" aria-label="Store">
       <p>store</p>
-      <a href="pricing.html">pricing</a>
       <a href="checkout.html">buy a key</a>
       <a href="games.html">supported games</a>
       <a href="status.html">status</a>
-      <a href="reviews.html">reviews</a>
       <a href="changelog.html">updates</a>
     </nav>
     <nav class="foot-col" aria-label="Support">
@@ -153,6 +147,7 @@
       <a href="help.html">help &amp; faq</a>
       <a href="help.html#refunds">refunds</a>
       <a href="help.html#contact">contact</a>
+      <a href="https://discord.gg/GGMAPD3dv" target="_blank" rel="noopener">discord</a>
       <a href="terms.html">terms</a>
       <a href="privacy.html">privacy</a>
     </nav>
@@ -160,7 +155,7 @@
       <p>account</p>
       <a href="login.html">my key</a>
       <a href="checkout.html">buy a key</a>
-      <a href="help.html#refunds">resend key</a>
+      <a href="help.html#resend">resend key</a>
       <a href="help.html#contact">open a ticket</a>
     </nav>
   </div>

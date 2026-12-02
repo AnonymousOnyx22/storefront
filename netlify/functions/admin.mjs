@@ -1,13 +1,12 @@
 // POST /admin  { action, ... }
-// the seller dashboard. every call needs the x-admin-token header and a 6
-// digit code in x-admin-otp. ADMIN_TOTP_SECRET is required: the console fails
-// closed without it rather than silently dropping to a single factor.
+// the seller dashboard. every call needs the x-admin-token header. if
+// ADMIN_TOTP_SECRET is set, a 6-digit code in x-admin-otp is also required.
 //
 // actions: login stats list get revoke unrevoke reset unbind setresets
 //          extend retier resend note export release confirm pending
 //
-// nothing here is reachable from the storefront: admin.html is noindex and
-// nothing links to it. the token is the only door.
+// nothing here is reachable from the storefront: admin/index.html is noindex
+// and nothing links to it. the token is the only door.
 import {
   TIERS, json, readBody, normEmail, getOrder, saveOrder, issueKey,
   sendKeyEmail, expiresAt, isRevoked, touch, listOrders, searchOrders,
@@ -72,7 +71,7 @@ async function load(email) {
 
 const handle = async event => {
   if (event.httpMethod === 'GET') {
-    return json(200, { ok: true, service: 'slate admin', auth: (process.env.ADMIN_TOKEN && process.env.ADMIN_TOTP_SECRET) ? 'configured' : 'missing' });
+    return json(200, { ok: true, service: 'slate admin' });
   }
   if (event.httpMethod !== 'POST') return json(405, { error: 'method_not_allowed' });
 

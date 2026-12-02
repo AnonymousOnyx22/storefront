@@ -1,4 +1,4 @@
-/* seller console. loaded only by admin.html, which is noindex and unlinked. */
+/* seller console. loaded only by admin/index.html, which is noindex and unlinked. */
 
 .adm-bar{
   display:flex;align-items:center;gap:14px;

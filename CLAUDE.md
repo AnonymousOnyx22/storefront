@@ -15,6 +15,7 @@ Storefront for Slate products (useslate.net). Static HTML pages served by Netlif
 ## Folder map
 
 - Root HTML files -- public storefront pages
+- `admin/` -- seller console (index.html, admin.js, admin.css); noindex, unlinked
 - `assets/` -- CSS, JS, SVG
 - `netlify/functions/` -- Netlify serverless functions (ESM)
 - `netlify/lib/` -- shared backend: core.mjs (key issuance, tiers, blobs, email, rate limiting), discord.mjs (REST helpers), payments.mjs (provider adapters)
@@ -28,7 +29,7 @@ All backend logic is in Netlify Functions (ESM). Shared core in `netlify/lib/cor
 
 Payment flow: `checkout.mjs` creates an invoice with the first configured provider (paypal > stripe > nowpayments > cryptomus > hosted) -> provider callback hits `payment-webhook.mjs` (or `stripe-webhook.mjs`) -> signature verified -> key issued -> email sent -> Discord sale notification.
 
-Admin console: `admin.html` (noindex, unlinked) calls `admin.mjs` with `x-admin-token` + optional TOTP.
+Admin console: `admin/index.html` (noindex, unlinked) calls `admin.mjs` with `x-admin-token` + optional TOTP.
 
 Discord interactions (`discord-interactions.mjs`): ticket panel buttons, key verification modal, guided purchase flow. Private ticket channels in OPEN/CLOSED TICKETS categories. REST helpers in `netlify/lib/discord.mjs`.
 

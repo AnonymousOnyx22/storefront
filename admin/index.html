@@ -10,13 +10,13 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;700&family=VT323&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/style.css">
-<link rel="stylesheet" href="assets/admin.css">
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="admin.css">
 </head>
 <body>
 
 <header class="adm-bar">
-  <a href="admin.html" class="brand"><span class="d">Slate/</span>Slate<span class="cur">_</span></a>
+  <a href="/admin" class="brand"><span class="d">Slate/</span>Slate<span class="cur">_</span></a>
   <span class="adm-where">~/admin</span>
   <span class="adm-spacer"></span>
   <span class="badge" id="admEnv">locked</span>
@@ -29,10 +29,9 @@
       <div class="term-bar"><span>~/admin/auth</span><span id="gateBar"></span></div>
       <div class="adm-gate-body">
         <div class="field"><label for="admToken">token</label><input id="admToken" type="password" autocomplete="off" spellcheck="false" placeholder="admin token"></div>
-        <div class="field"><label for="admOtp">2fa</label><input id="admOtp" inputmode="numeric" autocomplete="one-time-code" maxlength="6" spellcheck="false" placeholder="6 digits"></div>
         <div class="row"><button class="btn" type="submit" id="gateSubmit">unlock</button></div>
         <div class="status" id="gateStatus" role="status" aria-live="polite"></div>
-        <p class="note">Token lives in <code>ADMIN_TOKEN</code>; the 2fa code is checked against <code>ADMIN_TOTP_SECRET</code>, which is required. The token stays in this tab and dies with it.</p>
+        <p class="note">Token lives in <code>ADMIN_TOKEN</code>. The token stays in this tab and dies with it.</p>
       </div>
     </form>
   </section>
@@ -67,6 +66,6 @@
 
 <div class="adm-toast" id="admToast" role="status" aria-live="polite"></div>
 
-<script src="assets/admin.js"></script>
+<script src="admin.js"></script>
 </body>
 </html>

@@ -149,7 +149,7 @@ const handle = async event => {
     { name: 'provider', value: provider.id },
     { name: 'email', value: sent.emailed ? 'delivered' : `FAILED: ${sent.reason || 'unknown'}` },
     ...(discordTag ? [{ name: 'discord', value: `${discordTag}${roleAssigned ? ' (role assigned)' : ' (not found in server)'}` }] : []),
-    { name: 'admin', value: `[open console](${siteUrl()}/admin.html)`, inline: false },
+    { name: 'admin', value: `[open console](${siteUrl()}/admin)`, inline: false },
   ]).catch(() => {});
 
   return json(200, { ok: true, issued: true, provider: provider.id, emailed: sent.emailed });

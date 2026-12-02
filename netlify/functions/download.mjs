@@ -14,7 +14,7 @@ const page = (code, title, body) => ({
     'x-robots-tag': 'noindex',
   },
   body: `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>slate - ${title}</title>
+<title>Slate - ${title}</title>
 <style>
   html{background:#000;color:#fff;font:14px/1.6 ui-monospace,Menlo,Consolas,monospace}
   body{max-width:520px;margin:14vh auto;padding:0 20px}
@@ -25,7 +25,7 @@ const page = (code, title, body) => ({
 </style>
 <h1>${title}</h1>
 <div class="box"><p>${body}</p></div>
-<p><a href="/help.html#contact">open a ticket</a> &middot; <a href="/">slate</a></p>`,
+<p><a href="/help.html#contact">open a ticket</a> &middot; <a href="/">Slate</a></p>`,
 });
 
 const handle = async event => {
@@ -49,7 +49,8 @@ const handle = async event => {
 
   const exp = expiresAt(acct);
   if (exp != null && Date.now() > exp) {
-    return page(403, 'this key has expired', `the ${acct.tier} key ended on ${new Date(exp).toISOString().slice(0, 10)}. buy a new one to get a fresh link.`);
+    const tierName = String(acct.tier).replace(/[<>&"']/g, '');
+    return page(403, 'this key has expired', `the ${tierName} key ended on ${new Date(exp).toISOString().slice(0, 10)}. buy a new one to get a fresh link.`);
   }
 
   return {

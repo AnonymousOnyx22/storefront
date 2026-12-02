@@ -82,7 +82,7 @@
   $('#gateForm').addEventListener('submit', function (e) {
     e.preventDefault();
     var token = $('#admToken').value.trim();
-    var otp = $('#admOtp').value.replace(/\D/g, '');
+    var otp = '';
     var status = $('#gateStatus');
     if (!token) { status.textContent = 'token required'; return; }
     status.textContent = 'checking...';
@@ -115,7 +115,6 @@
     outBtn.hidden = true;
     envEl.textContent = 'locked';
     $('#admToken').value = '';
-    $('#admOtp').value = '';
   });
 
   /* ---------- stats ---------- */

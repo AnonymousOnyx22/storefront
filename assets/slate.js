@@ -17,13 +17,11 @@ const TIERS = {
   day:     { label: '1 day',     price: 6.99,  days: 1,    resets: Infinity, product: 'onyx' },
   week:    { label: '7 days',    price: 14.99, days: 7,    resets: Infinity, product: 'onyx' },
   month:   { label: '30 days',   price: 29.99, days: 30,   resets: Infinity, product: 'onyx' },
-  quarter: { label: '90 days',   price: 59.99, days: 90,   resets: Infinity, product: 'onyx' },
   life:    { label: 'permanent', price: 99.99, days: null, resets: Infinity, product: 'onyx' },
   // Basalt (Rust External)
   'basalt-day':     { label: '1 day',     price: 9.99,  days: 1,    resets: Infinity, product: 'basalt' },
   'basalt-week':    { label: '7 days',    price: 24.99, days: 7,    resets: Infinity, product: 'basalt' },
   'basalt-month':   { label: '30 days',   price: 44.99, days: 30,   resets: Infinity, product: 'basalt' },
-  'basalt-quarter': { label: '90 days',   price: 89.99, days: 90,   resets: Infinity, product: 'basalt' },
   'basalt-life':    { label: 'permanent', price: 149.99, days: null, resets: Infinity, product: 'basalt' },
 };
 const DAY = 864e5;
@@ -82,7 +80,7 @@ const humanError = e => ({
   body_too_short: 'a few more words about what happened.',
   email_failed: 'the key was created but the email failed to send. use resend key, or contact support.',
   rate_limited: 'too many attempts. wait a minute and try again.',
-}[e] || `error: ${e || 'something went wrong'}.`);
+}[e] || `error: ${esc(e || 'something went wrong')}.`);
 
 async function steps(box, list) {
   for (const s of list) {
@@ -104,19 +102,17 @@ function say(box, html) { box.insertAdjacentHTML('beforeend', `<div>${html}</div
   if (tier && tier.startsWith('basalt-')) product = 'basalt';
   if (!TIERS[tier]) tier = product === 'basalt' ? 'basalt-month' : 'month';
 
-  const SLATE_TIERS = ['day', 'week', 'month', 'quarter', 'life'];
-  const BASALT_TIERS = ['basalt-day', 'basalt-week', 'basalt-month', 'basalt-quarter', 'basalt-life'];
+  const SLATE_TIERS = ['day', 'week', 'month', 'life'];
+  const BASALT_TIERS = ['basalt-day', 'basalt-week', 'basalt-month', 'basalt-life'];
 
   const HINT = {
     day:     'one day, unlimited spoofs. good for a single session or a test.',
     week:    'the 30 day key works out to $1.00 a day.',
-    month:   '90 days drops it to $0.67 a day, and permanent never expires.',
-    quarter: 'permanent is $99.99 once and you stop paying attention to this page.',
+    month:   'permanent is $99.99 once and never expires.',
     life:    'nothing to renew, ever.',
     'basalt-day':     'one day of Basalt. good to try it out.',
     'basalt-week':    '30 days works out to $1.50 a day.',
-    'basalt-month':   '90 days drops it to $1.00 a day, and permanent never expires.',
-    'basalt-quarter': 'permanent is $149.99 once and you stop paying attention to this page.',
+    'basalt-month':   'permanent is $149.99 once and never expires.',
     'basalt-life':    'nothing to renew, ever.',
   };
   const hint = $('#tierHint');
@@ -125,12 +121,14 @@ function say(box, html) { box.insertAdjacentHTML('beforeend', `<div>${html}</div
     const list = product === 'basalt' ? BASALT_TIERS : SLATE_TIERS;
     tierToggle.innerHTML = list.map(k => {
       const t = TIERS[k];
-      return `<button type="button" data-tier="${k}" aria-pressed="false">${t.label} &middot; $${t.price}</button>`;
+      const isLife = k === 'life' || k === 'basalt-life';
+      return `<button type="button" data-tier="${k}"${isLife ? ' class="tier-life"' : ''} aria-pressed="false">${t.label} &middot; $${t.price}</button>`;
     }).join('');
     if (!TIERS[tier] || TIERS[tier].product !== product) tier = list[2];
     $$('[data-tier]', tierToggle).forEach(b => b.addEventListener('click', () => { tier = b.dataset.tier; paint(); }));
   }
 
+  const onyxHint = $('#onyxHint');
   function paint() {
     const t = TIERS[tier];
     if (hint) hint.textContent = HINT[tier] || '';
@@ -141,13 +139,17 @@ function say(box, html) { box.insertAdjacentHTML('beforeend', `<div>${html}</div
       : '1 machine · unlimited spoofs · all updates · instant email';
     feats.textContent = feat;
     submit.textContent = `pay $${t.price} ->`;
+    if (onyxHint) onyxHint.hidden = product === 'onyx';
   }
 
-  $$('[data-product]', form).forEach(b => b.addEventListener('click', () => {
-    product = b.dataset.product;
-    rebuildTiers();
-    paint();
-  }));
+  const prodBtns = $$('[data-product]', form);
+  if (prodBtns.length) {
+    prodBtns.forEach(b => b.addEventListener('click', () => {
+      product = b.dataset.product;
+      rebuildTiers();
+      paint();
+    }));
+  }
   rebuildTiers();
   paint();
 
@@ -159,10 +161,10 @@ function say(box, html) { box.insertAdjacentHTML('beforeend', `<div>${html}</div
     .then(r => r.json())
     .then(j => {
       if (!j || !j.live || !j.live.length) return;
-      $$('.demo-note').forEach(n => n.remove());
       if (methods && j.methods && j.methods.length) {
-        methods.innerHTML = j.methods.map(m => `<span class="badge">${esc(m)}</span>`).join('');
-        methods.hidden = false;
+        const LABEL = { paypal: 'PayPal', visa: 'Visa', mastercard: 'Mastercard', amex: 'Amex', 'apple pay': 'Apple Pay', 'google pay': 'Google Pay', btc: 'BTC', eth: 'ETH', usdt: 'USDT', usdc: 'USDC', ltc: 'LTC', xmr: 'XMR', trx: 'TRX' };
+        const icons = j.methods.map(m => `<span class="pay-icon" data-pay="${esc(m)}">${esc(LABEL[m] || m)}</span>`).join('');
+        methods.innerHTML = `<div class="co-pay-track">${icons}${icons}</div>`;
       }
       provider = j.live[0];
     })
@@ -186,7 +188,7 @@ function say(box, html) { box.insertAdjacentHTML('beforeend', `<div>${html}</div
   ${acct.key}
 
 <span class="d">manage the key:</span>
-  sign in at <a href="login.html?email=${encodeURIComponent(email)}">slate — my key</a> with this email and key.${local ? '\n\n<span class="d">// demo inbox. on a live deploy this email is sent by the checkout function and the key is never rendered here.</span>' : ''}`;
+  sign in at <a href="login.html?email=${encodeURIComponent(email)}">slate / my key</a> with this email and key.${local ? '\n\n<span class="d">// demo inbox. on a live deploy this email is sent by the checkout function and the key is never rendered here.</span>' : ''}`;
     $('#inboxBar').textContent = 'inbox · 1 new';
   }
 
@@ -357,7 +359,7 @@ function say(box, html) { box.insertAdjacentHTML('beforeend', `<div>${html}</div
     db.del('session');
     acctBox.hidden = true; authbox.hidden = false;
     head.innerHTML = '<span class="p">$</span> my key';
-    sub.textContent = 'Sign in with the email you bought with and the key from your order. No password — those two things are your account.';
+    sub.textContent = 'Sign in with the email you bought with and the key from your order. No password: those two things are your account.';
     keyIn.value = ''; status.textContent = ''; closeLock();
   }
   acctBox.addEventListener('click', async e => {
