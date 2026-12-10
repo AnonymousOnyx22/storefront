@@ -24,6 +24,7 @@
 </header>
 
 <main class="adm">
+  <!-- gate -->
   <section id="gate" class="adm-gate">
     <form id="gateForm" class="term" novalidate>
       <div class="term-bar"><span>~/admin/auth</span><span id="gateBar"></span></div>
@@ -36,35 +37,187 @@
     </form>
   </section>
 
+  <!-- console -->
   <section id="console" hidden>
-    <div class="adm-stats" id="admStats"></div>
+    <!-- tabs -->
+    <nav class="adm-tabs" role="tablist">
+      <button class="adm-tab active" role="tab" data-tab="dashboard" aria-selected="true">dashboard</button>
+      <button class="adm-tab" role="tab" data-tab="keys" aria-selected="false">keys</button>
+      <button class="adm-tab" role="tab" data-tab="tickets" aria-selected="false">tickets <span class="adm-tab-badge" id="ticketBadge" hidden>0</span></button>
+      <button class="adm-tab" role="tab" data-tab="activity" aria-selected="false">activity</button>
+      <button class="adm-tab" role="tab" data-tab="settings" aria-selected="false">settings</button>
+    </nav>
 
-    <div class="adm-tools">
-      <input id="admQ" type="search" placeholder="search email, key, tier or machine" autocomplete="off" spellcheck="false">
-      <select id="admPer" aria-label="rows per page">
-        <option value="25">25</option>
-        <option value="40" selected>40</option>
-        <option value="100">100</option>
-      </select>
-      <button type="button" id="admRefresh">refresh</button>
-      <button type="button" id="admExport">export csv</button>
-      <button type="button" id="admMode">tickets</button>
-      <span class="adm-count" id="admCount"></span>
+    <!-- tab: dashboard -->
+    <div class="adm-panel" id="panelDashboard" role="tabpanel">
+      <div class="adm-stats" id="admStats"></div>
+      <div class="adm-dash-grid">
+        <div class="adm-card">
+          <div class="adm-card-hd">tier breakdown</div>
+          <div class="adm-card-bd" id="dashTiers"></div>
+        </div>
+        <div class="adm-card">
+          <div class="adm-card-hd">recent orders (7d)</div>
+          <div class="adm-card-bd" id="dashRecent"></div>
+        </div>
+        <div class="adm-card">
+          <div class="adm-card-hd">pending payments</div>
+          <div class="adm-card-bd" id="dashPending"></div>
+        </div>
+        <div class="adm-card">
+          <div class="adm-card-hd">quick actions</div>
+          <div class="adm-card-bd" id="dashActions">
+            <div class="adm-quick">
+              <button type="button" id="qRefresh" class="btn ghost">refresh all</button>
+              <button type="button" id="qExport" class="btn ghost">export csv</button>
+              <button type="button" id="qRelease" class="btn ghost">push release</button>
+              <button type="button" id="qIssue" class="btn ghost">issue comp key</button>
+            </div>
+          </div>
+        </div>
+      </div>
     </div>
 
-    <div class="adm-grid">
-      <div class="adm-list">
-        <div class="adm-head">
-          <span>email</span><span>tier</span><span>expires</span><span>resets</span><span>machine</span><span>state</span>
-        </div>
-        <div id="admRows"></div>
+    <!-- tab: keys -->
+    <div class="adm-panel" id="panelKeys" role="tabpanel" hidden>
+      <div class="adm-tools">
+        <input id="admQ" type="search" placeholder="search email, key, tier or machine" autocomplete="off" spellcheck="false">
+        <select id="admPer" aria-label="rows per page">
+          <option value="25">25</option>
+          <option value="40" selected>40</option>
+          <option value="100">100</option>
+        </select>
+        <button type="button" id="admRefresh">refresh</button>
+        <button type="button" id="admExport">export csv</button>
+        <span class="adm-count" id="admCount"></span>
       </div>
-      <aside class="adm-detail" id="admDetail" hidden></aside>
+      <div class="adm-pager">
+        <button type="button" id="pagePrev" class="btn ghost" disabled>&lt; prev</button>
+        <span id="pageInfo" class="adm-count"></span>
+        <button type="button" id="pageNext" class="btn ghost" disabled>next &gt;</button>
+      </div>
+      <div class="adm-grid">
+        <div class="adm-list">
+          <div class="adm-head" id="admHead">
+            <span>email</span><span>tier</span><span>expires</span><span>resets</span><span>machine</span><span>state</span>
+          </div>
+          <div id="admRows"></div>
+        </div>
+        <aside class="adm-detail" id="admDetail" hidden></aside>
+      </div>
+    </div>
+
+    <!-- tab: tickets -->
+    <div class="adm-panel" id="panelTickets" role="tabpanel" hidden>
+      <div class="adm-tools">
+        <input id="tktQ" type="search" placeholder="search ticket id, email, subject or key" autocomplete="off" spellcheck="false">
+        <button type="button" id="tktRefresh">refresh</button>
+        <span class="adm-count" id="tktCount"></span>
+      </div>
+      <div class="adm-grid">
+        <div class="adm-list">
+          <div class="adm-head tickets">
+            <span>id</span><span>subject</span><span>state</span>
+          </div>
+          <div id="tktRows"></div>
+        </div>
+        <aside class="adm-detail" id="tktDetail" hidden></aside>
+      </div>
+    </div>
+
+    <!-- tab: activity -->
+    <div class="adm-panel" id="panelActivity" role="tabpanel" hidden>
+      <div class="adm-tools">
+        <input id="actQ" type="search" placeholder="filter by email, action or note" autocomplete="off" spellcheck="false">
+        <button type="button" id="actRefresh">refresh</button>
+        <span class="adm-count" id="actCount"></span>
+      </div>
+      <div class="adm-activity-list" id="actRows"></div>
+    </div>
+
+    <!-- tab: settings -->
+    <div class="adm-panel" id="panelSettings" role="tabpanel" hidden>
+      <div class="adm-settings-grid">
+        <div class="adm-card">
+          <div class="adm-card-hd">issue comp key</div>
+          <div class="adm-card-bd">
+            <p class="note" style="margin-bottom:12px">Issue a free key for replacements, refunds-in-kind, or promo.</p>
+            <div class="adm-form-row">
+              <label for="issueEmail">email</label>
+              <input id="issueEmail" type="email" placeholder="customer@example.com" autocomplete="off">
+            </div>
+            <div class="adm-form-row">
+              <label for="issueTier">tier</label>
+              <select id="issueTier">
+                <option value="day">day</option>
+                <option value="week">week</option>
+                <option value="month" selected>month</option>
+                <option value="life">lifetime</option>
+              </select>
+            </div>
+            <button type="button" id="issueBtn" class="btn">issue key</button>
+          </div>
+        </div>
+        <div class="adm-card">
+          <div class="adm-card-hd">push release notification</div>
+          <div class="adm-card-bd">
+            <p class="note" style="margin-bottom:12px">Send a release notification to Discord. Changelog appears in #changelog.</p>
+            <div class="adm-form-row">
+              <label for="relVer">version</label>
+              <input id="relVer" type="text" placeholder="1.3.0" autocomplete="off">
+            </div>
+            <div class="adm-form-row">
+              <label for="relChanges">changes</label>
+              <textarea id="relChanges" rows="4" placeholder="one change per line"></textarea>
+            </div>
+            <button type="button" id="releaseBtn" class="btn">push release</button>
+          </div>
+        </div>
+        <div class="adm-card">
+          <div class="adm-card-hd">confirm manual payment</div>
+          <div class="adm-card-bd">
+            <p class="note" style="margin-bottom:12px">Manually confirm a PayPal F&F or other off-platform payment and issue the key.</p>
+            <div class="adm-form-row">
+              <label for="confRef">payment ref</label>
+              <input id="confRef" type="text" placeholder="paypal transaction id" autocomplete="off">
+            </div>
+            <div class="adm-form-row">
+              <label for="confProvider">provider</label>
+              <select id="confProvider">
+                <option value="paypal">paypal</option>
+                <option value="crypto">crypto</option>
+                <option value="other">other</option>
+              </select>
+            </div>
+            <button type="button" id="confirmBtn" class="btn">confirm + issue</button>
+          </div>
+        </div>
+        <div class="adm-card">
+          <div class="adm-card-hd">tier definitions</div>
+          <div class="adm-card-bd" id="tierDefs">
+            <table class="adm-tier-table">
+              <thead><tr><th>tier</th><th>price</th><th>days</th><th>resets</th></tr></thead>
+              <tbody>
+                <tr><td>day</td><td>$6.99</td><td>1</td><td>unlimited</td></tr>
+                <tr><td>week</td><td>$14.99</td><td>7</td><td>unlimited</td></tr>
+                <tr><td>month</td><td>$29.99</td><td>30</td><td>unlimited</td></tr>
+                <tr><td>lifetime</td><td>$99.99</td><td>-</td><td>unlimited</td></tr>
+              </tbody>
+            </table>
+            <p class="note" style="margin-top:8px">Tier prices are set in core.mjs TIERS. Edit and redeploy to change.</p>
+          </div>
+        </div>
+      </div>
     </div>
   </section>
 </main>
 
 <div class="adm-toast" id="admToast" role="status" aria-live="polite"></div>
+
+<!-- modal backdrop -->
+<div class="adm-modal-bg" id="modalBg" hidden>
+  <div class="adm-modal" id="modal"></div>
+</div>
 
 <script src="admin.js"></script>
 </body>

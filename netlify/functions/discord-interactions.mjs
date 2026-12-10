@@ -8,7 +8,7 @@ import {
 } from '../lib/discord.mjs';
 import {
   TIERS, getOrderByKey, isKey, normKey, json, serve, expiresAt,
-  normEmail, isEmail, siteUrl,
+  normEmail, isEmail, siteUrl, saveOrder, touch,
 } from '../lib/core.mjs';
 
 const PUBLIC_KEY = () => process.env.DISCORD_APP_PUBLIC_KEY || '';
@@ -321,6 +321,16 @@ async function handleVerifySubmit(interaction) {
   if (order.revoked) return ephemeral('This key has been revoked.');
   const exp = expiresAt(order);
   if (exp != null && Date.now() > exp) return ephemeral('This key has expired. Renew to keep the role.');
+
+  if (order.discordId && order.discordId !== user.id) {
+    return ephemeral('This key is already bound to another Discord account.');
+  }
+
+  if (!order.discordId) {
+    order.discordId = user.id;
+    touch(order, 'discord_bind', `bound to ${user.username} (${user.id})`);
+    await saveOrder(order);
+  }
 
   await assignRole(user.id, roleId);
 

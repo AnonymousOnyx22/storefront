@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-Storefront for Slate products (useslate.net). Static HTML pages served by Netlify, with serverless functions for payments, licensing, and Discord integration. Sells: Onyx (HWID spoofer), Basalt (Rust external), and Obsidian (Rust internal, coming soon).
+Storefront for Slate products (useslate.net). Static HTML pages served by Netlify, with serverless functions for payments, licensing, and Discord integration. Currently sells Onyx (HWID spoofer) only. Basalt and Obsidian tiers are retired in core.mjs but kept for historical record resolution.
 
 ## Run
 
@@ -27,7 +27,7 @@ Storefront for Slate products (useslate.net). Static HTML pages served by Netlif
 
 All backend logic is in Netlify Functions (ESM). Shared core in `netlify/lib/core.mjs` handles: key issuance, tier definitions, Netlify Blobs persistence, email via Resend, Discord webhook notifications, rate limiting, TOTP admin auth.
 
-Payment flow: `checkout.mjs` creates an invoice with the first configured provider (paypal > stripe > nowpayments > cryptomus > hosted) -> provider callback hits `payment-webhook.mjs` (or `stripe-webhook.mjs`) -> signature verified -> key issued -> email sent -> Discord sale notification.
+Payment flow: `checkout.mjs` creates an invoice with the first configured provider (paypal > payop > nowpayments > cryptomus > hosted) -> provider callback hits `payment-webhook.mjs` (or `stripe-webhook.mjs`) -> signature verified -> key issued -> email sent -> Discord sale notification.
 
 Admin console: `admin/index.html` (noindex, unlinked) calls `admin.mjs` with `x-admin-token` + optional TOTP.
 

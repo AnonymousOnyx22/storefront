@@ -163,12 +163,14 @@ const handle = async event => {
 
     if (action === 'extend') {
       const acct = await load(body.email);
-      const days = Math.max(1, Math.min(Number(body.days) || 0, 3650));
+      const raw = Number(body.days) || 0;
+      const days = Math.max(-3650, Math.min(raw, 3650));
+      need(days !== 0, 'days_required');
       const t = TIERS[acct.tier];
       if (!t || t.days == null) return json(400, { error: 'tier_never_expires' });
       const base = Math.max(acct.started, Date.now());
       acct.started = base + days * DAY - t.days * DAY;
-      touch(acct, 'extend', `+${days}d`);
+      touch(acct, 'extend', `${days > 0 ? '+' : ''}${days}d`);
       await saveOrder(acct);
       return json(200, { ok: true, row: adminRow(acct) });
     }

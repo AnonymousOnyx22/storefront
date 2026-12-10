@@ -34,11 +34,6 @@
   status = 200
 
 [[redirects]]
-  from = "/reviews"
-  to = "/reviews.html"
-  status = 200
-
-[[redirects]]
   from = "/install"
   to = "/guide.html"
   status = 200
@@ -113,14 +108,15 @@
   status = 302
   force = true
 
-# the installer payload. served from this site so buyers do not need a GitHub
-# account; gated by the download function, never linked or indexed directly.
-[[headers]]
-  for = "/artifacts/*"
-  [headers.values]
-    cache-control = "public, max-age=3600"
-    x-robots-tag = "noindex, nofollow"
-    content-disposition = "attachment"
+# block direct access to artifacts. the download function validates the key
+# and issues a short-lived redirect; serving the files statically bypasses
+# that gate entirely. a 404 is better than a login wall because it does not
+# confirm that the path exists.
+[[redirects]]
+  from = "/artifacts/*"
+  to = "/404.html"
+  status = 404
+  force = true
 
 [[headers]]
   for = "/*"

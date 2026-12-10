@@ -1,10 +1,14 @@
 // GET /download?key=SLT-XXXX-XXXX-XXXX-XXXX
-// the link in the key email. a live, unrevoked, unexpired key gets a 302 to
-// the artifact; anything else gets a plain page saying why.
+// the link in the key email. a live, unrevoked, unexpired key gets the
+// artifact streamed from blob storage; anything else gets a plain page
+// saying why.
 //
-// SLATE_DOWNLOAD_URL may contain {key} if the host wants per-key links
-// (signed object storage, expiring url). otherwise it is a plain file url.
-import { normKey, isKey, getOrderByKey, expiresAt, isRevoked, limited } from '../lib/core.mjs';
+// SLATE_DOWNLOAD_URL is kept for backward compat: if set and it points to
+// an external host (S3, R2, etc.), the function 302s there. if unset or
+// same-origin, the function reads the "artifact" blob and streams it.
+import { normKey, isKey, getOrderByKey, expiresAt, isRevoked, limited, store } from '../lib/core.mjs';
+
+const BLOB_KEY = 'artifact:latest';
 
 const page = (code, title, body) => ({
   statusCode: code,
@@ -28,6 +32,21 @@ const page = (code, title, body) => ({
 <p><a href="/help.html#contact">open a ticket</a> &middot; <a href="/">Slate</a></p>`,
 });
 
+function isExternal(url) {
+  if (!url) return false;
+  try {
+    const u = new URL(url);
+    const site = process.env.SLATE_SITE_URL || process.env.URL || '';
+    if (site) {
+      const s = new URL(site);
+      if (u.hostname === s.hostname) return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 const handle = async event => {
   if (event.httpMethod !== 'GET' && event.httpMethod !== 'HEAD') {
     return page(405, 'method not allowed', 'this link only works as a normal browser link.');
@@ -40,9 +59,6 @@ const handle = async event => {
     return page(429, 'too many attempts', 'wait a few minutes and open the link from your email again.');
   }
 
-  const target = process.env.SLATE_DOWNLOAD_URL;
-  if (!target) return page(503, 'download not ready', 'this store has no artifact published yet. open a ticket and we will send it directly.');
-
   const acct = await getOrderByKey(key);
   if (!acct) return page(404, 'no key matches', 'that key is not in the order list. check the link in your email, or open a ticket with the address you bought with.');
   if (isRevoked(acct)) return page(403, 'this key was revoked', 'the key was refunded or withdrawn, so the download is closed too. open a ticket if you think that is wrong.');
@@ -53,17 +69,42 @@ const handle = async event => {
     return page(403, 'this key has expired', `the ${tierName} key ended on ${new Date(exp).toISOString().slice(0, 10)}. buy a new one to get a fresh link.`);
   }
 
-  return {
-    statusCode: 302,
-    headers: {
-      location: String(target).replace('{key}', encodeURIComponent(key)),
-      'cache-control': 'no-store',
-      'x-robots-tag': 'noindex',
-    },
-    body: '',
-  };
+  // external download URL (S3, R2, etc.): redirect there with per-key link
+  const target = process.env.SLATE_DOWNLOAD_URL;
+  if (isExternal(target)) {
+    return {
+      statusCode: 302,
+      headers: {
+        location: String(target).replace('{key}', encodeURIComponent(key)),
+        'cache-control': 'no-store',
+        'x-robots-tag': 'noindex',
+      },
+      body: '',
+    };
+  }
+
+  // same-origin or no URL: serve from blob storage
+  try {
+    const blob = await store().get(BLOB_KEY, { type: 'arrayBuffer' });
+    if (!blob) return page(503, 'download not ready', 'no artifact has been uploaded yet. open a ticket and we will send it directly.');
+    const buf = Buffer.from(blob);
+    return {
+      statusCode: 200,
+      headers: {
+        'content-type': 'application/zip',
+        'content-disposition': 'attachment; filename="slate-latest.zip"',
+        'content-length': String(buf.length),
+        'cache-control': 'no-store',
+        'x-robots-tag': 'noindex',
+      },
+      body: buf.toString('base64'),
+      isBase64Encoded: true,
+    };
+  } catch (e) {
+    console.error('download: blob read failed', e && e.message);
+    return page(503, 'download not ready', 'the artifact store is not reachable right now. try again in a few minutes, or open a ticket.');
+  }
 };
 
-// v1 handler shim loses the blob context; serve() runs it as a v2 function.
 import { serve } from '../lib/core.mjs';
 export default serve(handle);

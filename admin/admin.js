@@ -6,6 +6,7 @@
   var FN = '/.netlify/functions/admin';
   var KEY = 'slate:adm';
   var $ = function (s, r) { return (r || document).querySelector(s); };
+  var $$ = function (s, r) { return Array.from((r || document).querySelectorAll(s)); };
   var esc = function (s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
       return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
@@ -13,27 +14,46 @@
   };
   var fmtDate = function (ms) {
     if (!ms) return '-';
-    var d = new Date(ms);
-    return d.toISOString().slice(0, 10);
+    return new Date(ms).toISOString().slice(0, 10);
   };
   var fmtStamp = function (ms) {
     if (!ms) return '-';
-    var d = new Date(ms);
-    return d.toISOString().slice(5, 16).replace('T', ' ');
+    return new Date(ms).toISOString().slice(5, 16).replace('T', ' ');
   };
-  var money = function (n) { return '$' + Number(n || 0).toLocaleString('en-US'); };
+  var money = function (n) { return '$' + Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); };
 
-  var gate = $('#gate'), consoleBox = $('#console'), rowsBox = $('#admRows'), detail = $('#admDetail');
-  var q = $('#admQ'), per = $('#admPer'), countEl = $('#admCount'), statsEl = $('#admStats');
+  /* elements */
+  var gate = $('#gate'), consoleBox = $('#console');
   var toastEl = $('#admToast'), envEl = $('#admEnv'), outBtn = $('#admOut');
-  var headEl = $('.adm-head'), modeBtn = $('#admMode'), exportBtn = $('#admExport');
-  var headOrders = headEl.innerHTML;
+  var modalBg = $('#modalBg'), modalEl = $('#modal');
+
+  /* keys tab */
+  var rowsBox = $('#admRows'), detail = $('#admDetail');
+  var searchQ = $('#admQ'), perEl = $('#admPer'), countEl = $('#admCount');
+  var statsEl = $('#admStats');
+  var pagePrev = $('#pagePrev'), pageNext = $('#pageNext'), pageInfo = $('#pageInfo');
+
+  /* tickets tab */
+  var tktRows = $('#tktRows'), tktDetail = $('#tktDetail');
+  var tktQ = $('#tktQ'), tktCount = $('#tktCount');
+
+  /* activity tab */
+  var actRows = $('#actRows'), actQ = $('#actQ'), actCount = $('#actCount');
+
+  /* dashboard */
+  var dashTiers = $('#dashTiers'), dashRecent = $('#dashRecent'), dashPending = $('#dashPending');
+  var ticketBadge = $('#ticketBadge');
+
   var state = {
-    token: '', otp: '', page: 1, q: '', selected: null, rows: [], total: 0,
-    mode: 'orders', tickets: [], tsel: null, ticketsOpen: 0
+    token: '', otp: '',
+    page: 1, q: '', selected: null, rows: [], total: 0, per: 40,
+    tickets: [], tsel: null, ticketsOpen: 0,
+    allRows: [], statsData: null,
+    tab: 'dashboard'
   };
   var toastTimer;
 
+  /* ==================== util ==================== */
   function toast(msg) {
     toastEl.textContent = msg;
     toastEl.classList.add('show');
@@ -64,7 +84,50 @@
     });
   }
 
-  /* ---------- gate ---------- */
+  function tierLabel(t) {
+    return ({ day: '1 day', week: '7 days', month: '30 days', quarter: '90 days', life: 'permanent', once: 'one-time' })[t] || t || '-';
+  }
+
+  function rowState(r) {
+    if (r.revoked) return ['revoked', 'dead'];
+    if (r.expires && Date.now() > r.expires) return ['expired', 'dead'];
+    return ['live', 'live'];
+  }
+
+  function daysLeft(r) {
+    if (!r.expires) return null;
+    var d = Math.ceil((r.expires - Date.now()) / 864e5);
+    return d < 0 ? 0 : d;
+  }
+
+  /* ==================== tabs ==================== */
+  $$('.adm-tab').forEach(function (btn) {
+    btn.addEventListener('click', function () { switchTab(btn.dataset.tab); });
+  });
+
+  function switchTab(name) {
+    state.tab = name;
+    $$('.adm-tab').forEach(function (b) {
+      var active = b.dataset.tab === name;
+      b.classList.toggle('active', active);
+      b.setAttribute('aria-selected', active);
+    });
+    $$('.adm-panel').forEach(function (p) { p.hidden = true; });
+    var panel = {
+      dashboard: 'panelDashboard',
+      keys: 'panelKeys',
+      tickets: 'panelTickets',
+      activity: 'panelActivity',
+      settings: 'panelSettings'
+    }[name];
+    if (panel) $('#' + panel).hidden = false;
+
+    if (name === 'tickets' && !state.tickets.length) loadTickets();
+    if (name === 'activity') loadActivity();
+    if (name === 'keys' && !state.rows.length) loadKeys();
+  }
+
+  /* ==================== gate ==================== */
   function unlock(token, otp) {
     state.token = token;
     state.otp = otp;
@@ -75,18 +138,20 @@
       envEl.textContent = 'live';
       outBtn.hidden = false;
       paintStats(j.stats);
-      return load();
+      switchTab('dashboard');
+      loadKeys();
+      loadTickets();
+      loadPending();
     });
   }
 
   $('#gateForm').addEventListener('submit', function (e) {
     e.preventDefault();
     var token = $('#admToken').value.trim();
-    var otp = '';
     var status = $('#gateStatus');
     if (!token) { status.textContent = 'token required'; return; }
     status.textContent = 'checking...';
-    unlock(token, otp).then(function () {
+    unlock(token, '').then(function () {
       status.textContent = '';
     }).catch(function (err) {
       status.textContent = err.message;
@@ -101,54 +166,134 @@
     state.otp = '';
     state.selected = null;
     state.tsel = null;
-    state.mode = 'orders';
+    state.rows = [];
     state.tickets = [];
-    headEl.className = 'adm-head';
-    headEl.innerHTML = headOrders;
-    per.hidden = false;
-    exportBtn.hidden = false;
-    q.value = '';
-    q.placeholder = 'search email, key, tier or machine';
+    state.allRows = [];
     gate.hidden = false;
     consoleBox.hidden = true;
-    detail.hidden = true;
     outBtn.hidden = true;
     envEl.textContent = 'locked';
     $('#admToken').value = '';
   });
 
-  /* ---------- stats ---------- */
+  /* ==================== stats ==================== */
   function paintStats(s) {
     if (!s) return;
+    state.statsData = s;
     state.ticketsOpen = s.ticketsOpen || 0;
-    if (state.mode === 'orders') {
-      modeBtn.textContent = 'tickets' + (state.ticketsOpen ? ' (' + state.ticketsOpen + ')' : '');
-    }
+    updateTicketBadge();
+
     var cells = [
-      ['orders', s.orders],
-      ['live keys', s.live],
-      ['revenue', money(s.revenue)],
-      ['last 24h', s.last24],
-      ['last 7d', s.last7],
-      ['bound pcs', s.bound],
-      ['revoked', s.revoked],
-      ['permanent', s.byTier.life || 0],
-      ['tickets open', state.ticketsOpen]
+      ['orders', s.orders, ''],
+      ['live keys', s.live, 'green'],
+      ['revenue', money(s.revenue), ''],
+      ['last 24h', s.last24, ''],
+      ['last 7d', s.last7, ''],
+      ['bound pcs', s.bound, ''],
+      ['revoked', s.revoked, s.revoked ? 'red' : ''],
+      ['permanent', s.byTier && s.byTier.life || 0, '']
     ];
     statsEl.innerHTML = cells.map(function (c) {
-      return '<div class="adm-stat"><span class="k">' + c[0] + '</span><span class="v">' + esc(c[1]) + '</span></div>';
+      return '<div class="adm-stat"><span class="k">' + c[0] + '</span><span class="v' + (c[2] ? ' ' + c[2] : '') + '">' + esc(c[1]) + '</span></div>';
+    }).join('');
+
+    paintDashTiers(s);
+  }
+
+  function updateTicketBadge() {
+    if (state.ticketsOpen > 0) {
+      ticketBadge.textContent = state.ticketsOpen;
+      ticketBadge.hidden = false;
+    } else {
+      ticketBadge.hidden = true;
+    }
+  }
+
+  /* ==================== dashboard ==================== */
+  function paintDashTiers(s) {
+    if (!s || !s.byTier) { dashTiers.innerHTML = '<span class="note">no data</span>'; return; }
+    var tiers = ['day', 'week', 'month', 'life'];
+    var max = Math.max.apply(null, tiers.map(function (t) { return s.byTier[t] || 0; })) || 1;
+    dashTiers.innerHTML = tiers.map(function (t) {
+      var n = s.byTier[t] || 0;
+      var pct = Math.round((n / max) * 100);
+      return '<div class="adm-tier-bar">' +
+        '<span class="label">' + t + '</span>' +
+        '<div class="bar"><div class="fill" style="width:' + pct + '%"></div></div>' +
+        '<span class="num">' + n + '</span>' +
+        '</div>';
     }).join('');
   }
 
-  /* ---------- list ---------- */
-  function tierLabel(t) {
-    return ({ day: '1 day', week: '7 days', month: '30 days', quarter: '90 days', life: 'permanent', once: 'one-time' })[t] || t || '-';
+  function paintDashRecent(rows) {
+    var now = Date.now();
+    var week = rows.filter(function (r) { return (r.created || 0) > now - 7 * 864e5; });
+    if (!week.length) {
+      dashRecent.innerHTML = '<span class="note">no orders in the last 7 days</span>';
+      return;
+    }
+    dashRecent.innerHTML = week.slice(0, 8).map(function (r) {
+      var st = rowState(r);
+      return '<div style="display:flex;justify-content:space-between;padding:4px 0;font-size:12px;border-bottom:1px solid var(--faint)">' +
+        '<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1">' + esc(r.email) + '</span>' +
+        '<span style="color:var(--dim);margin:0 8px">' + esc(tierLabel(r.tier)) + '</span>' +
+        '<span class="st ' + st[1] + '" style="font-size:11px">' + st[0] + '</span>' +
+        '</div>';
+    }).join('');
   }
 
-  function rowState(r) {
-    if (r.revoked) return ['revoked', 'dead'];
-    if (r.expires && Date.now() > r.expires) return ['expired', 'dead'];
-    return ['live', 'live'];
+  function loadPending() {
+    call('pending').then(function (j) {
+      var rows = j.rows || [];
+      if (!rows.length) {
+        dashPending.innerHTML = '<span class="note">no pending payments</span>';
+        return;
+      }
+      dashPending.innerHTML = rows.map(function (r) {
+        return '<div class="adm-pending-row">' +
+          '<span class="e" title="' + esc(r.email) + '">' + esc(r.email) + '</span>' +
+          '<span>' + esc(r.tier) + '</span>' +
+          '<span>' + esc(r.ref) + '</span>' +
+          '<button data-ref="' + esc(r.ref) + '">confirm</button>' +
+          '</div>';
+      }).join('');
+      dashPending.querySelectorAll('button[data-ref]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          call('confirm', { ref: b.dataset.ref, provider: 'paypal' }).then(function () {
+            toast('payment confirmed, key issued');
+            loadPending();
+            loadKeys();
+          }).catch(function (err) { toast(err.message); });
+        });
+      });
+    }).catch(function () {
+      dashPending.innerHTML = '<span class="note">could not load pending</span>';
+    });
+  }
+
+  /* ==================== keys tab ==================== */
+  function loadKeys() {
+    return call('list', { q: state.q, page: state.page, per: state.per }).then(function (j) {
+      state.rows = j.rows;
+      state.total = j.total;
+      state.allRows = j.rows;
+      paintStats(j.stats);
+      paintRows(j.rows);
+      paintDashRecent(j.rows);
+      var from = j.total ? (j.page - 1) * j.per + 1 : 0;
+      var to = Math.min(j.page * j.per, j.total);
+      countEl.textContent = j.total + ' orders  ' + from + '-' + to;
+      var totalPages = Math.ceil(j.total / j.per);
+      pagePrev.disabled = j.page <= 1;
+      pageNext.disabled = j.page >= totalPages;
+      pageInfo.textContent = 'page ' + j.page + ' / ' + (totalPages || 1);
+      if (state.selected) {
+        var still = j.rows.filter(function (r) { return r.email === state.selected; })[0];
+        if (still) paintDetail(still);
+      }
+    }).catch(function (err) {
+      rowsBox.innerHTML = '<div class="adm-empty">' + esc(err.message) + '</div>';
+    });
   }
 
   function paintRows(rows) {
@@ -169,38 +314,226 @@
     }).join('');
   }
 
-  function load() {
-    return call('list', { q: state.q, page: state.page, per: Number(per.value) }).then(function (j) {
-      state.rows = j.rows;
-      state.total = j.total;
-      paintStats(j.stats);
-      paintRows(j.rows);
-      var from = j.total ? (j.page - 1) * j.per + 1 : 0;
-      var to = Math.min(j.page * j.per, j.total);
-      countEl.textContent = j.total + ' orders  ' + from + '-' + to;
-      if (state.selected) {
-        var still = j.rows.filter(function (r) { return r.email === state.selected; })[0];
-        if (still) paintDetail(still);
-      }
-    }).catch(function (err) {
-      rowsBox.innerHTML = '<div class="adm-empty">' + esc(err.message) + '</div>';
+  rowsBox.addEventListener('click', function (e) {
+    var row = e.target.closest('.adm-row');
+    if (!row) return;
+    var email = row.dataset.email;
+    rowsBox.querySelectorAll('.adm-row').forEach(function (x) { x.classList.remove('sel'); });
+    row.classList.add('sel');
+    call('get', { email: email }).then(function (j) { paintDetail(j.row); })
+      .catch(function (err) { toast(err.message); });
+  });
+
+  /* pagination */
+  pagePrev.addEventListener('click', function () {
+    if (state.page > 1) { state.page--; loadKeys(); }
+  });
+  pageNext.addEventListener('click', function () {
+    state.page++;
+    loadKeys();
+  });
+
+  /* search */
+  var debounce;
+  searchQ.addEventListener('input', function () {
+    clearTimeout(debounce);
+    debounce = setTimeout(function () {
+      state.q = searchQ.value.trim();
+      state.page = 1;
+      loadKeys();
+    }, 220);
+  });
+  perEl.addEventListener('change', function () {
+    state.per = Number(perEl.value);
+    state.page = 1;
+    loadKeys();
+  });
+  $('#admRefresh').addEventListener('click', function () {
+    loadKeys().then(function () { toast('refreshed'); });
+  });
+  $('#admExport').addEventListener('click', function () {
+    call('export', { q: state.q }).then(function (j) {
+      var blob = new Blob([j.csv], { type: 'text/csv' });
+      var a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'slate-orders-' + new Date().toISOString().slice(0, 10) + '.csv';
+      a.click();
+      setTimeout(function () { URL.revokeObjectURL(a.href); }, 4000);
+      toast(j.count + ' rows exported');
+    }).catch(function (err) { toast(err.message); });
+  });
+
+  /* ==================== key detail ==================== */
+  function paintDetail(r) {
+    state.selected = r.email;
+    detail.hidden = false;
+    var st = rowState(r);
+    var dl = daysLeft(r);
+    var hist = (r.history || []).map(function (h) {
+      return '<li><span>' + esc(fmtStamp(h.at)) + '</span><span class="w">' + esc(h.what) + '</span><span>' + esc(h.note || '') + '</span></li>';
+    }).join('');
+
+    detail.innerHTML =
+      '<div class="hd"><b>' + esc(r.email) + '</b><span class="badge ' + (st[1] === 'live' ? 'on' : '') + '">' + st[0] + '</span></div>' +
+      '<div class="bd">' +
+        '<div class="kv">' +
+          '<span class="k">key</span><span class="v">' + esc(r.key) + '</span>' +
+          '<span class="k">tier</span><span class="v">' + esc(tierLabel(r.tier)) + '</span>' +
+          '<span class="k">bought</span><span class="v">' + fmtDate(r.created) + '</span>' +
+          '<span class="k">started</span><span class="v">' + fmtDate(r.started) + '</span>' +
+          '<span class="k">expires</span><span class="v">' + (r.expires ? fmtDate(r.expires) + (dl !== null ? ' (' + dl + 'd left)' : '') : 'never') + '</span>' +
+          '<span class="k">resets left</span><span class="v">' + (r.resets === null ? 'unlimited' : r.resets) + '</span>' +
+          '<span class="k">machine</span><span class="v">' + esc(r.machine ? (r.machine.name + '  ' + (r.machine.hwid || '')) : 'not bound') + '</span>' +
+          '<span class="k">paid</span><span class="v">' + money(r.spent) + ' over ' + (r.orders || 1) + ' order' + ((r.orders || 1) === 1 ? '' : 's') + '</span>' +
+        '</div>' +
+
+        /* primary actions */
+        '<div class="adm-acts">' +
+          '<button data-a="copy">copy key</button>' +
+          '<button data-a="resend">resend email</button>' +
+          '<button data-a="reset">free reset</button>' +
+          '<button data-a="unbind">unbind pc</button>' +
+          (r.revoked
+            ? '<button data-a="unrevoke">restore</button>'
+            : '<button data-a="revoke" class="danger">revoke</button>') +
+        '</div>' +
+
+        /* extend / subtract days */
+        '<div class="adm-inline">' +
+          '<label>days</label>' +
+          '<button data-a="sub-days">-</button>' +
+          '<input id="detailDays" type="number" value="7" min="1" max="3650">' +
+          '<button data-a="add-days">+</button>' +
+        '</div>' +
+
+        /* change tier */
+        '<div class="adm-inline">' +
+          '<label>tier</label>' +
+          '<select id="detailTier">' +
+            '<option value="day"' + (r.tier === 'day' ? ' selected' : '') + '>day</option>' +
+            '<option value="week"' + (r.tier === 'week' ? ' selected' : '') + '>week</option>' +
+            '<option value="month"' + (r.tier === 'month' ? ' selected' : '') + '>month</option>' +
+            '<option value="life"' + (r.tier === 'life' ? ' selected' : '') + '>lifetime</option>' +
+          '</select>' +
+          '<button data-a="retier">change tier</button>' +
+        '</div>' +
+
+        /* set resets */
+        '<div class="adm-inline">' +
+          '<label>resets</label>' +
+          '<input id="detailResets" type="number" value="' + (r.resets === null ? '' : r.resets) + '" min="0" placeholder="blank = unlimited">' +
+          '<button data-a="setresets">set resets</button>' +
+        '</div>' +
+
+        /* support note */
+        '<div class="adm-note">' +
+          '<input id="admNote" placeholder="support note" value="' + esc(r.note || '') + '">' +
+          '<button type="button" data-a="note">save</button>' +
+        '</div>' +
+
+        '<p class="note" style="margin:0 0 4px">history</p>' +
+        '<ul class="adm-hist">' + (hist || '<li><span>-</span><span>-</span><span>nothing yet</span></li>') + '</ul>' +
+      '</div>';
+
+    detail.querySelectorAll('[data-a]').forEach(function (b) {
+      b.addEventListener('click', function () { act(b.dataset.a, r); });
     });
   }
 
-  /* ---------- tickets ---------- */
+  function act(what, r) {
+    var email = r.email;
+
+    if (what === 'copy') {
+      navigator.clipboard.writeText(r.key).then(function () { toast('key copied'); },
+        function () { toast('copy blocked by the browser'); });
+      return;
+    }
+    if (what === 'revoke' && !confirm('revoke ' + email + '? their key stops working immediately.')) return;
+
+    var note = $('#admNote') ? $('#admNote').value.trim() : '';
+
+    /* extend / subtract */
+    if (what === 'add-days' || what === 'sub-days') {
+      var daysInput = $('#detailDays');
+      var days = Number(daysInput ? daysInput.value : 7) || 7;
+      var signed = what === 'sub-days' ? -days : days;
+      call('extend', { email: email, days: signed }).then(function (j) {
+        toast((signed > 0 ? '+' : '') + signed + ' days');
+        if (j.row) paintDetail(j.row);
+        loadKeys();
+      }).catch(function (err) { toast(err.message); });
+      return;
+    }
+
+    /* retier */
+    if (what === 'retier') {
+      var sel = $('#detailTier');
+      var tier = sel ? sel.value : r.tier;
+      if (tier === r.tier && !confirm('tier is already ' + tier + '. reset started date anyway?')) return;
+      call('retier', { email: email, tier: tier }).then(function (j) {
+        toast('tier changed to ' + tier);
+        if (j.row) paintDetail(j.row);
+        loadKeys();
+      }).catch(function (err) { toast(err.message); });
+      return;
+    }
+
+    /* set resets */
+    if (what === 'setresets') {
+      var inp = $('#detailResets');
+      var n = inp && inp.value !== '' ? Number(inp.value) : null;
+      call('setresets', { email: email, n: n }).then(function (j) {
+        toast('resets set to ' + (n === null ? 'unlimited' : n));
+        if (j.row) paintDetail(j.row);
+        loadKeys();
+      }).catch(function (err) { toast(err.message); });
+      return;
+    }
+
+    var map = {
+      resend: ['resend', {}],
+      reset: ['reset', { note: note || 'support reset' }],
+      unbind: ['unbind', {}],
+      revoke: ['revoke', { note: note }],
+      unrevoke: ['unrevoke', { note: note }],
+      note: ['note', { note: note }]
+    };
+    var m = map[what];
+    if (!m) return;
+
+    call(m[0], Object.assign({ email: email }, m[1])).then(function (j) {
+      toast(what + ' ok');
+      if (j.row) paintDetail(j.row);
+      loadKeys();
+    }).catch(function (err) { toast(err.message); });
+  }
+
+  /* ==================== tickets tab ==================== */
+  function loadTickets() {
+    return call('tickets').then(function (j) {
+      state.tickets = j.rows || [];
+      state.ticketsOpen = j.open || 0;
+      updateTicketBadge();
+      paintTickets();
+      tktCount.textContent = j.total + ' tickets  ' + j.open + ' open';
+    }).catch(function (err) {
+      tktRows.innerHTML = '<div class="adm-empty">' + esc(err.message) + '</div>';
+    });
+  }
+
   function paintTickets() {
-    var qq = state.q.toLowerCase();
+    var qq = (tktQ.value || '').trim().toLowerCase();
     var list = qq
       ? state.tickets.filter(function (t) {
           return [t.id, t.email, t.subject, t.key || ''].join(' ').toLowerCase().indexOf(qq) >= 0;
         })
       : state.tickets;
     if (!list.length) {
-      rowsBox.innerHTML = '<div class="adm-empty">' +
+      tktRows.innerHTML = '<div class="adm-empty">' +
         (state.tickets.length ? 'no tickets match that search' : 'no tickets yet') + '</div>';
       return;
     }
-    rowsBox.innerHTML = list.map(function (t) {
+    tktRows.innerHTML = list.map(function (t) {
       var closed = t.status === 'closed';
       return '<div class="adm-trow' + (state.tsel === t.id ? ' sel' : '') + '" data-tid="' + esc(t.id) + '">' +
         '<span class="id">' + esc(t.id) + '</span>' +
@@ -211,27 +544,21 @@
     }).join('');
   }
 
-  function loadTickets() {
-    return call('tickets').then(function (j) {
-      state.tickets = j.rows || [];
-      state.ticketsOpen = j.open || 0;
-      paintTickets();
-      countEl.textContent = j.total + ' tickets  ' + j.open + ' open';
-      modeBtn.textContent = 'orders';
-      if (state.tsel) {
-        var still = state.tickets.filter(function (t) { return t.id === state.tsel; })[0];
-        if (still) paintTicket(still);
-      }
-    }).catch(function (err) {
-      rowsBox.innerHTML = '<div class="adm-empty">' + esc(err.message) + '</div>';
-    });
-  }
+  tktRows.addEventListener('click', function (e) {
+    var trow = e.target.closest('.adm-trow');
+    if (!trow) return;
+    var tid = trow.dataset.tid;
+    tktRows.querySelectorAll('.adm-trow').forEach(function (x) { x.classList.remove('sel'); });
+    trow.classList.add('sel');
+    var hit = state.tickets.filter(function (t) { return t.id === tid; })[0];
+    if (hit) paintTicket(hit);
+  });
 
   function paintTicket(t) {
     state.tsel = t.id;
-    detail.hidden = false;
+    tktDetail.hidden = false;
     var closed = t.status === 'closed';
-    detail.innerHTML =
+    tktDetail.innerHTML =
       '<div class="hd"><b>' + esc(t.id) + '</b><span class="badge ' + (closed ? '' : 'on') + '">' +
         (closed ? 'closed' : 'open') + '</span></div>' +
       '<div class="bd">' +
@@ -251,14 +578,18 @@
         '</div>' +
       '</div>';
 
-    detail.querySelectorAll('[data-t]').forEach(function (b) {
+    tktDetail.querySelectorAll('[data-t]').forEach(function (b) {
       b.addEventListener('click', function () { ticketAct(b.dataset.t, t); });
     });
   }
 
   function ticketAct(what, t) {
     if (what === 'order') {
-      setMode('orders', t.email);
+      switchTab('keys');
+      searchQ.value = t.email;
+      state.q = t.email;
+      state.page = 1;
+      loadKeys();
       return;
     }
     call('ticket-' + what, { id: t.id }).then(function (j) {
@@ -268,156 +599,107 @@
     }).catch(function (err) { toast(err.message); });
   }
 
-  function setMode(m, prefill) {
-    if (m === state.mode) return;
-    state.mode = m;
-    state.selected = null;
-    state.tsel = null;
-    state.q = prefill || '';
-    q.value = prefill || '';
-    state.page = 1;
-    detail.hidden = true;
+  var tktDebounce;
+  tktQ.addEventListener('input', function () {
+    clearTimeout(tktDebounce);
+    tktDebounce = setTimeout(paintTickets, 220);
+  });
+  $('#tktRefresh').addEventListener('click', function () {
+    loadTickets().then(function () { toast('refreshed'); });
+  });
 
-    if (m === 'tickets') {
-      per.hidden = true;
-      exportBtn.hidden = true;
-      headEl.className = 'adm-head tickets';
-      headEl.innerHTML = '<span>id</span><span>subject</span><span>state</span>';
-      q.placeholder = 'search ticket id, email, subject or key';
-      countEl.textContent = '';
-      rowsBox.innerHTML = '<div class="adm-empty">loading...</div>';
-      loadTickets();
-    } else {
-      per.hidden = false;
-      exportBtn.hidden = false;
-      headEl.className = 'adm-head';
-      headEl.innerHTML = headOrders;
-      q.placeholder = 'search email, key, tier or machine';
-      countEl.textContent = '';
-      modeBtn.textContent = 'tickets' + (state.ticketsOpen ? ' (' + state.ticketsOpen + ')' : '');
-      load();
-    }
-  }
+  /* ==================== activity tab ==================== */
+  function loadActivity() {
+    call('list', { q: '', page: 1, per: 200 }).then(function (j) {
+      var allHistory = [];
+      (j.rows || []).forEach(function (r) {
+        (r.history || []).forEach(function (h) {
+          allHistory.push({ email: r.email, at: h.at, what: h.what, note: h.note || '' });
+        });
+      });
+      allHistory.sort(function (a, b) { return (b.at || 0) - (a.at || 0); });
 
-  /* ---------- detail ---------- */
-  function paintDetail(r) {
-    state.selected = r.email;
-    detail.hidden = false;
-    var st = rowState(r);
-    var hist = (r.history || []).map(function (h) {
-      return '<li><span>' + esc(fmtStamp(h.at)) + '</span><span class="w">' + esc(h.what) + '</span><span>' + esc(h.note || '') + '</span></li>';
-    }).join('');
+      var qq = (actQ.value || '').trim().toLowerCase();
+      var filtered = qq
+        ? allHistory.filter(function (h) {
+            return [h.email, h.what, h.note].join(' ').toLowerCase().indexOf(qq) >= 0;
+          })
+        : allHistory;
 
-    detail.innerHTML =
-      '<div class="hd"><b>' + esc(r.email) + '</b><span class="badge ' + (st[1] === 'live' ? 'on' : '') + '">' + st[0] + '</span></div>' +
-      '<div class="bd">' +
-        '<div class="kv">' +
-          '<span class="k">key</span><span class="v">' + esc(r.key) + '</span>' +
-          '<span class="k">tier</span><span class="v">' + esc(tierLabel(r.tier)) + '</span>' +
-          '<span class="k">bought</span><span class="v">' + fmtDate(r.created) + '</span>' +
-          '<span class="k">started</span><span class="v">' + fmtDate(r.started) + '</span>' +
-          '<span class="k">expires</span><span class="v">' + (r.expires ? fmtDate(r.expires) : 'never') + '</span>' +
-          '<span class="k">resets left</span><span class="v">' + (r.resets === null ? 'unlimited' : r.resets) + '</span>' +
-          '<span class="k">machine</span><span class="v">' + esc(r.machine ? (r.machine.name + '  ' + (r.machine.hwid || '')) : 'not bound') + '</span>' +
-          '<span class="k">paid</span><span class="v">' + money(r.spent) + ' over ' + (r.orders || 1) + ' order' + ((r.orders || 1) === 1 ? '' : 's') + '</span>' +
-        '</div>' +
-        '<div class="adm-acts">' +
-          '<button data-a="copy">copy key</button>' +
-          '<button data-a="resend">resend</button>' +
-          '<button data-a="reset">free reset</button>' +
-          '<button data-a="unbind">unbind</button>' +
-          '<button data-a="extend">+7 days</button>' +
-          (r.revoked
-            ? '<button data-a="unrevoke">restore</button>'
-            : '<button data-a="revoke" class="danger">revoke</button>') +
-        '</div>' +
-        '<div class="adm-note">' +
-          '<input id="admNote" placeholder="support note" value="' + esc(r.note || '') + '">' +
-          '<button type="button" data-a="note">save</button>' +
-        '</div>' +
-        '<p class="note" style="margin:0 0 4px">history</p>' +
-        '<ul class="adm-hist">' + (hist || '<li><span>-</span><span>-</span><span>nothing yet</span></li>') + '</ul>' +
-      '</div>';
-
-    detail.querySelectorAll('[data-a]').forEach(function (b) {
-      b.addEventListener('click', function () { act(b.dataset.a, r); });
-    });
-  }
-
-  function act(what, r) {
-    var email = r.email;
-    if (what === 'copy') {
-      navigator.clipboard.writeText(r.key).then(function () { toast('key copied'); },
-        function () { toast('copy blocked by the browser'); });
-      return;
-    }
-    if (what === 'revoke' && !confirm('revoke ' + email + '? their key stops working immediately.')) return;
-
-    var note = $('#admNote') ? $('#admNote').value.trim() : '';
-    var map = {
-      resend: ['resend', {}],
-      reset: ['reset', { note: note || 'support reset' }],
-      unbind: ['unbind', {}],
-      extend: ['extend', { days: 7 }],
-      revoke: ['revoke', { note: note }],
-      unrevoke: ['unrevoke', { note: note }],
-      note: ['note', { note: note }]
-    };
-    var m = map[what];
-    if (!m) return;
-
-    call(m[0], Object.assign({ email: email }, m[1])).then(function (j) {
-      toast(what + ' ok');
-      if (j.row) paintDetail(j.row);
-      load();
+      actCount.textContent = filtered.length + ' events';
+      if (!filtered.length) {
+        actRows.innerHTML = '<div class="adm-empty">no activity</div>';
+        return;
+      }
+      actRows.innerHTML = filtered.slice(0, 200).map(function (h) {
+        return '<div class="adm-act-row">' +
+          '<span class="ts">' + fmtStamp(h.at) + '</span>' +
+          '<span class="em">' + esc(h.email) + '</span>' +
+          '<span class="what">' + esc(h.what) + '</span>' +
+          '<span class="note">' + esc(h.note) + '</span>' +
+          '</div>';
+      }).join('');
     }).catch(function (err) {
-      toast(err.message);
+      actRows.innerHTML = '<div class="adm-empty">' + esc(err.message) + '</div>';
     });
   }
 
-  rowsBox.addEventListener('click', function (e) {
-    var trow = e.target.closest('.adm-trow');
-    if (trow) {
-      var tid = trow.dataset.tid;
-      rowsBox.querySelectorAll('.adm-trow').forEach(function (x) { x.classList.remove('sel'); });
-      trow.classList.add('sel');
-      var hit = state.tickets.filter(function (t) { return t.id === tid; })[0];
-      if (hit) paintTicket(hit);
-      return;
-    }
-    var row = e.target.closest('.adm-row');
-    if (!row) return;
-    var email = row.dataset.email;
-    rowsBox.querySelectorAll('.adm-row').forEach(function (x) { x.classList.remove('sel'); });
-    row.classList.add('sel');
-    call('get', { email: email }).then(function (j) { paintDetail(j.row); })
-      .catch(function (err) { toast(err.message); });
+  var actDebounce;
+  actQ.addEventListener('input', function () {
+    clearTimeout(actDebounce);
+    actDebounce = setTimeout(loadActivity, 300);
+  });
+  $('#actRefresh').addEventListener('click', function () {
+    loadActivity();
+    toast('refreshed');
   });
 
-  modeBtn.addEventListener('click', function () {
-    setMode(state.mode === 'orders' ? 'tickets' : 'orders');
+  /* ==================== settings actions ==================== */
+  $('#issueBtn').addEventListener('click', function () {
+    var email = $('#issueEmail').value.trim();
+    var tier = $('#issueTier').value;
+    if (!email || !email.includes('@')) { toast('enter a valid email'); return; }
+    if (!confirm('issue free ' + tier + ' key to ' + email + '?')) return;
+    call('issue', { email: email, tier: tier }).then(function (j) {
+      toast('key issued' + (j.emailed ? ' and emailed' : ''));
+      $('#issueEmail').value = '';
+      loadKeys();
+    }).catch(function (err) { toast(err.message); });
   });
 
-  /* ---------- toolbar ---------- */
-  var debounce;
-  q.addEventListener('input', function () {
-    clearTimeout(debounce);
-    debounce = setTimeout(function () {
-      state.q = q.value.trim();
-      if (state.mode === 'tickets') { paintTickets(); return; }
-      state.page = 1;
-      load();
-    }, 220);
+  $('#releaseBtn').addEventListener('click', function () {
+    var ver = $('#relVer').value.trim();
+    var changes = $('#relChanges').value.trim().split('\n').filter(Boolean);
+    if (!ver) { toast('version required'); return; }
+    call('release', { version: ver, changes: changes }).then(function () {
+      toast('release notification sent');
+      $('#relVer').value = '';
+      $('#relChanges').value = '';
+    }).catch(function (err) { toast(err.message); });
   });
 
-  per.addEventListener('change', function () { state.page = 1; load(); });
-  $('#admRefresh').addEventListener('click', function () {
-    var p = state.mode === 'tickets' ? loadTickets() : load();
-    p.then(function () { toast('refreshed'); });
+  $('#confirmBtn').addEventListener('click', function () {
+    var ref = $('#confRef').value.trim();
+    var provider = $('#confProvider').value;
+    if (!ref) { toast('payment ref required'); return; }
+    if (!confirm('confirm payment ' + ref + ' and issue key?')) return;
+    call('confirm', { ref: ref, provider: provider }).then(function (j) {
+      toast('payment confirmed' + (j.emailed ? ', key emailed' : ''));
+      $('#confRef').value = '';
+      loadKeys();
+      loadPending();
+    }).catch(function (err) { toast(err.message); });
   });
 
-  $('#admExport').addEventListener('click', function () {
-    call('export', { q: state.q }).then(function (j) {
+  /* dashboard quick actions */
+  $('#qRefresh').addEventListener('click', function () {
+    loadKeys();
+    loadTickets();
+    loadPending();
+    toast('refreshed');
+  });
+  $('#qExport').addEventListener('click', function () {
+    call('export', { q: '' }).then(function (j) {
       var blob = new Blob([j.csv], { type: 'text/csv' });
       var a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
@@ -427,8 +709,20 @@
       toast(j.count + ' rows exported');
     }).catch(function (err) { toast(err.message); });
   });
+  $('#qRelease').addEventListener('click', function () { switchTab('settings'); });
+  $('#qIssue').addEventListener('click', function () { switchTab('settings'); });
 
-  /* ---------- resume ---------- */
+  /* ==================== modal ==================== */
+  modalBg.addEventListener('click', function (e) {
+    if (e.target === modalBg) closeModal();
+  });
+
+  function closeModal() {
+    modalBg.hidden = true;
+    modalEl.innerHTML = '';
+  }
+
+  /* ==================== resume ==================== */
   try {
     var saved = JSON.parse(sessionStorage.getItem(KEY) || 'null');
     if (saved && saved.token) {

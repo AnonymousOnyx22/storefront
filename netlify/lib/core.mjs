@@ -10,16 +10,15 @@ export const TIERS = {
   day:     { label: '1 day',     price: 6.99,  days: 1,    resets: Infinity, product: 'onyx' },
   week:    { label: '7 days',    price: 14.99, days: 7,    resets: Infinity, product: 'onyx' },
   month:   { label: '30 days',   price: 29.99, days: 30,   resets: Infinity, product: 'onyx' },
-  quarter: { label: '90 days',   price: 59.99, days: 90,   resets: Infinity, product: 'onyx' },
   life:    { label: 'permanent', price: 99.99, days: null, resets: Infinity, product: 'onyx' },
-  // basalt (rust external)
-  'basalt-day':     { label: '1 day',     price: 9.99,  days: 1,    resets: Infinity, product: 'basalt' },
-  'basalt-week':    { label: '7 days',    price: 24.99, days: 7,    resets: Infinity, product: 'basalt' },
-  'basalt-month':   { label: '30 days',   price: 44.99, days: 30,   resets: Infinity, product: 'basalt' },
-  'basalt-quarter': { label: '90 days',   price: 89.99, days: 90,   resets: Infinity, product: 'basalt' },
-  'basalt-life':    { label: 'permanent', price: 149.99, days: null, resets: Infinity, product: 'basalt' },
   // retired: kept only so old records and admin history still resolve.
+  quarter: { label: '90 days',   price: 59.99, days: 90,   resets: Infinity, retired: true, product: 'onyx' },
   once:    { label: 'one-time spoof', price: 12, days: null, resets: 0, retired: true, product: 'onyx' },
+  'basalt-day':     { label: '1 day',     price: 9.99,  days: 1,    resets: Infinity, retired: true, product: 'basalt' },
+  'basalt-week':    { label: '7 days',    price: 24.99, days: 7,    resets: Infinity, retired: true, product: 'basalt' },
+  'basalt-month':   { label: '30 days',   price: 44.99, days: 30,   resets: Infinity, retired: true, product: 'basalt' },
+  'basalt-quarter': { label: '90 days',   price: 89.99, days: 90,   resets: Infinity, retired: true, product: 'basalt' },
+  'basalt-life':    { label: 'permanent', price: 149.99, days: null, resets: Infinity, retired: true, product: 'basalt' },
 };
 
 const DAY = 864e5;

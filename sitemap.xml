@@ -8,7 +8,6 @@
   <url><loc>https://useslate.net/checkout.html</loc><priority>0.8</priority><changefreq>monthly</changefreq></url>
   <url><loc>https://useslate.net/guide.html</loc><priority>0.7</priority><changefreq>monthly</changefreq></url>
   <url><loc>https://useslate.net/help.html</loc><priority>0.7</priority><changefreq>monthly</changefreq></url>
-  <url><loc>https://useslate.net/reviews.html</loc><priority>0.7</priority><changefreq>weekly</changefreq></url>
   <url><loc>https://useslate.net/status.html</loc><priority>0.6</priority><changefreq>daily</changefreq></url>
   <url><loc>https://useslate.net/changelog.html</loc><priority>0.5</priority><changefreq>weekly</changefreq></url>
   <url><loc>https://useslate.net/terms.html</loc><priority>0.3</priority><changefreq>monthly</changefreq></url>

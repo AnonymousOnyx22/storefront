@@ -3,11 +3,11 @@
 // header, a ?p= query param, or inferred from the body. each signature is
 // checked with that provider's own scheme before anything is issued.
 import {
-  TIERS, json, getOrder, issueKey, sendKeyEmail, takePending, normEmail, notify, siteUrl,
-  alreadyFulfilled, markFulfilled,
+  TIERS, json, getOrder, getOrderByKey, issueKey, sendKeyEmail, takePending, normEmail, notify, siteUrl,
+  alreadyFulfilled, markFulfilled, saveOrder, touch,
 } from '../lib/core.mjs';
 import { providerById, available, PROVIDERS } from '../lib/payments.mjs';
-import { searchMembers, assignRole } from '../lib/discord.mjs';
+import { searchMembers, assignRole, removeRole } from '../lib/discord.mjs';
 
 const PAID = {
   // 'confirmed' means the chain has confirmed the buyer's tx, not that funds
@@ -78,6 +78,58 @@ const handle = async event => {
 
   let body;
   try { body = JSON.parse(raw); } catch (e) { return json(400, { error: 'bad_json' }); }
+
+  // stripe refund and dispute events: revoke the key so a refunded buyer
+  // loses access immediately instead of keeping a working key forever.
+  if (provider.id === 'stripe') {
+    const evType = body.type || '';
+    if (evType === 'charge.refunded' || evType === 'charge.dispute.created') {
+      const email = normEmail(body.data?.object?.metadata?.email
+        || body.data?.object?.receipt_email);
+      if (email) {
+        const acct = await getOrder(email);
+        if (acct && !acct.revoked) {
+          acct.revoked = true;
+          acct.revokedAt = Date.now();
+          touch(acct, evType === 'charge.refunded' ? 'refund_revoke' : 'dispute_revoke',
+            `automatic: ${evType}`);
+          await saveOrder(acct);
+          const verifiedRole = process.env.DISCORD_VERIFIED_ROLE_ID || '';
+          if (verifiedRole) {
+            try {
+              const members = await searchMembers(email, 1);
+              if (members?.length && members[0].user) {
+                await removeRole(members[0].user.id, verifiedRole);
+              }
+            } catch (e) { /* best effort */ }
+          }
+          notify('REVOKED', [], 'warn', [
+            { name: 'reason', value: evType },
+            { name: 'buyer', value: email },
+            { name: 'key', value: `\`${acct.key}\`` },
+          ]).catch(() => {});
+        }
+      }
+      return json(200, { ok: true, action: 'revoked', event: evType });
+    }
+    if (evType === 'charge.dispute.closed') {
+      const outcome = body.data?.object?.status;
+      if (outcome === 'won') {
+        const email = normEmail(body.data?.object?.metadata?.email
+          || body.data?.object?.evidence?.customer_email_address);
+        if (email) {
+          const acct = await getOrder(email);
+          if (acct && acct.revoked) {
+            acct.revoked = false;
+            delete acct.revokedAt;
+            touch(acct, 'dispute_won', 'automatic: dispute resolved in our favor');
+            await saveOrder(acct);
+          }
+        }
+      }
+      return json(200, { ok: true, action: 'dispute_closed', outcome });
+    }
+  }
 
   // always answer 200 to a verified callback the processor may retry, even if we ignore it
   if (!paid(provider.id, body)) return json(200, { ok: true, ignored: 'not_paid' });

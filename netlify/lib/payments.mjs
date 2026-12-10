@@ -327,7 +327,7 @@ const hosted = {
   },
 };
 
-export const PROVIDERS = [paypal, payop, stripe, nowpayments, cryptomus, hosted];
+export const PROVIDERS = [paypal, payop, nowpayments, cryptomus, hosted];
 
 export const providerById = id => PROVIDERS.find(p => p.id === id) || null;
 

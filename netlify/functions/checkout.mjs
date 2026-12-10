@@ -52,8 +52,10 @@ const handle = async event => {
     }
   }
 
-  // nothing wired up: refuse, unless this is an explicit test deploy
-  if (process.env.SLATE_DEMO !== '1') return json(503, { error: 'no_payment' });
+  // nothing wired up: refuse, unless this is a non-production test deploy
+  const isDemo = process.env.SLATE_DEMO === '1'
+    && process.env.CONTEXT !== 'production';
+  if (!isDemo) return json(503, { error: 'no_payment' });
 
   const existing = await getOrder(email);
   const acct = await issueKey(email, tier, existing);

@@ -135,7 +135,7 @@ const PAGES = {
   'index.html': '~/', 'guide.html': '~/install', 'help.html': '~/help',
   'changelog.html': '~/updates', 'login.html': '~/my-key', 'checkout.html': '~/checkout',
   'privacy.html': '~/privacy', 'terms.html': '~/terms', '404.html': '~/lost',
-  'games.html': '~/games', 'status.html': '~/status', 'reviews.html': '~/reviews',
+  'games.html': '~/games', 'status.html': '~/status',
 };
 const veil = document.createElement('div');
 veil.className = 'veil'; veil.setAttribute('aria-hidden', 'true');
@@ -225,7 +225,6 @@ const PAL_ITEMS = [
   { k: 'buy', d: 'get a key by email', go: 'checkout.html' },
   { k: 'my key', d: 'sign in with your email and key', go: 'login.html' },
   { k: 'status', d: 'detection status and uptime', go: 'status.html' },
-  { k: 'reviews', d: 'what buyers are saying', go: 'reviews.html' },
   { k: 'updates', d: 'what changed in each version', go: 'changelog.html' },
   { k: 'privacy', d: 'what we store and why', go: 'privacy.html' },
   { k: 'terms', d: 'the agreement, in plain words', go: 'terms.html' },

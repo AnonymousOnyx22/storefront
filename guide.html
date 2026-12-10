@@ -1,4 +1,4 @@
-﻿<!doctype html>
+<!doctype html>
 <html lang="en" class="no-js">
 <head>
 <meta charset="utf-8">
@@ -27,11 +27,10 @@
 
 <div class="topbar">
   <div class="topbar-in wrap">
-    <span class="live"><i></i><b id="onlineCount">24</b> online</span>
-    <span class="tb-sep">/</span>
+    
     <span>instant delivery</span>
     <span class="tb-sep">/</span>
-    <span>24/7 support</span>
+    <span>discord support</span>
     <span class="tb-right">
       <span class="d">existing user?</span>
       <a href="login.html">sign in</a>
@@ -47,8 +46,6 @@
       <div class="brand-menu">
         <p class="bm-head">Slate Projects</p>
         <a class="bm-item" href="index.html"><b>Onyx</b><span>HWID Spoofer</span><em>available</em></a>
-        <a class="bm-item" href="basalt.html"><b>Basalt</b><span>Rust External</span><em>in development</em></a>
-        <a class="bm-item" href="obsidian.html"><b>Obsidian</b><span>Rust Internal</span><em>in development</em></a>
       </div>
     </div>
     <ul class="links dots">
@@ -56,7 +53,6 @@
       <li><a href="products.html">products</a></li>
       <li><a href="games.html">games</a></li>
       <li><a href="status.html">status</a></li>
-      <li><a href="reviews.html">reviews</a></li>
       <li><a href="guide.html" aria-current="page">install</a></li>
       <li><a href="help.html">help</a></li>
       <li><a href="login.html">my key</a></li>
@@ -74,7 +70,6 @@
   <a href="guide.html"><span class="d">cd</span> ~/install</a>
   <a href="help.html"><span class="d">cd</span> ~/help</a>
   <a href="login.html"><span class="d">cd</span> ~/my-key</a>
-  <a href="reviews.html"><span class="d">cd</span> ~/reviews</a>
   <a href="privacy.html"><span class="d">cd</span> ~/privacy</a>
   <a href="terms.html"><span class="d">cd</span> ~/terms</a>
 </div>
@@ -112,6 +107,7 @@
         <div>
           <h2>Check your PC is supported</h2>
           <p>Onyx runs on <b>Windows 10 or 11, 64-bit, Intel or AMD, UEFI boot</b>. That is nearly every PC built since 2012. It does not run on 32-bit Windows, Windows on ARM, or older machines that still boot in legacy BIOS mode.</p>
+          <p><b>Secure Boot must be off.</b> The kernel components are test-signed. If Secure Boot is on, Windows blocks them silently and the spoof will not apply. You can check in <b>msinfo32</b> under <b>Secure Boot State</b>. To turn it off, enter your BIOS/UEFI settings at boot (usually Del or F2) and disable Secure Boot under the Security or Boot tab.</p>
           <p>Not sure? Press <b>Win + R</b>, type <b>msinfo32</b> and press enter. Look at <b>System Type</b> and <b>BIOS Mode</b>. You want <b>x64-based PC</b> and <b>UEFI</b>.</p>
           <p>You will need administrator rights on the PC, the same permission you need to install any program. If it is a work or school machine, ask before installing.</p>
           <div class="pc-check" id="pc">
