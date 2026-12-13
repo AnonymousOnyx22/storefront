@@ -25,6 +25,7 @@ import { createServer } from 'node:http';
 const GUILD = process.env.DISCORD_GUILD_ID;
 const STATUS_CHANNEL = process.env.DISCORD_STATUS_CHANNEL;
 const LOG_CHANNEL = process.env.DISCORD_LOG_CHANNEL;
+const ALERT_WEBHOOK = process.env.DISCORD_WEBHOOK_SALES || process.env.ALERT_WEBHOOK;
 const CHECK_INTERVAL = 5 * 60 * 1000;
 const KEEPALIVE_INTERVAL = 4 * 60 * 1000;
 
@@ -148,17 +149,29 @@ class Watcher {
   }
 
   async postStatusUpdate(up, result) {
-    if (!STATUS_CHANNEL) return;
-    const line = `${up ? '[UP]' : '[DOWN]'} **${this.name}** -- ${result.ms}ms${up ? '' : ' (' + result.detail + ')'}`;
-    await discordApi(this.token, 'POST', `/channels/${STATUS_CHANNEL}/messages`, {
-      embeds: [{
-        title: up ? `${this.name.toUpperCase()}: UP` : `${this.name.toUpperCase()}: DOWN`,
-        color: up ? 0x2ecc71 : 0xe74c3c,
-        description: line,
-        footer: { text: this.url },
-        timestamp: new Date().toISOString(),
-      }],
-    });
+    const embed = {
+      title: up ? `${this.name.toUpperCase()}: RECOVERED` : `${this.name.toUpperCase()}: DOWN`,
+      color: up ? 0x2ecc71 : 0xe74c3c,
+      description: up
+        ? `${this.name} is back online (${result.ms}ms)`
+        : `${this.name} is unreachable: ${result.detail}`,
+      footer: { text: this.url },
+      timestamp: new Date().toISOString(),
+    };
+
+    if (STATUS_CHANNEL) {
+      await discordApi(this.token, 'POST', `/channels/${STATUS_CHANNEL}/messages`, { embeds: [embed] });
+    }
+
+    if (ALERT_WEBHOOK) {
+      try {
+        await fetch(ALERT_WEBHOOK, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ embeds: [embed] }),
+        });
+      } catch {}
+    }
   }
 
   async checkAndUpdate() {
