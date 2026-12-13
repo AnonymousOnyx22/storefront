@@ -74,6 +74,7 @@ const handle = async event => {
   return json(200, {
     ok: true,
     tier: acct.tier,
+    product: keyProduct,
     expires: exp,
     resets: acct.resets,
     machine: acct.machine.name,
