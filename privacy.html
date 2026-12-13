@@ -82,42 +82,47 @@
 ██╔═══╝ ██╔══██╗██║╚██╗ ██╔╝██╔══██║██║       ╚██╔╝
 ██║     ██║  ██║██║ ╚████╔╝ ██║  ██║╚██████╗   ██║
 ╚═╝     ╚═╝  ╚═╝╚═╝  ╚═══╝  ╚═╝  ╚═╝ ╚═════╝   ╚═╝</pre>
-    <p data-rise>Last updated 11 November 2026. This page says what we keep, why we keep it, and how to make us stop. It is short on purpose.</p>
+    <p data-rise>Last updated 13 December 2026. This page says what we keep, why we keep it, and how to make us stop. It is short on purpose.</p>
   </div>
 
   <article class="wrap doc" style="padding-bottom:56px">
     <h2 id="short">The short version</h2>
-    <p>We keep the email address you bought with, the key we issued, and which PC that key is activated on. That is what a licence needs to work. We do not know your name, we do not see your card details, and the app does not report anything back to us.</p>
+    <p>We keep the email address you bought with, the key we issued, and a hash of which PC that key is activated on. That is what a licence needs to work. We do not know your name, we do not store your card details, and Slate products do not report anything back to us after activation.</p>
 
     <h2 id="what">What we collect</h2>
-    <p><b>At checkout.</b> Your email address, the tier you bought, the amount, and the time of purchase. If you pay by card, the payment provider handles the card. We receive only a confirmation and the last four digits, never the full number.</p>
-    <p><b>When you activate.</b> The key, and a short machine fingerprint so the key knows which PC it belongs to. It is derived from your hardware at that moment and is not linked to any other data about you.</p>
-    <p><b>When you use the site.</b> Standard web server logs: page requested, time, IP address, browser type. These exist so the site works and stays up.</p>
-    <p><b>What we never collect.</b> Your name, address, phone number, date of birth, browsing history, files, screenshots, keystrokes, or anything about what you run on your PC. Onyx does not have telemetry and does not phone home after activation.</p>
+    <p><b>At checkout.</b> Your email address, the product and tier you bought, the amount, and the time of purchase. Payment is processed by PayPal or NOWPayments. We never receive or store your full card number, bank account, or crypto wallet address. We receive only a confirmation from the payment provider.</p>
+    <p><b>When you activate.</b> Your license key and a one-way hardware fingerprint hash. The hash is derived from your machine's hardware identifiers (MachineGuid, hostname, MAC address), run through SHA-256 and truncated. We store only the hash, not the raw identifiers. This hash is used solely to bind your key to one PC.</p>
+    <p><b>If you link Discord.</b> Your Discord user ID, only if you verify your key in our Discord server. We do not access your Discord messages, friends list, or any other Discord data.</p>
+    <p><b>When you use the site.</b> Standard web server logs: page requested, time, IP address, browser type. These exist so the site works and stays up. Netlify (our hosting provider) processes these logs.</p>
+    <p><b>What we never collect.</b> Your name, address, phone number, date of birth, browsing history, files, screenshots, keystrokes, game activity, or anything about what you run on your PC. Slate products do not have telemetry and do not phone home after activation.</p>
 
     <h2 id="why">Why we keep it</h2>
-    <p>To deliver your key, to let you sign in and use a reset, to answer support mail, to prevent one key being shared across dozens of PCs, and to meet tax and accounting obligations. Nothing else.</p>
+    <p>To deliver your key. To let you sign in and use a reset. To answer support mail. To prevent one key being shared across dozens of PCs. To meet tax and accounting obligations. Nothing else.</p>
 
-    <h2 id="how-long">How long</h2>
-    <p>Order records are kept for as long as the tax authority requires, currently seven years. Key and activation records are kept while the key is active. If you ask us to delete your account, we remove the email and activation data and keep only the bare minimum order record the law requires, with the email replaced by a reference number.</p>
+    <h2 id="how-long">How long we keep it</h2>
+    <p>Key and activation records are kept for as long as your licence is active. Order records are kept for as long as Canadian tax law requires, currently seven years. If you ask us to delete your account, we remove the email and activation data and keep only the minimum order record the law requires, with the email replaced by a reference number.</p>
 
     <h2 id="who">Who else sees it</h2>
-    <p>A payment processor to take the money, an email provider to send the key, and a hosting provider to serve this site. Each one sees only what its job needs. We do not sell data, do not share it with advertisers, and do not run third party analytics or tracking pixels on this site.</p>
+    <p><b>PayPal</b> or <b>NOWPayments</b> to process the payment. <b>Resend</b> to deliver your key by email. <b>Netlify</b> to host the site and run the backend. <b>Discord</b> if you link your key in our server. Each one sees only what its job needs.</p>
+    <p>We do not sell your data to anyone. We do not share it with advertisers. We do not run third party analytics, tracking pixels, or ad networks on this site.</p>
 
     <h2 id="cookies">Cookies and local storage</h2>
-    <p>No advertising cookies, no tracking cookies. The site stores a few preferences in your own browser: whether you turned animations off, and your install checklist progress. Those never leave your machine. Signing in uses a session cookie so you stay signed in while you use the page.</p>
+    <p>No advertising cookies. No tracking cookies. The site stores a few preferences in your browser's local storage: whether you turned animations off, and your install checklist progress. Those never leave your machine. Signing in uses one session cookie so you stay signed in while you use the page. That is the only cookie.</p>
+
+    <h2 id="pipeda">Canadian privacy law</h2>
+    <p>Slate operates from Ontario, Canada. We comply with the Personal Information Protection and Electronic Documents Act (PIPEDA). You have the right to access, correct, or delete the personal information we hold about you. You have the right to withdraw consent for us to use your data, subject to legal or contractual restrictions. To exercise any of these rights, contact us at <a href="mailto:support@useslate.net">support@useslate.net</a>.</p>
 
     <h2 id="rights">Your choices</h2>
-    <p>Open a ticket at <a href="help.html#contact">help &amp; support</a> and you can ask for a copy of what we hold, ask us to correct it, or ask us to delete it. We answer within 30 days, usually much sooner. You can also just ask us to resend your key and never contact you again. That is a valid request and we honour it.</p>
+    <p>Contact <a href="mailto:support@useslate.net">support@useslate.net</a> or open a ticket at <a href="help.html#contact">help &amp; support</a>. You can ask for a copy of what we hold, ask us to correct it, or ask us to delete it. We answer within 30 days, usually much sooner. You can also just ask us to resend your key and never contact you again. That is a valid request and we honour it.</p>
 
     <h2 id="security">Security</h2>
-    <p>Everything travels over HTTPS. Order data sits in access-controlled storage, keys are generated randomly rather than derived from anything about you, and access to the order database is limited to the people who answer support mail.</p>
+    <p>Everything travels over HTTPS. Order data sits in access-controlled storage. Keys are generated randomly rather than derived from anything about you. Access to the order database is limited to the people who answer support mail. Hardware fingerprints are stored as irreversible hashes, not raw values.</p>
 
     <h2 id="changes">Changes</h2>
-    <p>If this policy changes in a way that affects what we hold about you, the date at the top changes and we email active customers. We will not quietly widen what we collect.</p>
+    <p>If this policy changes in a way that affects what we hold about you, the date at the top changes and we email active customers before the change takes effect. We will not quietly widen what we collect.</p>
 
     <h2 id="contact">Contact</h2>
-    <p>Slate - <a href="help.html#contact">the support form</a>. One inbox, read by a person.</p>
+    <p>Slate. Email: <a href="mailto:support@useslate.net">support@useslate.net</a>. <a href="help.html#contact">Support form</a>. One inbox, read by a person.</p>
 
     <p class="note" style="margin-top:32px">See also the <a href="terms.html">terms of service</a>.</p>
   </article>
