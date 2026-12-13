@@ -36,7 +36,7 @@ const handle = async event => {
   const requestProduct = clean(body.product, 20).toLowerCase() || 'onyx';
   const tierDef = TIERS[acct.tier];
   const keyProduct = (tierDef && tierDef.product) || 'onyx';
-  if (requestProduct !== keyProduct) {
+  if (requestProduct !== 'auto' && requestProduct !== keyProduct) {
     return json(403, { error: 'wrong_product', reason: `this key is for ${keyProduct}, not ${requestProduct}` });
   }
 
