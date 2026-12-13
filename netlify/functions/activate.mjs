@@ -9,7 +9,7 @@
 // worth the support load at this price.
 import {
   json, readBody, normKey, isKey, getOrderByKey, saveOrder, expiresAt,
-  isRevoked, touch, limited, normHwid, normMachineName,
+  isRevoked, touch, limited, normHwid, normMachineName, TIERS,
 } from '../lib/core.mjs';
 
 const clean = (v, n) => String(v || '').replace(/[^\w .:\-]/g, '').trim().slice(0, n);
@@ -31,6 +31,14 @@ const handle = async event => {
   const acct = await getOrderByKey(key);
   if (!acct) return json(404, { error: 'no_order' });
   if (isRevoked(acct)) return json(403, { error: 'revoked' });
+
+  // product check: a flint key cannot activate onyx and vice versa
+  const requestProduct = clean(body.product, 20).toLowerCase() || 'onyx';
+  const tierDef = TIERS[acct.tier];
+  const keyProduct = (tierDef && tierDef.product) || 'onyx';
+  if (requestProduct !== keyProduct) {
+    return json(403, { error: 'wrong_product', reason: `this key is for ${keyProduct}, not ${requestProduct}` });
+  }
 
   const exp = expiresAt(acct);
   if (exp != null && Date.now() > exp) return json(403, { error: 'expired', expires: exp });

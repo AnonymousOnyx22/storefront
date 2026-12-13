@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-Storefront for Slate products (useslate.net). Static HTML pages served by Netlify, with serverless functions for payments, licensing, and Discord integration. Currently sells Onyx (HWID spoofer) only. Basalt and Obsidian tiers are retired in core.mjs but kept for historical record resolution.
+Storefront for Slate products (useslate.net). Static HTML pages served by Netlify, with serverless functions for payments, licensing, and Discord integration. Sells Onyx (HWID spoofer) and Flint (Rust recoil scripts, in development). Basalt and Obsidian tiers are retired in core.mjs but kept for historical record resolution.
 
 ## Run
 

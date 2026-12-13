@@ -6,9 +6,18 @@
 // SLATE_DOWNLOAD_URL is kept for backward compat: if set and it points to
 // an external host (S3, R2, etc.), the function 302s there. if unset or
 // same-origin, the function reads the "artifact" blob and streams it.
-import { normKey, isKey, getOrderByKey, expiresAt, isRevoked, limited, store } from '../lib/core.mjs';
+import { normKey, isKey, getOrderByKey, expiresAt, isRevoked, limited, store, TIERS } from '../lib/core.mjs';
 
-const BLOB_KEY = 'artifact:latest';
+const BLOB_KEYS = {
+  onyx:  'artifact:latest',
+  flint: 'artifact:flint:latest',
+  basalt: 'artifact:basalt:latest',
+};
+const FILENAMES = {
+  onyx:  'slate-latest.zip',
+  flint: 'flint-latest.zip',
+  basalt: 'basalt-latest.zip',
+};
 
 const page = (code, title, body) => ({
   statusCode: code,
@@ -83,16 +92,22 @@ const handle = async event => {
     };
   }
 
+  // resolve product from tier
+  const tierDef = TIERS[acct.tier];
+  const product = (tierDef && tierDef.product) || 'onyx';
+  const blobKey = BLOB_KEYS[product] || BLOB_KEYS.onyx;
+  const filename = FILENAMES[product] || FILENAMES.onyx;
+
   // same-origin or no URL: serve from blob storage
   try {
-    const blob = await store().get(BLOB_KEY, { type: 'arrayBuffer' });
+    const blob = await store().get(blobKey, { type: 'arrayBuffer' });
     if (!blob) return page(503, 'download not ready', 'no artifact has been uploaded yet. open a ticket and we will send it directly.');
     const buf = Buffer.from(blob);
     return {
       statusCode: 200,
       headers: {
         'content-type': 'application/zip',
-        'content-disposition': 'attachment; filename="slate-latest.zip"',
+        'content-disposition': `attachment; filename="${filename}"`,
         'content-length': String(buf.length),
         'cache-control': 'no-store',
         'x-robots-tag': 'noindex',

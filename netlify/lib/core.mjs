@@ -14,6 +14,13 @@ export const TIERS = {
   // retired: kept only so old records and admin history still resolve.
   quarter: { label: '90 days',   price: 59.99, days: 90,   resets: Infinity, retired: true, product: 'onyx' },
   once:    { label: 'one-time spoof', price: 12, days: null, resets: 0, retired: true, product: 'onyx' },
+  // flint (recoil scripts)
+  'flint-day':     { label: '1 day',     price: 6.99,  days: 1,    resets: Infinity, product: 'flint' },
+  'flint-week':    { label: '7 days',    price: 14.99, days: 7,    resets: Infinity, product: 'flint' },
+  'flint-month':   { label: '30 days',   price: 29.99, days: 30,   resets: Infinity, product: 'flint' },
+  'flint-quarter': { label: '90 days',   price: 49.99, days: 90,   resets: Infinity, product: 'flint' },
+  'flint-life':    { label: 'permanent', price: 99.99, days: null, resets: Infinity, product: 'flint' },
+  // retired: kept only so old records and admin history still resolve.
   'basalt-day':     { label: '1 day',     price: 9.99,  days: 1,    resets: Infinity, retired: true, product: 'basalt' },
   'basalt-week':    { label: '7 days',    price: 24.99, days: 7,    resets: Infinity, retired: true, product: 'basalt' },
   'basalt-month':   { label: '30 days',   price: 44.99, days: 30,   resets: Infinity, retired: true, product: 'basalt' },
@@ -166,7 +173,7 @@ export async function notify(title, lines = [], level = 'info', fields = []) {
     const r = await fetch(hook, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ username: 'Slate', embeds: [embed] }),
+      body: JSON.stringify({ username: 'Slate', avatar_url: 'https://useslate.net/assets/og.svg', embeds: [embed] }),
     });
     return { sent: r.ok, reason: r.ok ? null : `discord ${r.status}` };
   } catch (e) {
@@ -428,9 +435,33 @@ export function keyEmail(acct) {
   const help = `${siteUrl()}/help.html#contact`;
 
   const isBasalt = prod === 'basalt';
-  const prodName = isBasalt ? 'Basalt' : 'Onyx';
+  const isFlint = prod === 'flint';
+  const prodName = isFlint ? 'Flint' : isBasalt ? 'Basalt' : 'Onyx';
 
-  const text = isBasalt
+  const text = isFlint
+? `your Flint key
+
+key       ${acct.key}
+tier      ${t.label}
+expires   ${expTxt}
+resets    ${resets}
+
+set up:
+  1. download Flint   ${dl}
+  2. run Flint.exe as administrator
+  3. paste the key above when the app asks
+  4. select your weapon and press START
+
+manage your key:
+  ${login}
+  sign in with this email and the key above. no password.
+
+if the download link ever stops working, your key was refunded or
+revoked. open a ticket: ${help}
+
+Flint is by Slate. windows 10 and 11, 64-bit.
+`
+: isBasalt
 ? `your Basalt key
 
 key       ${acct.key}
@@ -533,7 +564,12 @@ Onyx is by Slate. windows 10 and 11, 64-bit, uefi.
 
               <p style="margin:0 0 10px;color:#7a7a7a;font:11px ${mono};letter-spacing:.1em;text-transform:uppercase;">set up</p>
               <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 26px;">
-                ${isBasalt
+                ${isFlint
+                  ? `${step(1, 'download Flint')}
+                ${step(2, 'run Flint.exe as administrator')}
+                ${step(3, 'paste the key above when the app asks')}
+                ${step(4, 'select your weapon and press START')}`
+                : isBasalt
                   ? `${step(1, 'download Basalt')}
                 ${step(2, 'run basalt.exe as administrator')}
                 ${step(3, 'paste the key above when prompted')}

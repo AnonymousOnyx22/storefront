@@ -1,5 +1,6 @@
-// slate status bot. runs multiple watchers in one process, each with its own
-// discord gateway connection and presence. one service, multiple bot users.
+// slate product status bot. runs multiple watchers in one process, each with
+// its own discord gateway connection and presence. one service, multiple bot
+// users -- one per product, each showing that product's live status.
 //
 // env:
 //   WATCHERS                  JSON array of watcher configs (see below)
@@ -9,7 +10,11 @@
 //   RENDER_EXTERNAL_URL       set by render/railway; used for self-ping keep-alive
 //
 // WATCHERS format (JSON array, each entry):
-//   { "name": "storefront", "url": "https://useslate.net", "token": "...", "mode": "html" }
+//   { "name": "onyx", "url": "https://useslate.net/status", "token": "...", "mode": "html", "label": "live" }
+//   { "name": "flint", "url": "https://useslate.net/flint", "token": "...", "mode": "html", "label": "in development" }
+//
+// each watcher shows presence like "onyx: live" or "flint: in development".
+// if a health check fails, it switches to "onyx: down" with dnd status.
 //
 // legacy single-bot env vars still work if WATCHERS is not set:
 //   DISCORD_BOT_TOKEN, CHECK_URL, CHECK_NAME, CHECK_MODE
@@ -33,10 +38,11 @@ function parseWatchers() {
   const token = process.env.DISCORD_BOT_TOKEN;
   if (!token) { console.error('WATCHERS or DISCORD_BOT_TOKEN required'); process.exit(1); }
   return [{
-    name: process.env.CHECK_NAME || 'storefront',
+    name: process.env.CHECK_NAME || 'onyx',
     url: process.env.CHECK_URL || process.env.SLATE_SITE_URL || 'https://useslate.net',
     token,
     mode: process.env.CHECK_MODE || 'html',
+    label: process.env.CHECK_LABEL || 'live',
   }];
 }
 
@@ -115,6 +121,7 @@ class Watcher {
     this.url = config.url;
     this.token = config.token;
     this.mode = config.mode || 'html';
+    this.label = config.label || 'live';
     this.ws = null;
     this.heartbeatInterval = null;
     this.seq = null;
@@ -131,7 +138,7 @@ class Watcher {
       d: {
         since: null,
         activities: [{
-          name: up ? `${this.name}: operational` : `${this.name}: down`,
+          name: up ? `${this.name}: ${this.label}` : `${this.name}: down`,
           type: 3,
         }],
         status: up ? 'online' : 'dnd',
@@ -179,7 +186,7 @@ class Watcher {
         intents: (1 << 0) | (1 << 2) | (1 << 9),
         properties: { os: 'linux', browser: 'slate-bot', device: 'slate-bot' },
         presence: {
-          activities: [{ name: `${this.name}: starting...`, type: 3 }],
+          activities: [{ name: `${this.name}: checking...`, type: 3 }],
           status: 'idle',
           afk: false,
         },

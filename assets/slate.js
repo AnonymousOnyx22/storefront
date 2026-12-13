@@ -162,8 +162,19 @@ function say(box, html) { box.insertAdjacentHTML('beforeend', `<div>${html}</div
     .then(j => {
       if (!j || !j.live || !j.live.length) return;
       if (methods && j.methods && j.methods.length) {
-        const LABEL = { paypal: 'PayPal', visa: 'Visa', mastercard: 'Mastercard', amex: 'Amex', 'apple pay': 'Apple Pay', 'google pay': 'Google Pay', btc: 'BTC', eth: 'ETH', usdt: 'USDT', usdc: 'USDC', ltc: 'LTC', xmr: 'XMR', trx: 'TRX' };
-        const icons = j.methods.map(m => `<span class="pay-icon" data-pay="${esc(m)}">${esc(LABEL[m] || m)}</span>`).join('');
+        const PAY_ICON = {
+          paypal: ['PayPal', '<svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none"><path d="M7.4 21.5l.6-3.8h-2L8.6 3h6c2.5 0 4.2 1.6 3.8 4-.5 3-3 4.5-5.8 4.5H11l-1 6.5H7.4z" fill="#009cde"/><path d="M9.2 14.5l.6-3.8h1.8c1.8 0 3.3-.8 3.6-3 .2-1.5-.8-2.5-2.5-2.5h-3L7.4 18h2.4l-.6 3.5" fill="#003087" opacity=".6"/></svg>'],
+          visa: ['Visa', '<svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none"><path d="M9.5 8L7 16h2l.8-2.5h2.9L13.5 16h2L13 8H9.5zm1.3 4L12 8.8 13.2 12h-2.4z" fill="#1a1f71"/><path d="M2 8l2.5 8h2L9 8H7L5.5 13.5 4 8H2zm14 0l-2.5 8h2l2.5-8h-2zm4.5 0l-2 4.5L17.5 8H16l2.5 8h2L23 8h-2.5z" fill="#1a1f71"/></svg>'],
+          mastercard: ['Mastercard', '<svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none"><circle cx="9" cy="12" r="6" fill="#eb001b" opacity=".9"/><circle cx="15" cy="12" r="6" fill="#f79e1b" opacity=".9"/><path d="M12 7.5a6 6 0 010 9 6 6 0 000-9z" fill="#ff5f00"/></svg>'],
+          btc: ['BTC', '<svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="10" fill="#f7931a"/><path d="M14.5 10.5c.3-1.8-1.1-2.5-3-3l.6-2.5-1.5-.4-.6 2.4-1.2-.3.6-2.4-1.5-.4-.6 2.5-3 .7.4 1.6s1.1.3 1.1.3c.6.1.7.6.7.9l-.8 3.3c0 .1.1.1.1.2h-.1l-1.2 4.6c-.1.2-.3.6-.8.4l-1.1-.3L2 19l2.8.7.6-2.5 1.5.4-.6 2.4 1.5.4.6-2.5c2.5.5 4.4.3 5.2-2 .6-1.8 0-2.9-1.4-3.6 1-.2 1.7-1 1.9-2.4z" fill="#fff"/></svg>'],
+          eth: ['ETH', '<svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none"><path d="M12 2l-6 10 6 3.5L18 12z" fill="#627eea"/><path d="M12 2L6 12l6-2.5V2z" fill="#627eea" opacity=".6"/><path d="M12 16.5L6 13l6 9v-5.5z" fill="#627eea"/><path d="M12 16.5l6-3.5-6 9v-5.5z" fill="#627eea" opacity=".6"/></svg>'],
+          usdt: ['USDT', '<svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="10" fill="#26a17b"/><path d="M13.5 11.8v-1.5H17V8H7v2.3h3.5v1.5c-3 .1-5.2.7-5.2 1.4s2.2 1.3 5.2 1.4v4.2h2V14.6c3-.1 5.2-.7 5.2-1.4s-2.2-1.3-5.2-1.4z" fill="#fff"/></svg>'],
+          usdc: ['USDC', '<svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="10" fill="#2775ca"/><path d="M15 14c0-1.5-1-2-3-2.3s-2.5-.7-2.5-1.5.8-1.3 2-1.3 2 .5 2.1 1.2h1.6c-.2-1.5-1.3-2.5-3.2-2.7V6h-1.5v1.4c-1.8.3-3 1.4-3 2.9 0 1.6 1 2.2 3 2.5s2.5.8 2.5 1.6-.9 1.4-2 1.4-2.3-.6-2.4-1.5H7c.1 1.7 1.4 2.7 3.5 3V19H12v-1.4c1.8-.3 3-1.4 3-3z" fill="#fff"/></svg>'],
+          ltc: ['LTC', '<svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="10" fill="#345d9d"/><text x="8" y="17" font-size="8" fill="#fff" font-weight="bold">L</text></svg>'],
+          xmr: ['XMR', '<svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="10" fill="#ff6600"/><path d="M6 16V9l6 5 6-5v7" stroke="#fff" stroke-width="1.5" fill="none" stroke-linejoin="round"/><path d="M4 16h4v-1H4zm12 0h4v-1h-4z" fill="#fff"/></svg>'],
+          trx: ['TRX', '<svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="10" fill="#ef0027"/><path d="M8 7h8l-2 10-4-3z" fill="#fff" opacity=".9"/></svg>'],
+        };
+        const icons = j.methods.map(m => { const p = PAY_ICON[m]; return p ? `<span class="pay-icon" data-pay="${esc(m)}">${p[1]}${p[0]}</span>` : `<span class="pay-icon" data-pay="${esc(m)}">${esc(m)}</span>`; }).join('');
         methods.innerHTML = `<div class="co-pay-track">${icons}${icons}</div>`;
       }
       provider = j.live[0];

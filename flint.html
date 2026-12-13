@@ -1,0 +1,281 @@
+﻿<!doctype html>
+<html lang="en" class="no-js">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flint - Rust Recoil Scripts by Slate</title>
+<meta name="description" content="Flint is a kernel-level recoil script for Rust by Slate. Per-weapon profiles, attachment-aware modifiers, works with the aim cone system. Pairs with Onyx for a clean HWID.">
+<meta name="theme-color" content="#000000">
+<link rel="canonical" href="https://useslate.net/flint.html">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://useslate.net/flint.html">
+<meta property="og:title" content="Flint - Rust Recoil Scripts by Slate">
+<meta property="og:description" content="Kernel-level recoil control for Rust. Per-weapon profiles, attachment modifiers, aim cone compensation. Pairs with Onyx.">
+<meta property="og:site_name" content="Slate">
+<meta property="og:image" content="https://useslate.net/assets/og.svg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23000'/%3E%3Crect x='4' y='4' width='24' height='24' fill='none' stroke='%23fff' stroke-width='2'/%3E%3Crect x='8' y='8' width='7' height='7' fill='%23fff'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;700&family=VT323&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/style.css">
+<script>document.documentElement.className='js';try{if(localStorage.getItem('slate:still')==='1')document.documentElement.classList.add('still')}catch(e){}</script>
+</head>
+<body>
+<canvas id="field" aria-hidden="true"></canvas>
+
+<div class="topbar">
+  <div class="topbar-in wrap">
+    <span>instant delivery</span>
+    <span class="tb-sep">/</span>
+    <a href="https://discord.gg/GGMAPD3dv" target="_blank" rel="noopener"><span id="onlineCount">--</span> online</a>
+    <span class="tb-right">
+      <span class="d">existing user?</span>
+      <a href="login.html">sign in</a>
+      <a class="tb-cta" href="checkout.html">buy a key</a>
+    </span>
+  </div>
+</div>
+
+<header class="nav-wrap">
+  <nav class="nav wrap" aria-label="Main">
+    <div class="brand-wrap">
+      <a href="index.html" class="brand"><span class="d">Slate/</span>Flint<span class="cur">_</span></a>
+      <div class="brand-menu">
+        <p class="bm-head">Slate Projects</p>
+        <a class="bm-item" href="index.html"><b>Onyx</b><span>HWID Spoofer</span><em class="bm-live">available</em></a>
+        <a class="bm-item" href="flint.html"><b>Flint</b><span>Rust Recoil Scripts</span><em>in development</em></a>
+        <a class="bm-item" href="products.html"><b>Basalt</b><span>Rust External Engine</span><em>in development</em></a>
+        <a class="bm-item" href="products.html"><b>Obsidian</b><span>Rust Internal Engine</span><em>in development</em></a>
+
+      </div>
+    </div>
+    <ul class="links dots">
+      <li><a href="index.html">~/</a></li>
+      <li><a href="products.html">products</a></li>
+      <li><a href="status.html">status</a></li>
+      <li><a href="guide.html">install</a></li>
+      <li><a href="help.html">help</a></li>
+      <li><a href="login.html">my key</a></li>
+    </ul>
+    <button class="kbd motion" data-motion aria-pressed="false">&#9632; stop animations</button>
+    <button class="kbd menu-btn" aria-expanded="false" aria-controls="mmenu">[menu]</button>
+  </nav>
+</header>
+<div class="mmenu" id="mmenu" role="dialog" aria-label="Navigation menu">
+  <button class="kbd close">[close]</button>
+  <a href="index.html"><span class="d">cd</span> ~/</a>
+  <a href="products.html"><span class="d">cd</span> ~/products</a>
+  <a href="status.html"><span class="d">cd</span> ~/status</a>
+  <a href="guide.html"><span class="d">cd</span> ~/install</a>
+  <a href="help.html"><span class="d">cd</span> ~/help</a>
+  <a href="login.html"><span class="d">cd</span> ~/my-key</a>
+  <a href="privacy.html"><span class="d">cd</span> ~/privacy</a>
+  <a href="terms.html"><span class="d">cd</span> ~/terms</a>
+</div>
+
+<main id="main">
+  <section class="hero wrap">
+<pre class="logo" id="logo" aria-label="Flint" data-load-scramble="1100">███████╗██╗     ██╗███╗   ██╗████████╗
+██╔════╝██║     ██║████╗  ██║╚══██╔══╝
+█████╗  ██║     ██║██╔██╗ ██║   ██║
+██╔══╝  ██║     ██║██║╚██╗██║   ██║
+██║     ███████╗██║██║ ╚████║   ██║
+╚═╝     ╚══════╝╚═╝╚═╝  ╚═══╝   ╚═╝</pre>
+
+    <div class="hero-row">
+      <div data-rise>
+        <h1 class="h1">Your aim.<br>Their recoil gone.</h1>
+        <p class="subhead">Flint moves your mouse at the kernel level to cancel weapon recoil in Rust. Per-weapon profiles, attachment modifiers, humanization slider. Works with the current aim cone system.<br><span class="dim">kernel driver input &middot; 9 weapon profiles &middot; humanization control</span></p>
+        <div class="badge-row">
+          <span class="badge">in development</span>
+          <span class="badge">Rust</span>
+          <span class="badge">kernel mouse input</span>
+        </div>
+        <div class="install">
+          <span class="btn disabled">in development</span>
+          <a href="#weapons" class="btn ghost">see weapons</a>
+        </div>
+        <p class="ticker">rust recoil scripts by Slate<br>kernel input &middot; per-weapon profiles &middot; attachment aware</p>
+      </div>
+    </div>
+
+    <ul class="blocks" data-rise>
+      <li><span class="d">//</span> <b>kernel mouse input.</b> Flint sends mouse movement through a kernel driver. the game and anti-cheat see hardware-level input, not software calls.</li>
+      <li><span class="d">//</span> <b>per-weapon profiles.</b> each weapon has its own recoil curve tuned to its fire rate and kick pattern. switch weapons, Flint switches profiles.</li>
+      <li><span class="d">//</span> <b>attachment aware.</b> muzzle brake, compensator, burst module. Flint adjusts the compensation curve based on what you have equipped.</li>
+      <li><span class="d">//</span> <b>humanization slider.</b> dial in how much compensation Flint applies. from full control to light assist. per-shot jitter and timing variance built in.</li>
+    </ul>
+  </section>
+
+  <section class="wrap" id="weapons" aria-labelledby="weapTitle">
+    <h2 class="prompt-head" id="weapTitle" data-reveal data-scramble>$ weapon profiles</h2>
+    <p class="sub" data-reveal>Every weapon has its own recoil table. These are the profiles Flint ships with at launch.</p>
+    <ul class="specs" data-rise>
+      <li><span class="k">Assault Rifle</span><span class="v">450 RPM &middot; 50 dmg &middot; hardest recoil in Rust &middot; highest priority profile</span></li>
+      <li><span class="k">LR-300</span><span class="v">500 RPM &middot; 40 dmg &middot; moderate vertical pull &middot; tighter than AK</span></li>
+      <li><span class="k">M249</span><span class="v">500 RPM &middot; 65 dmg &middot; sustained fire LMG &middot; heavy vertical climb</span></li>
+      <li><span class="k">Thompson</span><span class="v">462 RPM &middot; 37.5 dmg &middot; low recoil baseline &middot; short range</span></li>
+      <li><span class="k">MP5A4</span><span class="v">600 RPM &middot; 37.5 dmg &middot; fast fire SMG &middot; moderate kick</span></li>
+      <li><span class="k">Custom SMG</span><span class="v">600 RPM &middot; 30 dmg &middot; cheap craft SMG &middot; erratic pattern</span></li>
+      <li><span class="k">Semi-Auto Rifle</span><span class="v">343 RPM &middot; 40 dmg &middot; tap fire, vertical snap compensation</span></li>
+      <li><span class="k">M39</span><span class="v">300 RPM &middot; 50 dmg &middot; DMR &middot; sharp single-shot kick</span></li>
+      <li><span class="k">HMLMG</span><span class="v">500 RPM &middot; 33 dmg &middot; belt-fed &middot; sustained spray profile</span></li>
+    </ul>
+  </section>
+
+  <section class="wrap" id="attachments" aria-labelledby="attTitle">
+    <h2 class="prompt-head" id="attTitle" data-reveal data-scramble>$ attachment modifiers</h2>
+    <p class="sub" data-reveal>Flint adjusts compensation when you change attachments. These are the modifiers applied on top of the base profile.</p>
+    <ul class="specs" data-rise>
+      <li><span class="k">Muzzle Brake</span><span class="v">recoil -50% &middot; Flint halves its compensation to match</span></li>
+      <li><span class="k">Compensator</span><span class="v">recoil reduction with aim cone tradeoff &middot; scaled compensation</span></li>
+      <li><span class="k">Burst Module</span><span class="v">fire rate +30%, recoil -35% per burst &middot; burst-aware timing</span></li>
+      <li><span class="k">8x Scope</span><span class="v">recoil -50% &middot; Flint scales to match zoomed sensitivity</span></li>
+      <li><span class="k">Silencer</span><span class="v">velocity and damage change &middot; recoil profile adjusted</span></li>
+    </ul>
+  </section>
+
+  <section class="wrap" id="how" aria-labelledby="howTitle">
+    <h2 class="prompt-head" id="howTitle" data-reveal data-scramble>$ how it works</h2>
+    <p class="sub" data-reveal>Three layers. Driver, engine, overlay.</p>
+    <ul class="blocks" data-rise>
+      <li><span class="d">01</span> <b>kernel mouse driver.</b> Flint loads a signed driver that sends mouse input at the hardware level. the OS and anti-cheat see it as a real mouse device, not a software call like mouse_event or SendInput.</li>
+      <li><span class="d">02</span> <b>recoil engine.</b> when you fire, Flint reads the active weapon and attachments, looks up the recoil table, and sends the inverse mouse movement at the weapon's fire rate. the result: your crosshair stays put.</li>
+      <li><span class="d">03</span> <b>aim cone aware.</b> Rust's current recoil system uses an aim cone that widens during sustained fire. Flint compensates for the deterministic vertical component while the random cone spread handles itself.</li>
+    </ul>
+  </section>
+
+  <section class="wrap" id="pricing" aria-labelledby="flintPriceTitle">
+    <h2 class="prompt-head" id="flintPriceTitle" data-reveal data-scramble>$ pricing</h2>
+    <div class="tiers" data-rise>
+      <ul class="tier">
+        <li class="tier-name">1 day</li>
+        <li class="tier-price">$6.99</li>
+        <li>1 PC</li>
+        <li>all weapons</li>
+        <li>all updates</li>
+        <li>instant email</li>
+        <li class="tier-buy"><span class="btn ghost disabled">in development</span></li>
+      </ul>
+      <ul class="tier featured">
+        <li class="tier-name">7 days <span class="dim">// most popular</span></li>
+        <li class="tier-price">$14.99</li>
+        <li>1 PC</li>
+        <li>all weapons</li>
+        <li>all updates</li>
+        <li>instant email</li>
+        <li class="tier-buy"><span class="btn disabled">in development</span></li>
+      </ul>
+      <ul class="tier">
+        <li class="tier-name">30 days</li>
+        <li class="tier-price">$29.99</li>
+        <li>1 PC</li>
+        <li>all weapons</li>
+        <li>all updates</li>
+        <li>instant email</li>
+        <li class="tier-buy"><span class="btn ghost disabled">in development</span></li>
+      </ul>
+      <ul class="tier">
+        <li class="tier-name">90 days</li>
+        <li class="tier-price">$49.99</li>
+        <li>1 PC</li>
+        <li>all weapons</li>
+        <li>all updates</li>
+        <li>instant email</li>
+        <li class="tier-buy"><span class="btn ghost disabled">in development</span></li>
+      </ul>
+      <ul class="tier tier-perm">
+        <li class="tier-name">permanent <span class="dim">// best value</span></li>
+        <li class="tier-price">$99.99</li>
+        <li>1 PC</li>
+        <li>all weapons</li>
+        <li>lifetime updates</li>
+        <li>instant email</li>
+        <li class="tier-buy"><span class="btn ghost disabled">in development</span></li>
+      </ul>
+    </div>
+    <p class="note" data-rise style="margin-top:16px">Flint is in active development. <a href="https://discord.gg/GGMAPD3dv" target="_blank" rel="noopener">Join the Discord</a> for release announcements. <a href="products.html">all products &rarr;</a></p>
+  </section>
+
+  <section class="wrap" id="faq" aria-labelledby="faqTitle">
+    <h2 class="prompt-head" id="faqTitle" data-reveal data-scramble>$ questions</h2>
+    <div class="faq" data-rise>
+      <details open>
+        <summary>When does it release?</summary>
+        <p>No fixed date. It ships when testing is done. <a href="https://discord.gg/GGMAPD3dv" target="_blank" rel="noopener">Join the Discord</a> for announcements.</p>
+      </details>
+      <details>
+        <summary>Is this a macro or a script?</summary>
+        <p>Neither. Flint uses a kernel driver to generate real hardware-level mouse input. It is not a pixel bot, not an AutoHotkey script, and not a logitech macro. The input path looks identical to a physical mouse.</p>
+      </details>
+      <details>
+        <summary>Does it work with the new recoil system?</summary>
+        <p>Yes. Facepunch replaced fixed spray patterns with an aim cone system. Flint compensates for the vertical recoil component, which is still deterministic per weapon. The random cone spread is small and not worth fighting.</p>
+      </details>
+      <details>
+        <summary>Do I need Onyx too?</summary>
+        <p>Recommended. Onyx gives you a clean hardware identity so bans do not follow you. Flint handles recoil, Onyx handles your HWID. They are separate products with separate keys.</p>
+      </details>
+      <details>
+        <summary>How do I switch weapons?</summary>
+        <p>Flint detects your active weapon automatically via memory read. When you switch from AK to MP5, the profile switches with you. No manual hotkeys needed.</p>
+      </details>
+      <details>
+        <summary>What about attachments?</summary>
+        <p>Flint reads your equipped attachments and adjusts the compensation curve. Muzzle brake, compensator, burst module, scopes. The recoil table changes in real time.</p>
+      </details>
+    </div>
+  </section>
+
+  <section class="wrap" style="padding-bottom:64px">
+    <div class="cta" data-rise>
+      <h2>Flint is in development</h2>
+      <p class="sub">While you wait, clean your hardware. Onyx changes every serial on your machine so you start each session on a fresh identity. If you have been banned before, start here.</p>
+      <div style="margin-top:16px"><a class="btn" href="index.html">get Onyx now</a></div>
+    </div>
+  </section>
+</main>
+
+<footer class="foot wrap">
+  <div class="foot-grid">
+    <div class="foot-brand">
+      <a href="index.html" class="brand"><span class="d">Slate/</span>Flint<span class="cur">_</span></a>
+      <p>Rust recoil scripts by Slate. Kernel-level mouse input with per-weapon profiles and attachment modifiers.</p>
+    </div>
+    <nav class="foot-col" aria-label="Store">
+      <p>store</p>
+      <a href="products.html">products</a>
+      <a href="checkout.html">buy a key</a>
+      <a href="games.html">supported games</a>
+      <a href="status.html">status</a>
+    </nav>
+    <nav class="foot-col" aria-label="Support">
+      <p>support</p>
+      <a href="guide.html">install guide</a>
+      <a href="help.html">help &amp; faq</a>
+      <a href="help.html#refunds">refunds</a>
+      <a href="help.html#contact">contact</a>
+      <a href="https://discord.gg/GGMAPD3dv" target="_blank" rel="noopener">discord</a>
+      <a href="terms.html">terms</a>
+      <a href="privacy.html">privacy</a>
+    </nav>
+    <nav class="foot-col" aria-label="Account">
+      <p>account</p>
+      <a href="login.html">my key</a>
+      <a href="checkout.html">buy a key</a>
+      <a href="help.html#resend">resend key</a>
+      <a href="help.html#contact">open a ticket</a>
+    </nav>
+  </div>
+  <div class="foot-meta">
+    <p class="foot-legal">&copy; 2026 Slate. Independent provider of gaming software, not affiliated with or endorsed by any game publisher or anti-cheat. All trademarks belong to their respective owners.</p>
+    <nav class="footline" aria-label="Legal"><a href="terms.html">terms</a> &middot; <a href="privacy.html">privacy</a> &middot; <a href="help.html#refunds">refunds</a> &middot; <a href="help.html#contact">support</a></nav>
+  </div>
+</footer>
+
+<div class="progress" id="progress" aria-hidden="true"></div>
+<script src="assets/ascii3d.js"></script>
+<script src="assets/app.js"></script>
+</body>
+</html>
