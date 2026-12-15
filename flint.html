@@ -44,9 +44,7 @@
       <div class="brand-menu">
         <p class="bm-head">Slate Projects</p>
         <a class="bm-item" href="index.html"><b>Onyx</b><span>HWID Spoofer</span><em class="bm-live">available</em></a>
-        <a class="bm-item" href="flint.html"><b>Flint</b><span>Rust Recoil Scripts</span><em>in development</em></a>
-        <a class="bm-item" href="products.html"><b>Basalt</b><span>Rust External Engine</span><em>in development</em></a>
-        <a class="bm-item" href="products.html"><b>Obsidian</b><span>Rust Internal Engine</span><em>in development</em></a>
+        <a class="bm-item" href="flint.html"><b>Flint</b><span>Rust Recoil Scripts</span><em class="bm-live">available</em></a>
 
       </div>
     </div>
@@ -86,14 +84,14 @@
     <div class="hero-row">
       <div data-rise>
         <h1 class="h1">Your aim.<br>Their recoil gone.</h1>
-        <p class="subhead">Flint moves your mouse at the kernel level to cancel weapon recoil in Rust. Per-weapon profiles, attachment modifiers, humanization slider. Works with the current aim cone system.<br><span class="dim">kernel driver input &middot; 9 weapon profiles &middot; humanization control</span></p>
+        <p class="subhead">Flint moves your mouse at the kernel level to cancel weapon recoil in Rust. Per-weapon profiles, attachment modifiers, humanization slider. Works with the current aim cone system.<br><span class="dim">kernel driver input &middot; 14 weapon profiles &middot; humanization control</span></p>
         <div class="badge-row">
-          <span class="badge">in development</span>
+          <span class="badge"><span class="dot"></span>available now</span>
           <span class="badge">Rust</span>
           <span class="badge">kernel mouse input</span>
         </div>
         <div class="install">
-          <span class="btn disabled">in development</span>
+          <a href="checkout.html?tier=flint-week" class="btn">buy a key</a>
           <a href="#weapons" class="btn ghost">see weapons</a>
         </div>
         <p class="ticker">rust recoil scripts by Slate<br>kernel input &middot; per-weapon profiles &middot; attachment aware</p>
@@ -121,6 +119,11 @@
       <li><span class="k">Semi-Auto Rifle</span><span class="v">343 RPM &middot; 40 dmg &middot; tap fire, vertical snap compensation</span></li>
       <li><span class="k">M39</span><span class="v">300 RPM &middot; 50 dmg &middot; DMR &middot; sharp single-shot kick</span></li>
       <li><span class="k">HMLMG</span><span class="v">500 RPM &middot; 33 dmg &middot; belt-fed &middot; sustained spray profile</span></li>
+      <li><span class="k">Python Revolver</span><span class="v">400 RPM &middot; 55 dmg &middot; heavy kick per shot &middot; tap fire</span></li>
+      <li><span class="k">SAP Pistol</span><span class="v">600 RPM &middot; 40 dmg &middot; fast semi-auto &middot; light vertical</span></li>
+      <li><span class="k">M92 Pistol</span><span class="v">600 RPM &middot; 33 dmg &middot; cheap sidearm &middot; moderate snap</span></li>
+      <li><span class="k">Revolver</span><span class="v">343 RPM &middot; 35 dmg &middot; early game &middot; sharp kick</span></li>
+      <li><span class="k">Prototype 17</span><span class="v">600 RPM &middot; 30 dmg &middot; burst pistol &middot; controlled pattern</span></li>
     </ul>
   </section>
 
@@ -128,11 +131,13 @@
     <h2 class="prompt-head" id="attTitle" data-reveal data-scramble>$ attachment modifiers</h2>
     <p class="sub" data-reveal>Flint adjusts compensation when you change attachments. These are the modifiers applied on top of the base profile.</p>
     <ul class="specs" data-rise>
-      <li><span class="k">Muzzle Brake</span><span class="v">recoil -50% &middot; Flint halves its compensation to match</span></li>
-      <li><span class="k">Compensator</span><span class="v">recoil reduction with aim cone tradeoff &middot; scaled compensation</span></li>
-      <li><span class="k">Burst Module</span><span class="v">fire rate +30%, recoil -35% per burst &middot; burst-aware timing</span></li>
-      <li><span class="k">8x Scope</span><span class="v">recoil -50% &middot; Flint scales to match zoomed sensitivity</span></li>
-      <li><span class="k">Silencer</span><span class="v">velocity and damage change &middot; recoil profile adjusted</span></li>
+      <li><span class="k">Muzzle Brake</span><span class="v">recoil x0.5 &middot; Flint halves its compensation to match</span></li>
+      <li><span class="k">Muzzle Boost</span><span class="v">recoil x0.7 &middot; faster fire rate, scaled compensation</span></li>
+      <li><span class="k">Silencer</span><span class="v">recoil x0.8 &middot; quieter shots, adjusted profile</span></li>
+      <li><span class="k">Holosight</span><span class="v">1x optic &middot; no recoil change</span></li>
+      <li><span class="k">Simple Handmade</span><span class="v">1x optic &middot; no recoil change</span></li>
+      <li><span class="k">8x Scope</span><span class="v">recoil x1.5 &middot; zoomed sensitivity scaling</span></li>
+      <li><span class="k">16x Scope</span><span class="v">recoil x1.8 &middot; long range, heavy scaling</span></li>
     </ul>
   </section>
 
@@ -156,7 +161,7 @@
         <li>all weapons</li>
         <li>all updates</li>
         <li>instant email</li>
-        <li class="tier-buy"><span class="btn ghost disabled">in development</span></li>
+        <li class="tier-buy"><a class="btn ghost" href="checkout.html?tier=flint-day">buy 1 day</a></li>
       </ul>
       <ul class="tier featured">
         <li class="tier-name">7 days <span class="dim">// most popular</span></li>
@@ -165,7 +170,7 @@
         <li>all weapons</li>
         <li>all updates</li>
         <li>instant email</li>
-        <li class="tier-buy"><span class="btn disabled">in development</span></li>
+        <li class="tier-buy"><a class="btn" href="checkout.html?tier=flint-week">buy 7 days</a></li>
       </ul>
       <ul class="tier">
         <li class="tier-name">30 days</li>
@@ -174,7 +179,7 @@
         <li>all weapons</li>
         <li>all updates</li>
         <li>instant email</li>
-        <li class="tier-buy"><span class="btn ghost disabled">in development</span></li>
+        <li class="tier-buy"><a class="btn ghost" href="checkout.html?tier=flint-month">buy 30 days</a></li>
       </ul>
       <ul class="tier">
         <li class="tier-name">90 days</li>
@@ -183,7 +188,7 @@
         <li>all weapons</li>
         <li>all updates</li>
         <li>instant email</li>
-        <li class="tier-buy"><span class="btn ghost disabled">in development</span></li>
+        <li class="tier-buy"><a class="btn ghost" href="checkout.html?tier=flint-quarter">buy 90 days</a></li>
       </ul>
       <ul class="tier tier-perm">
         <li class="tier-name">permanent <span class="dim">// best value</span></li>
@@ -192,18 +197,18 @@
         <li>all weapons</li>
         <li>lifetime updates</li>
         <li>instant email</li>
-        <li class="tier-buy"><span class="btn ghost disabled">in development</span></li>
+        <li class="tier-buy"><a class="btn ghost" href="checkout.html?tier=flint-life">buy permanent</a></li>
       </ul>
     </div>
-    <p class="note" data-rise style="margin-top:16px">Flint is in active development. <a href="https://discord.gg/GGMAPD3dv" target="_blank" rel="noopener">Join the Discord</a> for release announcements. <a href="products.html">all products &rarr;</a></p>
+    <p class="note" data-rise style="margin-top:16px">Every tier includes all 14 weapons and all attachment modifiers. <a href="https://discord.gg/GGMAPD3dv" target="_blank" rel="noopener">Join the Discord</a> for support. <a href="products.html">all products &rarr;</a></p>
   </section>
 
   <section class="wrap" id="faq" aria-labelledby="faqTitle">
     <h2 class="prompt-head" id="faqTitle" data-reveal data-scramble>$ questions</h2>
     <div class="faq" data-rise>
       <details open>
-        <summary>When does it release?</summary>
-        <p>No fixed date. It ships when testing is done. <a href="https://discord.gg/GGMAPD3dv" target="_blank" rel="noopener">Join the Discord</a> for announcements.</p>
+        <summary>How do I get started?</summary>
+        <p>Buy a key, download the installer, paste your key, pick your weapon. That is it. Key arrives by email in under a minute.</p>
       </details>
       <details>
         <summary>Is this a macro or a script?</summary>
@@ -219,20 +224,43 @@
       </details>
       <details>
         <summary>How do I switch weapons?</summary>
-        <p>Flint detects your active weapon automatically via memory read. When you switch from AK to MP5, the profile switches with you. No manual hotkeys needed.</p>
+        <p>Select your weapon from the dropdown in the GUI. Flint loads the matching recoil profile instantly. 14 weapons supported.</p>
       </details>
       <details>
         <summary>What about attachments?</summary>
-        <p>Flint reads your equipped attachments and adjusts the compensation curve. Muzzle brake, compensator, burst module, scopes. The recoil table changes in real time.</p>
+        <p>Select your scope and barrel from the GUI dropdowns. Flint adjusts the compensation curve based on the modifier. Muzzle brake, silencer, 8x scope, 16x scope, and more.</p>
       </details>
+    </div>
+  </section>
+
+  <section class="wrap" id="compare" aria-labelledby="compareTitle">
+    <h2 class="prompt-head" id="compareTitle" data-reveal data-scramble>$ Flint vs free scripts</h2>
+    <div class="compare-table" data-rise>
+      <table class="status-table">
+        <thead>
+          <tr><th>feature</th><th>free Lua scripts</th><th>Flint</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>kernel-level input</td><td class="d">no, software calls</td><td class="ok"><b>yes, hardware-level</b></td></tr>
+          <tr><td>humanization</td><td class="d">none or basic</td><td class="ok"><b>jitter, fatigue, timing variance</b></td></tr>
+          <tr><td>per-weapon profiles</td><td class="d">manual config</td><td class="ok"><b>14 weapons, tuned curves</b></td></tr>
+          <tr><td>attachment modifiers</td><td class="d">not supported</td><td class="ok"><b>7 barrel/scope modifiers</b></td></tr>
+          <tr><td>GUI</td><td class="d">text config files</td><td class="ok"><b>point and click</b></td></tr>
+          <tr><td>auto sensitivity</td><td class="d">manual calculation</td><td class="ok"><b>reads from client.cfg</b></td></tr>
+          <tr><td>updates</td><td class="d">find a new paste</td><td class="ok"><b>automatic, included</b></td></tr>
+        </tbody>
+      </table>
     </div>
   </section>
 
   <section class="wrap" style="padding-bottom:64px">
     <div class="cta" data-rise>
-      <h2>Flint is in development</h2>
-      <p class="sub">While you wait, clean your hardware. Onyx changes every serial on your machine so you start each session on a fresh identity. If you have been banned before, start here.</p>
-      <div style="margin-top:16px"><a class="btn" href="index.html">get Onyx now</a></div>
+      <h2>Pair Flint with Onyx</h2>
+      <p class="sub">Clean your hardware identity before you play. Onyx changes every serial on your machine so bans do not follow you. Flint handles recoil, Onyx handles your HWID.</p>
+      <div style="margin-top:16px">
+        <a class="btn" href="checkout.html?tier=flint-week">buy Flint</a>
+        <a class="btn ghost" href="index.html">get Onyx</a>
+      </div>
     </div>
   </section>
 </main>
@@ -254,7 +282,7 @@
       <p>support</p>
       <a href="guide.html">install guide</a>
       <a href="help.html">help &amp; faq</a>
-      <a href="help.html#refunds">refunds</a>
+      <a href="refund.html">refunds</a>
       <a href="help.html#contact">contact</a>
       <a href="https://discord.gg/GGMAPD3dv" target="_blank" rel="noopener">discord</a>
       <a href="terms.html">terms</a>
@@ -270,7 +298,7 @@
   </div>
   <div class="foot-meta">
     <p class="foot-legal">&copy; 2026 Slate. Independent provider of gaming software, not affiliated with or endorsed by any game publisher or anti-cheat. All trademarks belong to their respective owners.</p>
-    <nav class="footline" aria-label="Legal"><a href="terms.html">terms</a> &middot; <a href="privacy.html">privacy</a> &middot; <a href="help.html#refunds">refunds</a> &middot; <a href="help.html#contact">support</a></nav>
+    <nav class="footline" aria-label="Legal"><a href="terms.html">terms</a> &middot; <a href="privacy.html">privacy</a> &middot; <a href="refund.html">refunds</a> &middot; <a href="help.html#contact">support</a></nav>
   </div>
 </footer>
 

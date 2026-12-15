@@ -9,7 +9,7 @@
 // worth the support load at this price.
 import {
   json, readBody, normKey, isKey, getOrderByKey, saveOrder, expiresAt,
-  isRevoked, touch, limited, normHwid, normMachineName, TIERS,
+  isRevoked, touch, limited, normHwid, normMachineName, TIERS, rlHeaders,
 } from '../lib/core.mjs';
 
 const clean = (v, n) => String(v || '').replace(/[^\w .:\-]/g, '').trim().slice(0, n);
@@ -18,12 +18,12 @@ const handle = async event => {
   if (event.httpMethod !== 'POST') return json(405, { error: 'method_not_allowed' });
 
   const ip = (event.headers || {})['x-nf-client-connection-ip'] || 'unknown';
-  if (await limited(`activate:ip:${ip}`, 60, 300_000)) return json(429, { error: 'rate_limited' });
+  if (await limited(`activate:ip:${ip}`, 60, 300_000)) return json(429, { error: 'rate_limited' }, rlHeaders(60, 0, 300));
 
   const body = readBody(event);
   const key = normKey(body.key);
   if (!isKey(key)) return json(400, { error: 'invalid_key' });
-  if (await limited(`activate:key:${key}`, 30, 300_000)) return json(429, { error: 'rate_limited' });
+  if (await limited(`activate:key:${key}`, 30, 300_000)) return json(429, { error: 'rate_limited' }, rlHeaders(30, 0, 300));
 
   const hwid = normHwid(body.hwid);
   if (hwid.length < 8) return json(400, { error: 'bad_hwid' });

@@ -460,6 +460,8 @@ if the download link ever stops working, your key was refunded or
 revoked. open a ticket: ${help}
 
 Flint is by Slate. windows 10 and 11, 64-bit.
+
+need a hardware spoofer? check out Onyx at ${siteUrl()}
 `
 : isBasalt
 ? `your Basalt key
@@ -505,6 +507,8 @@ if the download link ever stops working, your key was refunded or
 revoked. open a ticket: ${help}
 
 Onyx is by Slate. windows 10 and 11, 64-bit, uefi.
+
+need recoil scripts? check out Flint at ${siteUrl()}/flint
 `;
 
   const mono = "ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace";
@@ -598,6 +602,11 @@ Onyx is by Slate. windows 10 and 11, 64-bit, uefi.
           if the download link above ever stops working, this key was refunded or revoked.
           <a href="${help}" style="color:#9a9a9a;">open a ticket</a> if that looks wrong.
         </td></tr>
+        ${isFlint
+          ? `<tr><td style="padding:12px 2px 0;color:#6e6e6e;font:11px ${mono};">need a hardware spoofer? <a href="${siteUrl()}" style="color:#9a9a9a;">check out Onyx</a></td></tr>`
+          : isBasalt ? ''
+          : `<tr><td style="padding:12px 2px 0;color:#6e6e6e;font:11px ${mono};">need recoil scripts? <a href="${siteUrl()}/flint" style="color:#9a9a9a;">check out Flint</a></td></tr>`
+        }
       </table>
     </td></tr>
   </table>
@@ -655,6 +664,14 @@ export async function limited(key, max = 12, windowMs = 60_000) {
   const n = Number(rec.n || 0) + 1;
   try { await store().setJSON(id, { n, t: rec.t }); } catch (e) {}
   return n > max;
+}
+
+export function rlHeaders(max, remaining, resetSec) {
+  return {
+    'x-ratelimit-limit': String(max),
+    'x-ratelimit-remaining': String(Math.max(0, remaining)),
+    'x-ratelimit-reset': String(Math.ceil(resetSec)),
+  };
 }
 
 export function originOf(event) {

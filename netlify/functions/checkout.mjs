@@ -6,7 +6,7 @@
 // HOSTED_CHECKOUT_URL template, and checkout starts using it.
 import {
   TIERS, json, readBody, isEmail, normEmail, getOrder, issueKey,
-  sendKeyEmail, originOf, limited, putPending,
+  sendKeyEmail, originOf, limited, putPending, rlHeaders,
 } from '../lib/core.mjs';
 import { available, chooseProvider, methodList } from '../lib/payments.mjs';
 
@@ -33,7 +33,7 @@ const handle = async event => {
 
   if (!TIERS[tier] || TIERS[tier].retired) return json(400, { error: 'bad_tier' });
   if (!isEmail(email)) return json(400, { error: 'invalid_email' });
-  if (await limited(`checkout:${email}`)) return json(429, { error: 'rate_limited' });
+  if (await limited(`checkout:${email}`)) return json(429, { error: 'rate_limited' }, rlHeaders(12, 0, 60));
 
   const provider = chooseProvider(body.provider);
 

@@ -18,11 +18,12 @@ const TIERS = {
   week:    { label: '7 days',    price: 14.99, days: 7,    resets: Infinity, product: 'onyx' },
   month:   { label: '30 days',   price: 29.99, days: 30,   resets: Infinity, product: 'onyx' },
   life:    { label: 'permanent', price: 99.99, days: null, resets: Infinity, product: 'onyx' },
-  // Basalt (Rust External)
-  'basalt-day':     { label: '1 day',     price: 9.99,  days: 1,    resets: Infinity, product: 'basalt' },
-  'basalt-week':    { label: '7 days',    price: 24.99, days: 7,    resets: Infinity, product: 'basalt' },
-  'basalt-month':   { label: '30 days',   price: 44.99, days: 30,   resets: Infinity, product: 'basalt' },
-  'basalt-life':    { label: 'permanent', price: 149.99, days: null, resets: Infinity, product: 'basalt' },
+  // Flint (Rust Recoil Scripts)
+  'flint-day':      { label: '1 day',     price: 6.99,  days: 1,    resets: Infinity, product: 'flint' },
+  'flint-week':     { label: '7 days',    price: 14.99, days: 7,    resets: Infinity, product: 'flint' },
+  'flint-month':    { label: '30 days',   price: 29.99, days: 30,   resets: Infinity, product: 'flint' },
+  'flint-quarter':  { label: '90 days',   price: 49.99, days: 90,   resets: Infinity, product: 'flint' },
+  'flint-life':     { label: 'permanent', price: 99.99, days: null, resets: Infinity, product: 'flint' },
 };
 const DAY = 864e5;
 
@@ -99,29 +100,30 @@ function say(box, html) { box.insertAdjacentHTML('beforeend', `<div>${html}</div
   const params = new URLSearchParams(location.search);
   let product = 'onyx';
   let tier = params.get('tier');
-  if (tier && tier.startsWith('basalt-')) product = 'basalt';
-  if (!TIERS[tier]) tier = product === 'basalt' ? 'basalt-month' : 'month';
+  if (tier && tier.startsWith('flint-')) product = 'flint';
+  if (!TIERS[tier]) tier = product === 'flint' ? 'flint-month' : 'month';
 
   const SLATE_TIERS = ['day', 'week', 'month', 'life'];
-  const BASALT_TIERS = ['basalt-day', 'basalt-week', 'basalt-month', 'basalt-life'];
+  const FLINT_TIERS = ['flint-day', 'flint-week', 'flint-month', 'flint-quarter', 'flint-life'];
 
   const HINT = {
     day:     'one day, unlimited spoofs. good for a single session or a test.',
     week:    'the 30 day key works out to $1.00 a day.',
     month:   'permanent is $99.99 once and never expires.',
     life:    'nothing to renew, ever.',
-    'basalt-day':     'one day of Basalt. good to try it out.',
-    'basalt-week':    '30 days works out to $1.50 a day.',
-    'basalt-month':   'permanent is $149.99 once and never expires.',
-    'basalt-life':    'nothing to renew, ever.',
+    'flint-day':      'one day of Flint. good to try it out.',
+    'flint-week':     'the 30 day key works out to $1.00 a day.',
+    'flint-month':    'permanent is $99.99 once and never expires.',
+    'flint-quarter':  '90 days at $49.99. good value for a full wipe cycle.',
+    'flint-life':     'nothing to renew, ever.',
   };
   const hint = $('#tierHint');
 
   function rebuildTiers() {
-    const list = product === 'basalt' ? BASALT_TIERS : SLATE_TIERS;
+    const list = product === 'flint' ? FLINT_TIERS : SLATE_TIERS;
     tierToggle.innerHTML = list.map(k => {
       const t = TIERS[k];
-      const isLife = k === 'life' || k === 'basalt-life';
+      const isLife = k === 'life' || k === 'flint-life';
       return `<button type="button" data-tier="${k}"${isLife ? ' class="tier-life"' : ''} aria-pressed="false">${t.label} &middot; $${t.price}</button>`;
     }).join('');
     if (!TIERS[tier] || TIERS[tier].product !== product) tier = list[2];
@@ -134,12 +136,12 @@ function say(box, html) { box.insertAdjacentHTML('beforeend', `<div>${html}</div
     if (hint) hint.textContent = HINT[tier] || '';
     $$('[data-tier]', form).forEach(b => b.setAttribute('aria-pressed', String(b.dataset.tier === tier)));
     $$('[data-product]', form).forEach(b => b.setAttribute('aria-pressed', String(b.dataset.product === product)));
-    const feat = product === 'basalt'
-      ? '1 machine · ESP, aimbot, movement · all updates · instant email'
+    const feat = product === 'flint'
+      ? '1 machine · all weapons · all updates · instant email'
       : '1 machine · unlimited spoofs · all updates · instant email';
     feats.textContent = feat;
     submit.textContent = `pay $${t.price} ->`;
-    if (onyxHint) onyxHint.hidden = product === 'onyx';
+    if (onyxHint) onyxHint.hidden = (product === 'onyx');
   }
 
   const prodBtns = $$('[data-product]', form);
@@ -184,7 +186,7 @@ function say(box, html) { box.insertAdjacentHTML('beforeend', `<div>${html}</div
   function inboxFor(acct, email, local) {
     const exp = expiresAt(acct);
     const prod = (TIERS[acct.tier] && TIERS[acct.tier].product) || 'onyx';
-    const prodName = prod === 'basalt' ? 'Basalt' : 'Onyx';
+    const prodName = prod === 'flint' ? 'Flint' : 'Onyx';
     inbox.innerHTML =
 `<span class="d">from</span>     Onyx
 <span class="d">to</span>       ${esc(email)}

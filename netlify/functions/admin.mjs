@@ -51,6 +51,15 @@ function stats(rows) {
   const byTier = {};
   for (const t of Object.keys(TIERS)) byTier[t] = rows.filter(r => r.tier === t).length;
   const revenue = rows.reduce((n, r) => n + Number(r.spent || 0), 0);
+  const productOf = r => { const t = TIERS[r.tier]; return (t && t.product) || 'onyx'; };
+  const byProduct = {};
+  for (const r of rows) {
+    const p = productOf(r);
+    if (!byProduct[p]) byProduct[p] = { orders: 0, live: 0, revenue: 0 };
+    byProduct[p].orders++;
+    byProduct[p].revenue += Number(r.spent || 0);
+    if (!r.revoked && !(expiresAt(r) != null && now > expiresAt(r))) byProduct[p].live++;
+  }
   return {
     orders: rows.length,
     live: live.length,
@@ -58,6 +67,7 @@ function stats(rows) {
     bound: rows.filter(r => r.machine).length,
     revenue,
     byTier,
+    byProduct,
     last24: rows.filter(r => (r.created || 0) > now - DAY).length,
     last7: rows.filter(r => (r.created || 0) > now - 7 * DAY).length,
   };
