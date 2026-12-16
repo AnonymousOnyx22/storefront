@@ -2,6 +2,8 @@ User-agent: *
 Allow: /
 Disallow: /admin/
 Disallow: /login.html
+Disallow: /welcome.html
+Disallow: /reseller/
 Disallow: /.netlify/
 
 Sitemap: https://useslate.net/sitemap.xml

@@ -12,4 +12,7 @@
   <url><loc>https://useslate.net/terms.html</loc><priority>0.3</priority><changefreq>monthly</changefreq></url>
   <url><loc>https://useslate.net/privacy.html</loc><priority>0.3</priority><changefreq>monthly</changefreq></url>
   <url><loc>https://useslate.net/refund.html</loc><priority>0.3</priority><changefreq>monthly</changefreq></url>
+
+  <url><loc>https://useslate.net/what-is-hwid.html</loc><priority>0.7</priority><changefreq>monthly</changefreq></url>
+  <url><loc>https://useslate.net/rust-hwid-ban.html</loc><priority>0.7</priority><changefreq>monthly</changefreq></url>
 </urlset>

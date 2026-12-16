@@ -158,6 +158,8 @@
       loadKeys();
       loadTickets();
       loadPending();
+      loadReminders();
+      loadChangelog();
     });
   }
 
@@ -863,9 +865,50 @@
       if (state.tab === 'tickets') { loadTickets().then(function () { toast('refreshed'); }); }
       if (state.tab === 'activity') { loadActivity(); toast('refreshed'); }
       if (state.tab === 'resellers') { loadResellers().then(function () { toast('refreshed'); }); }
-      if (state.tab === 'dashboard') { loadKeys(); loadTickets(); loadPending(); toast('refreshed'); }
+      if (state.tab === 'dashboard') { loadKeys(); loadTickets(); loadPending(); loadReminders(); loadChangelog(); toast('refreshed'); }
     }
   });
+
+  /* ==================== reminders ==================== */
+  function loadReminders() {
+    var el = $('#dashReminders');
+    call('send-reminders').then(function (j) {
+      if (!j || !j.ok) { el.innerHTML = '<span class="note">could not load</span>'; return; }
+      var total = (j.pending3day || 0) + (j.pending1day || 0);
+      if (total === 0) {
+        el.innerHTML = '<div style="color:#666;font-size:12px;">no pending reminders</div>';
+        return;
+      }
+      el.innerHTML = '<div style="font-size:12px;line-height:1.8;">' +
+        '<div><span style="color:#fb3">' + j.pending3day + '</span> expiring in 3 days</div>' +
+        '<div><span style="color:#f44">' + j.pending1day + '</span> expiring tomorrow</div>' +
+        '<div style="margin-top:8px;color:#666;">auto-sent at 10:00 and 18:00 UTC</div>' +
+        '</div>';
+    }).catch(function () {
+      el.innerHTML = '<span class="note">could not load</span>';
+    });
+  }
+
+  /* ==================== changelog ==================== */
+  function loadChangelog() {
+    var el = $('#dashChangelog');
+    call('changelog', { product: 'onyx' }).then(function (j) {
+      if (!j || !j.entries || !j.entries.length) {
+        el.innerHTML = '<div style="color:#666;font-size:12px;">no changelog entries yet</div>';
+        return;
+      }
+      el.innerHTML = j.entries.slice(0, 5).map(function (e) {
+        return '<div style="font-size:12px;line-height:1.6;padding:4px 0;border-bottom:1px solid #1a1a1a;">' +
+          '<span style="color:#666;">' + esc(e.date) + '</span> ' +
+          '<span style="color:#35D06A;font-weight:700;">' + esc(e.version) + '</span>' +
+          (e.mandatory ? ' <span style="color:#f44;font-size:10px;">mandatory</span>' : '') +
+          (e.notes ? '<div style="color:#999;margin-top:2px;">' + esc(e.notes) + '</div>' : '') +
+          '</div>';
+      }).join('');
+    }).catch(function () {
+      el.innerHTML = '<span class="note">could not load</span>';
+    });
+  }
 
   /* ==================== analytics ==================== */
   function loadAnalytics() {
