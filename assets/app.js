@@ -792,6 +792,25 @@ per key     $${(PRICE[plan] * disc).toFixed(2)}`;
   }, 1300);
 })();
 
+/* ============ ANALYTICS HIT ============ */
+(function hit() {
+  const page = location.pathname.split('/').pop().replace(/\.html$/, '') || 'index';
+  fetch('/.netlify/functions/hit', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ page }),
+  }).catch(() => {});
+})();
+
+/* ============ SOCIAL PROOF COUNTER ============ */
+(function proofCount() {
+  const el = $('#proofOrders'); if (!el) return;
+  fetch('/.netlify/functions/widget', { cache: 'no-store' })
+    .then(r => r.json())
+    .then(j => { if (typeof j.orders === 'number') el.textContent = j.orders.toLocaleString(); })
+    .catch(() => {});
+})();
+
 /* ============ GUIDE: can this PC run Onyx ============ */
 (function pcCheck() {
   const btn = $('#pcCheck'); if (!btn) return;

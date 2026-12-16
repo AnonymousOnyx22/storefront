@@ -108,6 +108,7 @@ function say(box, html) { box.insertAdjacentHTML('beforeend', `<div>${html}</div
   if (params.get('product') === 'flint') product = 'flint';
   if (product === 'flint') { location.href = 'flint.html'; return; }
   if (!TIERS[tier]) tier = 'month';
+  const isGift = params.get('gift') === '1';
 
   const SLATE_TIERS = ['day', 'week', 'month', 'life'];
   const FLINT_TIERS = ['flint-day', 'flint-week', 'flint-month', 'flint-life'];
@@ -168,6 +169,20 @@ function say(box, html) { box.insertAdjacentHTML('beforeend', `<div>${html}</div
   rebuildTiers();
   paint();
 
+  if (isGift) {
+    const emailField = $('#buyEmail').closest('.co-field');
+    if (emailField) {
+      const gf = document.createElement('div');
+      gf.className = 'co-field';
+      gf.innerHTML = '<label for="giftRecipient">recipient email</label><span class="co-hint">the key goes to this person</span><input type="email" id="giftRecipient" placeholder="friend@example.com" required>';
+      emailField.after(gf);
+      const lbl = emailField.querySelector('label');
+      if (lbl) lbl.textContent = 'your email';
+      const hint = emailField.querySelector('.co-hint');
+      if (hint) hint.textContent = 'you are buying this as a gift';
+    }
+  }
+
   /* payment methods: ask the backend which processors are live. on a static
      preview this 404s and the page keeps its demo copy. */
   const methods = $('#payMethods');
@@ -226,10 +241,19 @@ function say(box, html) { box.insertAdjacentHTML('beforeend', `<div>${html}</div
     if (!isEmail(email)) { say(status, 'error: that email looks incomplete. the key goes there, so check it.'); return; }
     submit.disabled = true;
 
-    // live path: Stripe session, or an issued key, both handled server side
-    const payload = { tier, email, provider };
-    if (discord) payload.discord = discord;
-    const res = await post('checkout', payload);
+    // live path
+    const referral = ($('#buyReferral') || {}).value?.trim() || '';
+    let res;
+    if (isGift) {
+      const recipient = ($('#giftRecipient') || {}).value?.trim().toLowerCase() || '';
+      if (!isEmail(recipient)) { say(status, 'error: recipient email looks incomplete.'); submit.disabled = false; return; }
+      res = await post('gift', { tier, senderEmail: email, recipientEmail: recipient, provider });
+    } else {
+      const payload = { tier, email, provider };
+      if (discord) payload.discord = discord;
+      if (referral) payload.referral = referral;
+      res = await post('checkout', payload);
+    }
     if (!res.offline) {
       submit.disabled = false;
       if (!res.ok) { say(status, humanError(res.error)); return; }
@@ -369,6 +393,9 @@ function say(box, html) { box.insertAdjacentHTML('beforeend', `<div>${html}</div
 <div class="acct-actions">
   ${dead ? `<a class="btn" href="checkout.html?tier=${a.tier}">re-buy ${t.label} -&gt;</a>` : `<a class="btn" href="/.netlify/functions/download?key=${encodeURIComponent(a.key)}">download loader</a>`}
   ${a.machine ? `<button class="btn${dead ? ' ghost' : ''}" data-act="reset" ${canReset ? '' : 'disabled'}>move to another pc</button>` : `<button class="btn" data-act="bind">simulate activation</button>`}
+  ${!dead && t.label !== 'permanent' ? `<button class="btn ghost" data-act="upgrade">upgrade tier</button>` : ''}
+  <button class="btn ghost" data-act="gift">gift a key</button>
+  <button class="btn ghost" data-act="referral">my referral code</button>
   <button class="btn ghost" data-act="resend">resend key</button>
   <button class="btn ghost" data-act="out">sign out</button>
 </div>
@@ -424,6 +451,45 @@ function say(box, html) { box.insertAdjacentHTML('beforeend', `<div>${html}</div
           saveAccount(a);
         }
         render(); say($('#acctStatus'), `reset spent. ${resetsText(current() && current().resets)} left.`); break;
+      }
+      case 'upgrade': {
+        const tiers = ['day', 'week', 'month', 'life'];
+        const cur = tiers.indexOf(a.tier.replace(/^(flint|bundle)-/, ''));
+        const next = tiers.slice(cur + 1);
+        if (!next.length) { say(out, 'already on the highest tier.'); break; }
+        const prefix = a.tier.startsWith('flint-') ? 'flint-' : a.tier.startsWith('bundle-') ? 'bundle-' : '';
+        const opts = next.map(t => {
+          const full = prefix + t;
+          const ti = TIERS[full] || TIERS[t];
+          if (!ti) return null;
+          const diff = (ti.price - TIERS[a.tier].price).toFixed(2);
+          return { tier: full || t, label: ti.label, diff };
+        }).filter(Boolean);
+        const pick = prompt('upgrade to which tier? type the number:\n' + opts.map((o, i) => `${i + 1}. ${o.label} (+$${o.diff})`).join('\n'));
+        const idx = parseInt(pick, 10) - 1;
+        if (isNaN(idx) || !opts[idx]) break;
+        b.disabled = true; out.textContent = '';
+        const r = await post('upgrade', { email: a.email, key: a.key, toTier: opts[idx].tier });
+        b.disabled = false;
+        if (r.offline) { say(out, 'upgrade not available offline.'); break; }
+        if (!r.ok) { say(out, humanError(r.error)); break; }
+        if (r.url) { say(out, 'redirecting to payment...'); location.href = r.url; break; }
+        say(out, 'upgrade complete.');
+        break;
+      }
+      case 'gift': {
+        location.href = `checkout.html?tier=${a.tier}&gift=1`;
+        break;
+      }
+      case 'referral': {
+        b.disabled = true; out.textContent = '';
+        await steps(out, ['loading referral code']);
+        const r = await post('referral', { action: 'create', email: a.email, key: a.key });
+        b.disabled = false;
+        if (r.offline) { say(out, 'referrals not available offline.'); break; }
+        if (!r.ok) { say(out, humanError(r.error)); break; }
+        say(out, `your referral code: <b>${esc(r.code)}</b><br>share it and get 3 days added per use (max 10 uses).<br>used: ${r.uses || 0} / ${r.maxUses || 10}`);
+        break;
       }
       case 'resend': {
         b.disabled = true; out.textContent = '';

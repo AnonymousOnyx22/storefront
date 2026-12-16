@@ -5,6 +5,17 @@
 import { randomBytes, createHmac, createHash, timingSafeEqual } from 'node:crypto';
 import { getStore } from '@netlify/blobs';
 
+// product registry: add a new game by adding an entry here and tiers below.
+// the checkout and admin UIs read this to build product selectors.
+export const PRODUCTS = {
+  onyx:   { name: 'Onyx',   game: 'Rust', type: 'HWID Spoofer',       active: true },
+  flint:  { name: 'Flint',  game: 'Rust', type: 'Recoil Scripts',     active: true },
+  bundle: { name: 'Bundle', game: 'Rust', type: 'Onyx + Flint',       active: true },
+  basalt: { name: 'Basalt', game: 'Rust', type: 'External ESP/Aimbot', active: false },
+};
+
+export const DURATIONS = ['day', 'week', 'month', 'life'];
+
 export const TIERS = {
   // onyx (hwid spoofer)
   day:     { label: '1 day',     price: 6.99,  days: 1,    resets: Infinity, product: 'onyx' },
@@ -31,6 +42,16 @@ export const TIERS = {
   'basalt-quarter': { label: '90 days',   price: 89.99, days: 90,   resets: Infinity, retired: true, product: 'basalt' },
   'basalt-life':    { label: 'permanent', price: 149.99, days: null, resets: Infinity, retired: true, product: 'basalt' },
 };
+
+export function tiersFor(product) {
+  return Object.entries(TIERS)
+    .filter(([, t]) => t.product === product && !t.retired)
+    .map(([id, t]) => ({ id, ...t }));
+}
+
+export function activeProducts() {
+  return Object.entries(PRODUCTS).filter(([, p]) => p.active).map(([id, p]) => ({ id, ...p }));
+}
 
 const DAY = 864e5;
 const ABC = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';

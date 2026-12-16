@@ -8,7 +8,7 @@
 //
 // guild id comes from DISCORD_GUILD, so pointing the badge at a different
 // server is an env change, not a deploy of new code.
-import { serve, json, limited } from '../lib/core.mjs';
+import { serve, json, limited, store } from '../lib/core.mjs';
 
 const GUILD = (process.env.DISCORD_GUILD_ID || process.env.DISCORD_GUILD || '1511613081954947102').trim();
 const TTL = 60_000;
@@ -57,9 +57,23 @@ export default serve(async event => {
     online = cached.online;
   }
 
+  // order count for the social proof badge, cached alongside online count
+  let orders = null;
+  try {
+    const s = store();
+    let n = 0;
+    let cursor = null;
+    do {
+      const page = await s.list({ prefix: 'order:', paginate: true, cursor });
+      n += (page.blobs || []).length;
+      cursor = page.cursor || null;
+    } while (cursor);
+    orders = n;
+  } catch (e) {}
+
   // null means "no figure right now" - widget off, discord unreachable, or a
   // cold cache. the page keeps whatever it is already showing.
-  return json(200, { online }, {
+  return json(200, { online, orders }, {
     'cache-control': online === null ? 'no-store' : 'public, max-age=60, stale-while-revalidate=300',
   });
 });

@@ -46,6 +46,8 @@ const handle = async event => {
       const pending = { email, tier };
       if (discord) pending.discord = discord;
       if (isCrypto) pending.cryptoDiscount = true;
+      const refCode = String(body.referral || '').trim().toUpperCase();
+      if (refCode) pending.referralCode = refCode;
       if (session.paypalOrderId) pending.paypalOrderId = session.paypalOrderId;
       await putPending(provider.id, session.id, pending);
 

@@ -357,6 +357,48 @@ const handle = async event => {
       return json(200, { ok: true, reseller });
     }
 
+    if (action === 'backup') {
+      const s = store();
+      const now = new Date();
+      const dateKey = now.toISOString().slice(0, 10);
+      const orders = await listOrders();
+      const tickets = await ticketRows();
+      let resellers = [];
+      try { resellers = await listResellers(); } catch {}
+      const backup = { version: 1, timestamp: now.toISOString(), orders, resellers, tickets };
+      await s.set(`backup:${dateKey}`, JSON.stringify(backup));
+      return json(200, { ok: true, date: dateKey, orders: orders.length, tickets: tickets.length, resellers: resellers.length });
+    }
+
+    if (action === 'analytics') {
+      const s = store();
+      const days = Math.min(Math.max(Number(body.days) || 7, 1), 30);
+      const result = [];
+      for (let i = 0; i < days; i++) {
+        const d = new Date(Date.now() - i * 864e5).toISOString().slice(0, 10);
+        let counts;
+        try { counts = await s.get(`hits:${d}`, { type: 'json' }); } catch { counts = null; }
+        if (counts) result.push({ date: d, ...counts });
+      }
+      return json(200, { ok: true, days: result });
+    }
+
+    if (action === 'set-manifest') {
+      const product = String(body.product || 'onyx').toLowerCase();
+      const version = String(body.version || '').trim();
+      need(version, 'version_required');
+      const manifest = {
+        version,
+        url: body.url || null,
+        hash: body.hash || null,
+        notes: String(body.notes || '').slice(0, 500),
+        mandatory: Boolean(body.mandatory),
+        updatedAt: Date.now(),
+      };
+      await store().setJSON(`manifest:${product}`, manifest);
+      return json(200, { ok: true, manifest });
+    }
+
     return json(400, { error: 'bad_action' });
   } catch (e) {
     if (e && e.code) return json(400, { error: e.code });

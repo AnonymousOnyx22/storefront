@@ -271,6 +271,28 @@
             <p><b>prevention:</b> No personal information on the site. Domain registered with privacy protection. Payments flow through business accounts. Keep personal and business completely separated.</p>
           </div>
         </div>
+
+        <div class="adm-pb-section" id="pbBackupDomain">
+          <div class="adm-pb-hd" data-pb="pbBackupDomain">backup domain / DNS failover</div>
+          <div class="adm-pb-bd">
+            <p><b>purpose:</b> If useslate.net goes down (registrar suspension, DNS hijack, DMCA takedown), have a backup domain ready to switch to within minutes.</p>
+            <ol>
+              <li>Register a backup domain (different registrar, different TLD). Use privacy protection. Do not link it publicly until needed.</li>
+              <li>Pre-configure DNS records on the backup domain pointing to Netlify:
+                <ul>
+                  <li>CNAME @ -> your-site.netlify.app</li>
+                  <li>Keep TTL low (300s) so changes propagate fast</li>
+                </ul>
+              </li>
+              <li>Add the backup domain as a custom domain in Netlify dashboard (Site settings > Domain management). SSL will auto-provision.</li>
+              <li>Update SLATE_SITE_URL env var in Netlify to the backup domain when switching.</li>
+              <li>Update Discord bot status, all email templates, and payment callback URLs to the new domain.</li>
+              <li>Post an announcement in Discord with the new URL.</li>
+            </ol>
+            <p><b>DNS providers to consider:</b> Cloudflare (free, fast propagation), Porkbun (cheap domains, privacy included), Njalla (anonymous registration).</p>
+            <p><b>things to update on switch:</b> SLATE_SITE_URL, payment provider callback URLs (PayPal, NowPayments, Cryptomus, PayOp), Resend sending domain, Discord bot links, any hardcoded URLs in the codebase.</p>
+          </div>
+        </div>
       </div>
     </div>
 

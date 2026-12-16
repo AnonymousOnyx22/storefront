@@ -9,6 +9,7 @@ import {
 } from '../lib/core.mjs';
 import { providerById, available, PROVIDERS } from '../lib/payments.mjs';
 import { searchMembers, assignRole } from '../lib/discord.mjs';
+import { redeemReferral } from './referral.mjs';
 
 const PAID = {
   // 'confirmed' means the chain has confirmed the buyer's tx, not that funds
@@ -187,6 +188,13 @@ const handle = async event => {
     } catch (e) {
       console.error('slate: discord role assignment failed', e && e.message);
     }
+  }
+
+  // referral: reward the referrer if a code was used at checkout
+  if (pending?.referralCode) {
+    redeemReferral(pending.referralCode, email).catch(e =>
+      console.error('slate: referral redeem error', e && e.message)
+    );
   }
 
   const keyList = issuedAccounts.map(a => `\`${a.key}\` (${TIERS[a.tier]?.product || 'onyx'})`).join('\n');
