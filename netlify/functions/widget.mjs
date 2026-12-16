@@ -8,7 +8,7 @@
 //
 // guild id comes from DISCORD_GUILD, so pointing the badge at a different
 // server is an env change, not a deploy of new code.
-import { serve, json } from '../lib/core.mjs';
+import { serve, json, limited } from '../lib/core.mjs';
 
 const GUILD = (process.env.DISCORD_GUILD_ID || process.env.DISCORD_GUILD || '1511613081954947102').trim();
 const TTL = 60_000;
@@ -47,6 +47,8 @@ export default serve(async event => {
   if (event.httpMethod !== 'GET' && event.httpMethod !== 'HEAD') {
     return json(405, { error: 'method' });
   }
+  const ip = (event.headers || {})['x-nf-client-connection-ip'] || 'unknown';
+  if (await limited(`widget:${ip}`, 120, 60_000)) return json(429, { error: 'rate_limited' });
 
   let online = null;
   try {

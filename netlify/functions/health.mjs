@@ -1,9 +1,11 @@
 // GET /health
 // public health-check endpoint. verifies the blob store is reachable.
-import { json, store } from '../lib/core.mjs';
+import { json, store, limited } from '../lib/core.mjs';
 
 const handle = async event => {
   if (event.httpMethod !== 'GET') return json(405, { error: 'method_not_allowed' });
+  const ip = (event.headers || {})['x-nf-client-connection-ip'] || 'unknown';
+  if (await limited(`health:${ip}`, 60, 60_000)) return json(429, { error: 'rate_limited' });
 
   const now = new Date().toISOString();
   let blobOk = false;

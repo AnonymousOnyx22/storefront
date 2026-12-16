@@ -1,9 +1,9 @@
 // POST /checkout { tier, email, provider? }
 // GET  /checkout                      -> which processors are live and what they take
 //
-// the processor is picked by env, not by code. wire any one of payop (cards +
-// local rails), nowpayments or cryptomus (crypto), stripe, or the generic
-// HOSTED_CHECKOUT_URL template, and checkout starts using it.
+// the processor is picked by env, not by code. wire any one of paypal,
+// payop (cards + local rails), nowpayments or cryptomus (crypto),
+// and checkout starts using it.
 import {
   TIERS, json, readBody, isEmail, normEmail, getOrder, issueKey,
   sendKeyEmail, originOf, limited, putPending, rlHeaders,
@@ -39,13 +39,17 @@ const handle = async event => {
 
   if (provider) {
     try {
-      const session = await provider.create({ tier, email, origin: originOf(event) });
+      const isCrypto = provider.id === 'nowpayments' || provider.id === 'cryptomus';
+      const basePrice = TIERS[tier].price;
+      const price = isCrypto ? Math.round(basePrice * 0.95 * 100) / 100 : basePrice;
+      const session = await provider.create({ tier, email, origin: originOf(event), price });
       const pending = { email, tier };
       if (discord) pending.discord = discord;
+      if (isCrypto) pending.cryptoDiscount = true;
       if (session.paypalOrderId) pending.paypalOrderId = session.paypalOrderId;
       await putPending(provider.id, session.id, pending);
 
-      return json(200, { ok: true, url: session.url, provider: provider.id, ref: session.id });
+      return json(200, { ok: true, url: session.url, provider: provider.id, ref: session.id, price });
     } catch (e) {
       console.error('slate checkout:', provider.id, e && e.message);
       return json(502, { error: 'payment_failed', provider: provider.id });

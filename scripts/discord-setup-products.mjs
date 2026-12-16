@@ -84,7 +84,7 @@ const update = args.includes('--update');
         '1 day        $6.99',
         '7 days      $14.99',
         '30 days     $29.99',
-        'permanent   $99.99',
+        'permanent   $69.99',
         '```',
         '',
         'All tiers include unlimited spoofs and instant key delivery by email.',

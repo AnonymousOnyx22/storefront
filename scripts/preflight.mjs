@@ -86,16 +86,6 @@ const PROVIDERS = [
     label: 'cards + local rails (needs approval)',
     vars: ['PAYOP_PUBLIC_KEY', 'PAYOP_SECRET'],
   },
-  {
-    id: 'stripe',
-    label: 'cards (will not pass review)',
-    vars: ['STRIPE_SECRET_KEY', 'STRIPE_WEBHOOK_SECRET'],
-  },
-  {
-    id: 'hosted',
-    label: 'any hosted checkout with hmac callbacks',
-    vars: ['HOSTED_CHECKOUT_URL', 'HOSTED_WEBHOOK_SECRET'],
-  },
 ];
 
 const live = PROVIDERS.filter(p => p.vars.every(has));
@@ -188,17 +178,6 @@ await probe('resend', async () => {
   if (!r.ok) throw new Error(`status ${r.status}`);
   return 'api key accepted';
 });
-
-if (has('STRIPE_SECRET_KEY')) {
-  await probe('stripe', async () => {
-    const r = await fetch('https://api.stripe.com/v1/balance', {
-      headers: { authorization: `Bearer ${get('STRIPE_SECRET_KEY')}` }, ...timeout(8000),
-    });
-    if (r.status === 401) throw new Error('secret key rejected');
-    if (!r.ok) throw new Error(`status ${r.status}`);
-    return 'secret key accepted';
-  });
-}
 
 const hook = get('DISCORD_WEBHOOK_SALES') || get('DISCORD_WEBHOOK_TICKETS') || get('DISCORD_WEBHOOK_URL');
 if (hook) {

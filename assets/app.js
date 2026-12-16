@@ -689,7 +689,7 @@ old setup traces        ${spoofed ? '[OK]' : '[--]'}</pre>
   const seats = $('#seats'); if (!seats) return;
   const out = $('#calcOut'), total = $('#total'), bar = $('#bar');
   let plan = 'month', yearly = false, shown = 0, raf;
-  const PRICE = { day: 6.99, week: 14.99, month: 29.99, life: 99.99 };
+  const PRICE = { day: 6.99, week: 14.99, month: 29.99, life: 69.99 };
   const LABEL = { day: '1 day', week: '7 days', month: '30 days', life: 'permanent' };
   $$('[data-plan]').forEach(b => b.addEventListener('click', () => {
     plan = b.dataset.plan; $$('[data-plan]').forEach(x => x.setAttribute('aria-pressed', x === b)); update();
@@ -764,7 +764,7 @@ per key     $${(PRICE[plan] * disc).toFixed(2)}`;
     day:     { p: '$6.99',  s: '1 day · 1 PC · unlimited spoofs' },
     week:    { p: '$14.99', s: '7 days · 1 PC · unlimited spoofs' },
     month:   { p: '$29.99', s: '30 days · 1 PC · unlimited spoofs' },
-    life:    { p: '$99.99', s: 'permanent · 1 PC · unlimited spoofs' },
+    life:    { p: '$69.99', s: 'permanent · 1 PC · unlimited spoofs' },
   };
   function set(t) {
     if (!T[t]) t = 'month';

@@ -1,13 +1,14 @@
 // POST /payment-webhook
-// one door for every processor. the provider is named by the `x-slate-provider`
-// header, a ?p= query param, or inferred from the body. each signature is
-// checked with that provider's own scheme before anything is issued.
+// one door for every processor (paypal, payop, nowpayments, cryptomus).
+// the provider is named by the `x-slate-provider` header, a ?p= query param,
+// or inferred from the body. each signature is checked with that provider's
+// own scheme before anything is issued.
 import {
   TIERS, json, getOrder, getOrderByKey, issueKey, sendKeyEmail, takePending, normEmail, notify, siteUrl,
   alreadyFulfilled, markFulfilled, saveOrder, touch,
 } from '../lib/core.mjs';
 import { providerById, available, PROVIDERS } from '../lib/payments.mjs';
-import { searchMembers, assignRole, removeRole } from '../lib/discord.mjs';
+import { searchMembers, assignRole } from '../lib/discord.mjs';
 
 const PAID = {
   // 'confirmed' means the chain has confirmed the buyer's tx, not that funds
@@ -18,13 +19,11 @@ const PAID = {
   cryptomus: ['paid', 'paid_over'],
   payop: ['success', 'paid', '1', 1],
   paypal: ['CHECKOUT.ORDER.APPROVED'],
-  hosted: ['paid', 'success', 'completed'],
 };
 
 function inferProvider(headers, q, raw) {
   const named = q.p || headers['x-slate-provider'];
   if (named) return providerById(String(named).toLowerCase());
-  if (headers['stripe-signature']) return providerById('stripe');
   if (headers['x-nowpayments-sig']) return providerById('nowpayments');
   if (headers['signature']) return providerById('payop');
   if (headers['sign']) return providerById('cryptomus');
@@ -34,10 +33,6 @@ function inferProvider(headers, q, raw) {
 
 
 function paid(providerId, body) {
-  if (providerId === 'stripe') {
-    return body.type === 'checkout.session.completed'
-      && (!body.data?.object?.payment_status || body.data.object.payment_status === 'paid');
-  }
   if (providerId === 'paypal') {
     const eventType = body.event_type || '';
     return PAID.paypal.includes(eventType);
@@ -48,7 +43,6 @@ function paid(providerId, body) {
 }
 
 function refOf(providerId, body) {
-  if (providerId === 'stripe') return body.data?.object?.id || null;
   if (providerId === 'payop') return body.order?.identifier || body.order?.id || body.identifier || null;
   if (providerId === 'paypal') {
     const units = body.resource?.purchase_units || [];
@@ -73,77 +67,41 @@ const handle = async event => {
   try { valid = Boolean(await provider.verify(raw, headers)); } catch (e) { valid = false; }
   if (!valid) {
     console.error('slate webhook: bad signature from', provider.id);
+    notify('WEBHOOK ERROR: bad signature', [`provider: ${provider.id}`], 'error').catch(() => {});
     return json(400, { error: 'bad_signature' });
   }
 
   let body;
   try { body = JSON.parse(raw); } catch (e) { return json(400, { error: 'bad_json' }); }
 
-  // stripe refund and dispute events: revoke the key so a refunded buyer
-  // loses access immediately instead of keeping a working key forever.
-  if (provider.id === 'stripe') {
-    const evType = body.type || '';
-    if (evType === 'charge.refunded' || evType === 'charge.dispute.created') {
-      const email = normEmail(body.data?.object?.metadata?.email
-        || body.data?.object?.receipt_email);
-      if (email) {
-        const acct = await getOrder(email);
-        if (acct && !acct.revoked) {
-          acct.revoked = true;
-          acct.revokedAt = Date.now();
-          touch(acct, evType === 'charge.refunded' ? 'refund_revoke' : 'dispute_revoke',
-            `automatic: ${evType}`);
-          await saveOrder(acct);
-          const verifiedRole = process.env.DISCORD_VERIFIED_ROLE_ID || '';
-          if (verifiedRole) {
-            try {
-              const members = await searchMembers(email, 1);
-              if (members?.length && members[0].user) {
-                await removeRole(members[0].user.id, verifiedRole);
-              }
-            } catch (e) { /* best effort */ }
-          }
-          notify('REVOKED', [], 'warn', [
-            { name: 'reason', value: evType },
-            { name: 'buyer', value: email },
-            { name: 'key', value: `\`${acct.key}\`` },
-          ]).catch(() => {});
-        }
-      }
-      return json(200, { ok: true, action: 'revoked', event: evType });
-    }
-    if (evType === 'charge.dispute.closed') {
-      const outcome = body.data?.object?.status;
-      if (outcome === 'won') {
-        const email = normEmail(body.data?.object?.metadata?.email
-          || body.data?.object?.evidence?.customer_email_address);
-        if (email) {
-          const acct = await getOrder(email);
-          if (acct && acct.revoked) {
-            acct.revoked = false;
-            delete acct.revokedAt;
-            touch(acct, 'dispute_won', 'automatic: dispute resolved in our favor');
-            await saveOrder(acct);
-          }
-        }
-      }
-      return json(200, { ok: true, action: 'dispute_closed', outcome });
-    }
-  }
-
   // always answer 200 to a verified callback the processor may retry, even if we ignore it
   if (!paid(provider.id, body)) return json(200, { ok: true, ignored: 'not_paid' });
 
   // paypal: capture the approved order before issuing the key
+  let captureEvidence = null;
   if (provider.id === 'paypal' && body.resource?.id) {
     try {
       const capture = await provider.capture(body.resource.id);
       if (capture.status !== 'COMPLETED') {
         console.error('slate webhook: paypal capture not completed', capture.status);
+        notify('WEBHOOK ERROR: PayPal capture incomplete', [`status: ${capture.status}`, `order: ${body.resource.id}`], 'error').catch(() => {});
         return json(200, { ok: true, ignored: 'capture_incomplete', status: capture.status });
       }
+      const cap = capture.purchase_units?.[0]?.payments?.captures?.[0];
+      captureEvidence = {
+        captureId: cap?.id || body.resource.id,
+        paypalOrderId: body.resource.id,
+        payerEmail: capture.payer?.email_address || null,
+        payerId: capture.payer?.payer_id || null,
+        amount: cap?.amount?.value || null,
+        currency: cap?.amount?.currency_code || null,
+        capturedAt: cap?.create_time || new Date().toISOString(),
+        webhookReceivedAt: new Date().toISOString(),
+        transmissionId: headers['paypal-transmission-id'] || null,
+      };
     } catch (e) {
       console.error('slate webhook: paypal capture failed', e && e.message);
+      notify('WEBHOOK ERROR: PayPal capture failed', [`error: ${e && e.message}`, `order: ${body.resource?.id || 'unknown'}`], 'error').catch(() => {});
       return json(500, { error: 'capture_failed' });
     }
   }
@@ -158,22 +116,62 @@ const handle = async event => {
     return json(200, { ok: true, ignored: 'duplicate', ref });
   }
 
-  // stripe carries the buyer in metadata; the others only carry the reference
-  const meta = body.data?.object?.metadata || {};
-  const email = normEmail(pending?.email || meta.email);
-  const tier = pending?.tier || meta.tier;
+  const email = normEmail(pending?.email);
+  const tier = pending?.tier;
 
   if (!email || !TIERS[tier]) {
     console.error('slate webhook: no pending order for', provider.id, ref);
+    notify('WEBHOOK WARNING: unknown order', [`provider: ${provider.id}`, `ref: ${ref || 'none'}`], 'error').catch(() => {});
     return json(200, { ok: true, ignored: 'unknown_order', ref });
   }
 
-  const existing = await getOrder(email);
-  const acct = await issueKey(email, tier, existing);
+  // bundle handling: issue multiple keys for combo tiers
+  const tierDef = TIERS[tier];
+  const isBundle = tierDef && tierDef.bundle;
+  const issuedAccounts = [];
+
+  if (isBundle) {
+    for (const subTier of tierDef.bundle) {
+      const acct = await issueKey(email, subTier, await getOrder(email));
+      issuedAccounts.push(acct);
+    }
+  } else {
+    const existing = await getOrder(email);
+    const acct = await issueKey(email, tier, existing);
+    issuedAccounts.push(acct);
+  }
+
+  const primaryAcct = issuedAccounts[0];
+
+  // evidence logging: store payment proof and delivery timestamps for dispute defense
+  const evidence = {
+    provider: provider.id,
+    ref,
+    paidAt: new Date().toISOString(),
+    ...(captureEvidence || {}),
+  };
+  primaryAcct.evidence = Array.isArray(primaryAcct.evidence) ? primaryAcct.evidence : [];
+  primaryAcct.evidence.unshift(evidence);
+  primaryAcct.evidence = primaryAcct.evidence.slice(0, 10);
+
   // stamp before the side effects so a retry after a lost response is a no-op.
   await markFulfilled(provider.id, ref);
-  const sent = await sendKeyEmail(acct);
-  if (!sent.emailed) console.error('slate: key email failed', sent.reason, acct.email);
+
+  let allEmailed = true;
+  for (const acct of issuedAccounts) {
+    const sent = await sendKeyEmail(acct);
+    if (!sent.emailed) {
+      allEmailed = false;
+      console.error('slate: key email failed', sent.reason, acct.email);
+      notify('KEY EMAIL FAILED', [`buyer: ${acct.email}`, `key: \`${acct.key}\``, `reason: ${sent.reason || 'unknown'}`], 'error').catch(() => {});
+    }
+  }
+
+  // finalize evidence with delivery proof
+  evidence.keyDeliveredAt = new Date().toISOString();
+  evidence.emailSent = allEmailed;
+  evidence.downloadUrl = `${siteUrl()}/.netlify/functions/download?key=${encodeURIComponent(primaryAcct.key)}`;
+  await saveOrder(primaryAcct);
 
   // try to assign verified buyer role if a discord username was provided at checkout
   const discordTag = pending?.discord || '';
@@ -191,20 +189,19 @@ const handle = async event => {
     }
   }
 
-  /* a sale is worth a ping even when the email fails, because a failed email
-     means the buyer needs to be reached by hand. */
-  notify(`SALE`, [], 'sale', [
-    { name: 'key', value: `\`${acct.key}\`` },
+  const keyList = issuedAccounts.map(a => `\`${a.key}\` (${TIERS[a.tier]?.product || 'onyx'})`).join('\n');
+  notify(isBundle ? 'BUNDLE SALE' : 'SALE', [], 'sale', [
+    { name: 'key(s)', value: keyList },
     { name: 'tier', value: TIERS[tier].label },
     { name: 'price', value: `$${TIERS[tier].price}` },
-    { name: 'buyer', value: acct.email },
+    { name: 'buyer', value: primaryAcct.email },
     { name: 'provider', value: provider.id },
-    { name: 'email', value: sent.emailed ? 'delivered' : `FAILED: ${sent.reason || 'unknown'}` },
+    { name: 'email', value: allEmailed ? 'delivered' : 'PARTIAL OR FAILED' },
     ...(discordTag ? [{ name: 'discord', value: `${discordTag}${roleAssigned ? ' (role assigned)' : ' (not found in server)'}` }] : []),
     { name: 'admin', value: `[open console](${siteUrl()}/admin)`, inline: false },
   ]).catch(() => {});
 
-  return json(200, { ok: true, issued: true, provider: provider.id, emailed: sent.emailed });
+  return json(200, { ok: true, issued: true, provider: provider.id, emailed: allEmailed, keys: issuedAccounts.length });
 };
 
 // v1 handler shim loses the blob context; serve() runs it as a v2 function.

@@ -80,6 +80,10 @@
     <form class="term authbox" data-rise id="buyForm">
       <div class="term-bar"><span>~/checkout</span></div>
       <div class="term-body">
+        <div class="toggle product-toggle" role="group" aria-label="Product" style="margin-bottom:10px">
+          <button type="button" data-product="onyx" aria-pressed="true">Onyx</button>
+          <button type="button" data-product="bundle" aria-pressed="false">Bundle <span style="color:#888;font-size:11px">(20% off)</span></button>
+        </div>
         <div class="toggle" role="group" aria-label="Tier" id="tierToggle"></div>
         <p class="d" id="tierHint" style="margin:6px 0 0"></p>
         <p class="d" id="tierFeats" style="margin:4px 0 0"></p>

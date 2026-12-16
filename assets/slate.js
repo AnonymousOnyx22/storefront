@@ -17,12 +17,17 @@ const TIERS = {
   day:     { label: '1 day',     price: 6.99,  days: 1,    resets: Infinity, product: 'onyx' },
   week:    { label: '7 days',    price: 14.99, days: 7,    resets: Infinity, product: 'onyx' },
   month:   { label: '30 days',   price: 29.99, days: 30,   resets: Infinity, product: 'onyx' },
-  life:    { label: 'permanent', price: 99.99, days: null, resets: Infinity, product: 'onyx' },
+  life:    { label: 'permanent', price: 69.99, days: null, resets: Infinity, product: 'onyx' },
   // Flint (Rust Recoil Scripts)
   'flint-day':      { label: '1 day',     price: 6.99,  days: 1,    resets: Infinity, product: 'flint' },
   'flint-week':     { label: '7 days',    price: 14.99, days: 7,    resets: Infinity, product: 'flint' },
   'flint-month':    { label: '30 days',   price: 29.99, days: 30,   resets: Infinity, product: 'flint' },
-  'flint-life':     { label: 'permanent', price: 99.99, days: null, resets: Infinity, product: 'flint' },
+  'flint-life':     { label: 'permanent', price: 69.99, days: null, resets: Infinity, product: 'flint' },
+  // Bundles (Onyx + Flint, 20% off)
+  'bundle-day':     { label: '1 day',     price: 11.18, days: 1,    resets: Infinity, product: 'bundle' },
+  'bundle-week':    { label: '7 days',    price: 23.98, days: 7,    resets: Infinity, product: 'bundle' },
+  'bundle-month':   { label: '30 days',   price: 47.98, days: 30,   resets: Infinity, product: 'bundle' },
+  'bundle-life':    { label: 'permanent', price: 111.98, days: null, resets: Infinity, product: 'bundle' },
 };
 const DAY = 864e5;
 
@@ -106,25 +111,31 @@ function say(box, html) { box.insertAdjacentHTML('beforeend', `<div>${html}</div
 
   const SLATE_TIERS = ['day', 'week', 'month', 'life'];
   const FLINT_TIERS = ['flint-day', 'flint-week', 'flint-month', 'flint-life'];
+  const BUNDLE_TIERS = ['bundle-day', 'bundle-week', 'bundle-month', 'bundle-life'];
 
   const HINT = {
     day:     'one day, unlimited spoofs. good for a single session or a test.',
     week:    'the 30 day key works out to $1.00 a day.',
-    month:   'permanent is $99.99 once and never expires.',
+    month:   'permanent is $69.99 once and never expires.',
     life:    'nothing to renew, ever.',
     'flint-day':      'one day of Flint. good to try it out.',
     'flint-week':     'the 30 day key works out to $1.00 a day.',
-    'flint-month':    'permanent is $99.99 once and never expires.',
+    'flint-month':    'permanent is $69.99 once and never expires.',
     'flint-life':     'nothing to renew, ever.',
+    'bundle-day':     'both products, one day. 20% off combined price.',
+    'bundle-week':    'both products, 7 days. 20% off combined price.',
+    'bundle-month':   'both products, 30 days. 20% off combined price.',
+    'bundle-life':    'both products, permanent. 20% off combined price.',
   };
   const hint = $('#tierHint');
 
   function rebuildTiers() {
-    const list = product === 'flint' ? FLINT_TIERS : SLATE_TIERS;
+    const list = product === 'bundle' ? BUNDLE_TIERS : product === 'flint' ? FLINT_TIERS : SLATE_TIERS;
     tierToggle.innerHTML = list.map(k => {
       const t = TIERS[k];
-      const isLife = k === 'life' || k === 'flint-life';
-      return `<button type="button" data-tier="${k}"${isLife ? ' class="tier-life"' : ''} aria-pressed="false">${t.label} &middot; $${t.price}</button>`;
+      const isLife = k.endsWith('-life') || k === 'life';
+      const save = product === 'bundle' ? ' <span style="color:#888;font-size:11px">(20% off)</span>' : '';
+      return `<button type="button" data-tier="${k}"${isLife ? ' class="tier-life"' : ''} aria-pressed="false">${t.label} &middot; $${t.price}${save}</button>`;
     }).join('');
     if (!TIERS[tier] || TIERS[tier].product !== product) tier = list[2];
     $$('[data-tier]', tierToggle).forEach(b => b.addEventListener('click', () => { tier = b.dataset.tier; paint(); }));
@@ -136,12 +147,14 @@ function say(box, html) { box.insertAdjacentHTML('beforeend', `<div>${html}</div
     if (hint) hint.textContent = HINT[tier] || '';
     $$('[data-tier]', form).forEach(b => b.setAttribute('aria-pressed', String(b.dataset.tier === tier)));
     $$('[data-product]', form).forEach(b => b.setAttribute('aria-pressed', String(b.dataset.product === product)));
-    const feat = product === 'flint'
+    const feat = product === 'bundle'
+      ? 'onyx + flint · 2 keys · all updates · instant email'
+      : product === 'flint'
       ? '1 machine · all weapons · all updates · instant email'
       : '1 machine · unlimited spoofs · all updates · instant email';
     feats.textContent = feat;
     submit.textContent = `pay $${t.price} ->`;
-    if (onyxHint) onyxHint.hidden = (product === 'onyx');
+    if (onyxHint) onyxHint.hidden = (product === 'onyx' || product === 'bundle');
   }
 
   const prodBtns = $$('[data-product]', form);

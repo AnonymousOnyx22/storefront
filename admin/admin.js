@@ -129,6 +129,9 @@
       keys: 'panelKeys',
       tickets: 'panelTickets',
       activity: 'panelActivity',
+      resellers: 'panelResellers',
+      playbook: 'panelPlaybook',
+      mindmap: 'panelMindmap',
       settings: 'panelSettings'
     }[name];
     if (panel) $('#' + panel).hidden = false;
@@ -136,6 +139,7 @@
     if (name === 'tickets' && !state.tickets.length) loadTickets();
     if (name === 'activity') loadActivity();
     if (name === 'keys' && !state.rows.length) loadKeys();
+    if (name === 'resellers') loadResellers();
   }
 
   /* ==================== gate ==================== */
@@ -744,6 +748,17 @@
     }).catch(function (err) { toast(err.message); });
   });
 
+  $('#banwaveBtn').addEventListener('click', function () {
+    var product = $('#bwProduct').value;
+    var days = parseInt($('#bwDays').value, 10) || 3;
+    var msg = $('#bwMsg').value.trim();
+    if (!confirm('trigger ban wave response for ' + product + '? this will extend all active keys by ' + days + ' day(s) and post to Discord.')) return;
+    call('banwave', { product: product, extend: days, message: msg || undefined }).then(function (j) {
+      toast(j.extended + ' keys extended by ' + j.extendDays + ' day(s)');
+      loadKeys();
+    }).catch(function (err) { toast(err.message); });
+  });
+
   /* dashboard quick actions */
   $('#qRefresh').addEventListener('click', function () {
     loadKeys();
@@ -775,6 +790,63 @@
     modalEl.innerHTML = '';
   }
 
+  /* ==================== resellers tab ==================== */
+  var resRows = $('#resRows'), resCount = $('#resCount'), resDetail = $('#resDetail');
+
+  function loadResellers() {
+    return call('reseller-list').then(function (d) {
+      var list = d.resellers || [];
+      resCount.textContent = list.length + ' reseller' + (list.length !== 1 ? 's' : '');
+      if (!list.length) {
+        resRows.innerHTML = '<div class="adm-empty">no resellers yet</div>';
+        return;
+      }
+      resRows.innerHTML = list.map(function (r) {
+        var status = r.banned ? '<span style="color:#c0464f">banned</span>' : '<span style="color:#4a4">active</span>';
+        var keys = (r.keys || []).length;
+        var spent = money(r.totalSpent || 0);
+        var actions = r.banned
+          ? '<button class="btn ghost" onclick="window._resAction(\'' + esc(r.token) + '\',\'unban\')">unban</button>'
+          : '<button class="btn ghost" onclick="window._resAction(\'' + esc(r.token) + '\',\'ban\')">ban</button>';
+        return '<div class="adm-row resellers" data-token="' + esc(r.token) + '">' +
+          '<span>' + esc(r.name) + '</span>' +
+          '<span>' + keys + '</span>' +
+          '<span>' + spent + '</span>' +
+          '<span>' + status + '</span>' +
+          '<span>' + actions + '</span>' +
+          '</div>';
+      }).join('');
+    }).catch(function (err) {
+      resRows.innerHTML = '<div class="adm-empty">' + esc(err.message) + '</div>';
+    });
+  }
+
+  window._resAction = function (token, action) {
+    call('reseller-' + action, { token: token }).then(function () {
+      toast(action === 'ban' ? 'reseller banned' : 'reseller unbanned');
+      loadResellers();
+    }).catch(function (err) { toast(err.message); });
+  };
+
+  if ($('#resRefresh')) $('#resRefresh').addEventListener('click', function () { loadResellers().then(function () { toast('refreshed'); }); });
+  if ($('#resCreate')) $('#resCreate').addEventListener('click', function () {
+    var name = prompt('reseller name:');
+    if (!name) return;
+    call('reseller-create', { name: name }).then(function (d) {
+      toast('reseller created');
+      alert('token (save this, shown once):\n\n' + d.reseller.token);
+      loadResellers();
+    }).catch(function (err) { toast(err.message); });
+  });
+
+  /* ==================== playbook toggles ==================== */
+  $$('.adm-pb-hd').forEach(function (hd) {
+    hd.addEventListener('click', function () {
+      var sec = hd.closest('.adm-pb-section');
+      sec.classList.toggle('open');
+    });
+  });
+
   /* ==================== keyboard ==================== */
   document.addEventListener('keydown', function (e) {
     if (!state.token) return;
@@ -788,6 +860,7 @@
       if (state.tab === 'keys') { loadKeys().then(function () { toast('refreshed'); }); }
       if (state.tab === 'tickets') { loadTickets().then(function () { toast('refreshed'); }); }
       if (state.tab === 'activity') { loadActivity(); toast('refreshed'); }
+      if (state.tab === 'resellers') { loadResellers().then(function () { toast('refreshed'); }); }
       if (state.tab === 'dashboard') { loadKeys(); loadTickets(); loadPending(); toast('refreshed'); }
     }
   });

@@ -1,4 +1,4 @@
-// slate order core: key issuance, blob store, email, stripe helpers.
+// slate order core: key issuance, blob store, email, payment helpers.
 // shared by every function under netlify/functions. keep it dependency free
 // apart from @netlify/blobs (declared in storefront/package.json).
 
@@ -10,7 +10,7 @@ export const TIERS = {
   day:     { label: '1 day',     price: 6.99,  days: 1,    resets: Infinity, product: 'onyx' },
   week:    { label: '7 days',    price: 14.99, days: 7,    resets: Infinity, product: 'onyx' },
   month:   { label: '30 days',   price: 29.99, days: 30,   resets: Infinity, product: 'onyx' },
-  life:    { label: 'permanent', price: 99.99, days: null, resets: Infinity, product: 'onyx' },
+  life:    { label: 'permanent', price: 69.99, days: null, resets: Infinity, product: 'onyx' },
   // retired: kept only so old records and admin history still resolve.
   quarter: { label: '90 days',   price: 59.99, days: 90,   resets: Infinity, retired: true, product: 'onyx' },
   once:    { label: 'one-time spoof', price: 12, days: null, resets: 0, retired: true, product: 'onyx' },
@@ -18,7 +18,12 @@ export const TIERS = {
   'flint-day':     { label: '1 day',     price: 6.99,  days: 1,    resets: Infinity, product: 'flint' },
   'flint-week':    { label: '7 days',    price: 14.99, days: 7,    resets: Infinity, product: 'flint' },
   'flint-month':   { label: '30 days',   price: 29.99, days: 30,   resets: Infinity, product: 'flint' },
-  'flint-life':    { label: 'permanent', price: 99.99, days: null, resets: Infinity, product: 'flint' },
+  'flint-life':    { label: 'permanent', price: 69.99, days: null, resets: Infinity, product: 'flint' },
+  // bundles: onyx + flint at 20% off combined price. issues two keys.
+  'bundle-day':    { label: '1 day bundle',     price: 11.18, days: 1,    resets: Infinity, product: 'bundle', bundle: ['day', 'flint-day'] },
+  'bundle-week':   { label: '7 day bundle',     price: 23.98, days: 7,    resets: Infinity, product: 'bundle', bundle: ['week', 'flint-week'] },
+  'bundle-month':  { label: '30 day bundle',    price: 47.98, days: 30,   resets: Infinity, product: 'bundle', bundle: ['month', 'flint-month'] },
+  'bundle-life':   { label: 'permanent bundle', price: 111.98, days: null, resets: Infinity, product: 'bundle', bundle: ['life', 'flint-life'] },
   // retired: kept only so old records and admin history still resolve.
   'basalt-day':     { label: '1 day',     price: 9.99,  days: 1,    resets: Infinity, retired: true, product: 'basalt' },
   'basalt-week':    { label: '7 days',    price: 24.99, days: 7,    resets: Infinity, retired: true, product: 'basalt' },
@@ -147,13 +152,14 @@ export const downloadUrl = key =>
 export const webhookFor = level => {
   if (level === 'sale') return process.env.DISCORD_WEBHOOK_SALES || process.env.DISCORD_WEBHOOK_URL || '';
   if (level === 'release') return process.env.DISCORD_WEBHOOK_CHANGELOG || process.env.DISCORD_WEBHOOK_URL || '';
+  if (level === 'error') return process.env.DISCORD_WEBHOOK_ERRORS || process.env.DISCORD_WEBHOOK_URL || '';
   return process.env.DISCORD_WEBHOOK_TICKETS || process.env.DISCORD_WEBHOOK_URL || '';
 };
 
 export async function notify(title, lines = [], level = 'info', fields = []) {
   const hook = webhookFor(level);
   if (!hook) return { sent: false, reason: 'no discord webhook set' };
-  const color = level === 'sale' ? 0xffffff : level === 'warn' ? 0xc0464f : 0x8c8c8c;
+  const color = level === 'sale' ? 0xffffff : level === 'error' ? 0xff0000 : level === 'warn' ? 0xc0464f : 0x8c8c8c;
   const embed = {
     title: String(title).slice(0, 240),
     color,
@@ -296,6 +302,7 @@ export function publicAccount(acct) {
     resets: acct.resets === Infinity ? null : acct.resets,
     machine: acct.machine || null,
     expires: expiresAt(acct),
+    lastReset: acct.lastReset || null,
   };
 }
 
@@ -354,6 +361,7 @@ export function adminRow(acct) {
     history: acct.history || [],
     spent: Number(acct.spent || 0),
     orders: Number(acct.orders || 0),
+    evidence: acct.evidence || [],
   };
 }
 

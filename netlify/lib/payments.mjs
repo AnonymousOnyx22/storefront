@@ -47,49 +47,6 @@ const post = async (url, body, headers = {}) => {
   return data;
 };
 
-/* ---------------------------------------------------------------- stripe
-   card + wallets. kept because the seam already existed. a spoofer will not
-   get past their restricted-business review, so treat it as a fallback. */
-const stripe = {
-  id: 'stripe',
-  label: 'card',
-  methods: ['visa', 'mastercard', 'amex', 'apple pay', 'google pay'],
-  // both required: a key with no webhook secret can take payment but can
-  // never verify the callback, so it can never issue anything it sells.
-  configured: () => Boolean(process.env.STRIPE_SECRET_KEY && process.env.STRIPE_WEBHOOK_SECRET),
-  async create({ tier, email, origin }) {
-    const t = TIERS[tier];
-    const p = new URLSearchParams();
-    p.set('mode', 'payment');
-    p.set('customer_email', email);
-    p.set('success_url', `${origin}/checkout.html?paid=1`);
-    p.set('cancel_url', `${origin}/checkout.html?cancel=1`);
-    p.set('line_items[0][quantity]', '1');
-    p.set('line_items[0][price_data][currency]', 'usd');
-    p.set('line_items[0][price_data][unit_amount]', String(t.price * 100));
-    p.set('line_items[0][price_data][product_data][name]', `${t.product ? t.product[0].toUpperCase() + t.product.slice(1) : 'Onyx'} ${t.label}`);
-    p.set('line_items[0][price_data][product_data][description]', `${t.product ? t.product[0].toUpperCase() + t.product.slice(1) : 'Onyx'} ${t.label} · 1 PC · new hardware identity`);
-    p.set('metadata[tier]', tier);
-    p.set('metadata[email]', email);
-    p.set('metadata[provider]', 'stripe');
-    const data = await post('https://api.stripe.com/v1/checkout/sessions', p.toString(), {
-      authorization: `Bearer ${process.env.STRIPE_SECRET_KEY}`,
-      'content-type': 'application/x-www-form-urlencoded',
-    });
-    if (!data || !data.url) throw new Error('stripe: no checkout url');
-    return { url: data.url, id: data.id };
-  },
-  verify(rawBody, headers) {
-    const secret = process.env.STRIPE_WEBHOOK_SECRET;
-    const header = headers['stripe-signature'];
-    if (!secret || !header) return false;
-    const parts = Object.fromEntries(header.split(',').map(x => x.split('=')));
-    if (!parts.t || !parts.v1) return false;
-    if (Math.abs(Date.now() / 1000 - Number(parts.t)) > 300) return false;
-    return hexEq(createHmac('sha256', secret).update(`${parts.t}.${rawBody}`).digest('hex'), parts.v1);
-  },
-};
-
 /* ------------------------------------------------------------ nowpayments
    crypto only. no approval, no chargebacks, settles to your wallet. */
 const nowpayments = {
@@ -99,11 +56,11 @@ const nowpayments = {
   // both required: without the ipn secret the webhook can never verify a
   // callback, so an invoice could be created and paid but never fulfilled.
   configured: () => Boolean(process.env.NOWPAYMENTS_API_KEY && process.env.NOWPAYMENTS_IPN_SECRET),
-  async create({ tier, email, origin }) {
+  async create({ tier, email, origin, price }) {
     const t = TIERS[tier];
     const order = newOrder(tier);
     const data = await post('https://api.nowpayments.io/v1/invoice', JSON.stringify({
-      price_amount: t.price,
+      price_amount: price || t.price,
       price_currency: 'usd',
       order_id: order,
       order_description: `${t.product ? t.product[0].toUpperCase() + t.product.slice(1) : 'Onyx'} ${t.label}`,
@@ -139,12 +96,12 @@ const payop = {
   label: 'card or local',
   methods: ['visa', 'mastercard', 'paypal', 'crypto'],
   configured: () => Boolean(process.env.PAYOP_PUBLIC_KEY && process.env.PAYOP_SECRET),
-  async create({ tier, email, origin }) {
+  async create({ tier, email, origin, price }) {
     const t = TIERS[tier];
     const order = newOrder(tier);
     const data = await post('https://api.payop.com/v1/invoices/create', JSON.stringify({
       publicKey: process.env.PAYOP_PUBLIC_KEY,
-      order: { id: order, amount: t.price, currency: 'USD', description: `${t.product ? t.product[0].toUpperCase() + t.product.slice(1) : 'Onyx'} ${t.label}` },
+      order: { id: order, amount: price || t.price, currency: 'USD', description: `${t.product ? t.product[0].toUpperCase() + t.product.slice(1) : 'Onyx'} ${t.label}` },
       payerEmail: email,
       language: 'en',
       resultUrl: `${origin}/checkout.html?paid=1`,
@@ -171,11 +128,11 @@ const cryptomus = {
   label: 'crypto',
   methods: ['btc', 'eth', 'usdt', 'trx', 'ltc'],
   configured: () => Boolean(process.env.CRYPTOMUS_MERCHANT && process.env.CRYPTOMUS_KEY),
-  async create({ tier, email, origin }) {
+  async create({ tier, email, origin, price }) {
     const t = TIERS[tier];
     const order = newOrder(tier);
     const body = JSON.stringify({
-      amount: String(t.price),
+      amount: String(price || t.price),
       currency: 'USD',
       order_id: order,
       url_return: `${origin}/checkout.html?paid=1`,
@@ -239,16 +196,17 @@ const paypal = {
   label: 'paypal',
   methods: ['paypal'],
   configured: () => Boolean(process.env.PAYPAL_CLIENT_ID && process.env.PAYPAL_SECRET),
-  async create({ tier, email, origin }) {
+  async create({ tier, email, origin, price }) {
     const t = TIERS[tier];
     const order = newOrder(tier);
     const token = await paypalAuth();
+    const finalPrice = price || t.price;
     const data = await post(`${paypalBase()}/v2/checkout/orders`, JSON.stringify({
       intent: 'CAPTURE',
       purchase_units: [{
         reference_id: order,
         description: `${t.product ? t.product[0].toUpperCase() + t.product.slice(1) : 'Onyx'} ${t.label}`,
-        amount: { currency_code: 'USD', value: t.price.toFixed(2) },
+        amount: { currency_code: 'USD', value: finalPrice.toFixed(2) },
       }],
       payment_source: {
         paypal: {
@@ -298,36 +256,7 @@ const paypal = {
   },
 };
 
-/* ----------------------------------------------------------------- hosted
-   escape hatch: any processor that hands you a hosted checkout url template
-   and signs callbacks with an hmac. set HOSTED_CHECKOUT_URL with {amount},
-   {email}, {tier} and {order} placeholders. */
-const hosted = {
-  id: 'hosted',
-  label: 'card',
-  methods: ['visa', 'mastercard'],
-  // both required: a checkout url with no webhook secret can take the buyer
-  // to pay but can never verify the callback that would issue their key.
-  configured: () => Boolean(process.env.HOSTED_CHECKOUT_URL && process.env.HOSTED_WEBHOOK_SECRET),
-  async create({ tier, email }) {
-    const t = TIERS[tier];
-    const order = newOrder(tier);
-    const url = process.env.HOSTED_CHECKOUT_URL
-      .replace('{amount}', String(t.price))
-      .replace('{email}', encodeURIComponent(email))
-      .replace('{tier}', tier)
-      .replace('{order}', order);
-    return { url, id: order };
-  },
-  verify(rawBody, headers) {
-    const secret = process.env.HOSTED_WEBHOOK_SECRET;
-    const sig = headers['x-signature'];
-    if (!secret || !sig) return false;
-    return hexEq(createHmac('sha256', secret).update(rawBody).digest('hex'), sig);
-  },
-};
-
-export const PROVIDERS = [paypal, payop, nowpayments, cryptomus, hosted];
+export const PROVIDERS = [paypal, payop, nowpayments, cryptomus];
 
 export const providerById = id => PROVIDERS.find(p => p.id === id) || null;
 

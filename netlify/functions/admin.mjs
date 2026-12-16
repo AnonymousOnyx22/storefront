@@ -3,6 +3,7 @@
 //
 // actions: login stats list get revoke unrevoke reset unbind setresets
 //          extend retier resend note export release confirm pending
+//          reseller-list reseller-create reseller-ban reseller-unban
 //
 // nothing here is reachable from the storefront: admin/index.html is noindex
 // and nothing links to it. the token is the only door.
@@ -12,6 +13,7 @@ import {
   adminRow, adminTokenOk, toCsv, limited, refOf, store,
   notifyRelease, takePending, markFulfilled, notify, siteUrl,
 } from '../lib/core.mjs';
+import { listResellers, getReseller, saveReseller } from './reseller.mjs';
 
 const DAY = 864e5;
 
@@ -282,6 +284,77 @@ const handle = async event => {
       if (!ver) return json(400, { error: 'version_required' });
       const sent = await notifyRelease(ver, changes);
       return json(200, { ok: true, ...sent });
+    }
+
+    if (action === 'banwave') {
+      const product = String(body.product || 'onyx').toLowerCase();
+      const extendDays = Math.max(0, Math.min(Number(body.extend) || 3, 30));
+      const message = String(body.message || '').slice(0, 500) || `A ban wave has been detected. All active ${product} keys have been extended by ${extendDays} day(s) as compensation.`;
+
+      const rows = await listOrders();
+      const now = Date.now();
+      let extended = 0;
+      for (const acct of rows) {
+        if (acct.revoked) continue;
+        const t = TIERS[acct.tier];
+        if (!t || (t.product || 'onyx') !== product) continue;
+        if (t.days == null) continue; // permanent keys
+        const exp = expiresAt(acct);
+        if (exp != null && exp < now) continue; // already expired
+        const base = Math.max(acct.started, now);
+        acct.started = base + extendDays * DAY - t.days * DAY;
+        touch(acct, 'banwave', `+${extendDays}d compensation`);
+        await saveOrder(acct);
+        extended++;
+      }
+
+      // post to Discord announcements
+      const announceHook = process.env.DISCORD_WEBHOOK_URL || '';
+      if (announceHook) {
+        await fetch(announceHook, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            username: 'Slate',
+            embeds: [{
+              title: `BAN WAVE DETECTED`,
+              description: message,
+              color: 0xc0464f,
+              fields: [
+                { name: 'product', value: product, inline: true },
+                { name: 'keys extended', value: `${extended} (+${extendDays}d)`, inline: true },
+              ],
+              timestamp: new Date().toISOString(),
+            }],
+          }),
+        }).catch(() => {});
+      }
+
+      return json(200, { ok: true, extended, extendDays, message });
+    }
+
+    if (action === 'reseller-list') {
+      const resellers = await listResellers();
+      return json(200, { ok: true, resellers });
+    }
+
+    if (action === 'reseller-create') {
+      const name = String(body.name || '').trim().slice(0, 40);
+      need(name, 'name_required');
+      const { randomBytes: rb } = await import('node:crypto');
+      const token = rb(24).toString('base64url');
+      const reseller = { name, token, created: Date.now(), keys: [], totalSpent: 0, banned: false };
+      await saveReseller(reseller);
+      return json(200, { ok: true, reseller });
+    }
+
+    if (action === 'reseller-ban' || action === 'reseller-unban') {
+      const token = String(body.token || '').trim();
+      const reseller = await getReseller(token);
+      need(reseller, 'no_reseller');
+      reseller.banned = action === 'reseller-ban';
+      await saveReseller(reseller);
+      return json(200, { ok: true, reseller });
     }
 
     return json(400, { error: 'bad_action' });

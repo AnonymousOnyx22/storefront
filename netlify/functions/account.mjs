@@ -38,7 +38,13 @@ const handle = async event => {
   } else if (action === 'reset') {
     if (!acct.machine) return json(400, { error: 'not_bound' });
     if (acct.resets !== null && acct.resets <= 0) return json(403, { error: 'no_resets' });
+    const COOLDOWN = 7 * 864e5;
+    if (acct.lastReset && Date.now() - acct.lastReset < COOLDOWN) {
+      const nextReset = acct.lastReset + COOLDOWN;
+      return json(429, { error: 'reset_cooldown', nextReset, days: Math.ceil((nextReset - Date.now()) / 864e5) });
+    }
     acct.machine = null;
+    acct.lastReset = Date.now();
     if (acct.resets !== null) acct.resets -= 1;
     touch(acct, 'reset', 'customer self-serve');
   } else {
