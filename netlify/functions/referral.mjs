@@ -3,8 +3,8 @@
 // referrer gets 3 days added per redemption. each code is redeemable up to 10 times.
 import {
   json, readBody, isEmail, normEmail, normKey, isKey,
-  getOrder, saveOrder, expiresAt, isRevoked, touch,
-  limited, store, TIERS, notify,
+  getOrder, getOrderByKey, saveOrder, expiresAt, isRevoked, touch,
+  limited, store, TIERS, notify, safeEq,
 } from '../lib/core.mjs';
 
 const MAX_USES = 10;
@@ -23,8 +23,12 @@ const handle = async event => {
   if (!isKey(key)) return json(400, { error: 'invalid_key' });
   if (await limited(`ref:${email}`, 20)) return json(429, { error: 'rate_limited' });
 
-  const acct = await getOrder(email);
-  if (!acct || acct.key !== key) return json(401, { error: 'no_order' });
+  let acct = await getOrder(email);
+  if (!acct || !safeEq(acct.key, key)) {
+    const byKey = await getOrderByKey(key);
+    if (byKey && safeEq(byKey.email, email)) acct = byKey;
+    else return json(401, { error: 'no_order' });
+  }
   if (isRevoked(acct)) return json(403, { error: 'revoked' });
 
   const s = store();

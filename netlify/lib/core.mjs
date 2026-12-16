@@ -152,6 +152,7 @@ function newKey() {
 }
 
 export const orderId = email => `order:${email}`;
+export const orderKeyId = key => `order-k:${key}`;
 export const keyId = key => `key:${key}`;
 
 /* the site's own origin, for links that go inside email. netlify sets URL,
@@ -259,7 +260,10 @@ export async function getOrder(email) {
 
 export async function getOrderByKey(key) {
   try {
-    const email = await store().get(keyId(key), { type: 'text', consistency: 'strong' });
+    const s = store();
+    const specific = await s.get(orderKeyId(key), { type: 'json', consistency: 'strong' }).catch(() => null);
+    if (specific) return specific;
+    const email = await s.get(keyId(key), { type: 'text', consistency: 'strong' });
     if (!email) return null;
     return await getOrder(email);
   } catch (e) { return null; }
@@ -296,14 +300,18 @@ export async function issueKey(email, tier, existing = null) {
       history: [{ at: Date.now(), what: 'purchase', note: `${t.label} · $${t.price}` }],
     };
   }
-  await store().setJSON(orderId(email), acct, { consistency: 'strong' });
-  await store().set(keyId(acct.key), email, { consistency: 'strong' });
+  const s = store();
+  await s.setJSON(orderId(email), acct, { consistency: 'strong' });
+  await s.set(keyId(acct.key), email, { consistency: 'strong' });
+  await s.setJSON(orderKeyId(acct.key), acct, { consistency: 'strong' });
   return acct;
 }
 
 export async function saveOrder(acct) {
-  await store().setJSON(orderId(acct.email), acct, { consistency: 'strong' });
-  await store().set(keyId(acct.key), acct.email, { consistency: 'strong' });
+  const s = store();
+  await s.setJSON(orderId(acct.email), acct, { consistency: 'strong' });
+  await s.set(keyId(acct.key), acct.email, { consistency: 'strong' });
+  await s.setJSON(orderKeyId(acct.key), acct, { consistency: 'strong' });
   return acct;
 }
 

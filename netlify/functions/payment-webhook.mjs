@@ -133,7 +133,7 @@ const handle = async event => {
 
   if (isBundle) {
     for (const subTier of tierDef.bundle) {
-      const acct = await issueKey(email, subTier, await getOrder(email));
+      const acct = await issueKey(email, subTier, null);
       issuedAccounts.push(acct);
     }
   } else {

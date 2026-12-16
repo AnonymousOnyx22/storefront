@@ -4,6 +4,7 @@
 // actions: login stats list get revoke unrevoke reset unbind setresets
 //          extend retier resend note export release confirm pending
 //          reseller-list reseller-create reseller-ban reseller-unban
+//          analytics changelog set-manifest send-reminders
 //
 // nothing here is reachable from the storefront: admin/index.html is noindex
 // and nothing links to it. the token is the only door.

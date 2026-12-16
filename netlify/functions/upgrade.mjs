@@ -3,7 +3,7 @@
 // returns the price difference and a checkout URL if a provider is available.
 import {
   TIERS, json, readBody, isEmail, normEmail, normKey, isKey,
-  getOrder, isRevoked, limited, putPending, originOf,
+  getOrder, getOrderByKey, isRevoked, limited, putPending, originOf, safeEq,
 } from '../lib/core.mjs';
 import { chooseProvider } from '../lib/payments.mjs';
 
@@ -31,8 +31,12 @@ const handle = async event => {
   if (!isKey(key)) return json(400, { error: 'invalid_key' });
   if (await limited(`upgrade:${email}`, 10)) return json(429, { error: 'rate_limited' });
 
-  const acct = await getOrder(email);
-  if (!acct || acct.key !== key) return json(401, { error: 'no_order' });
+  let acct = await getOrder(email);
+  if (!acct || !safeEq(acct.key, key)) {
+    const byKey = await getOrderByKey(key);
+    if (byKey && safeEq(byKey.email, email)) acct = byKey;
+    else return json(401, { error: 'no_order' });
+  }
   if (isRevoked(acct)) return json(403, { error: 'revoked' });
 
   const current = TIERS[acct.tier];
