@@ -626,6 +626,120 @@ export async function sendKeyEmail(acct) {
   }
 }
 
+const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+export function giftEmail(acct, senderEmail) {
+  const safeSender = esc(senderEmail);
+  const t = TIERS[acct.tier];
+  const prod = (t && t.product) || 'onyx';
+  const prodName = prod === 'flint' ? 'Flint' : 'Onyx';
+  const exp = expiresAt(acct);
+  const expTxt = exp ? new Date(exp).toISOString().slice(0, 10) : 'never';
+  const dl = downloadUrl(acct.key);
+  const login = `${siteUrl()}/login.html`;
+  const mono = "ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace";
+
+  const text = `someone sent you a ${prodName} key
+
+${safeSender} bought you a ${prodName} key.
+
+key       ${acct.key}
+tier      ${t.label}
+expires   ${expTxt}
+
+download: ${dl}
+manage:   ${login}
+`;
+
+  const html = `<!doctype html><html><head><meta charset="utf-8"></head>
+<body style="margin:0;padding:0;background:#000;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#000;"><tr><td align="center" style="padding:40px 16px;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;">
+  <tr><td style="padding:0 2px 20px;"><span style="color:#7a7a7a;font:12px ${mono};letter-spacing:.14em;text-transform:uppercase;">${prodName} / gift</span></td></tr>
+  <tr><td style="border:1px solid #fff;background:#000;">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-bottom:1px solid #fff;">
+      <tr><td style="padding:9px 14px;color:#fff;font:12px ${mono};">~/${prodName}</td><td align="right" style="padding:9px 14px;color:#7a7a7a;font:12px ${mono};">gift key</td></tr>
+    </table>
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td style="padding:24px 26px 22px;">
+      <p style="margin:0 0 20px;color:#fff;font:14px/1.6 ${mono};"><span style="color:#7a7a7a;">$</span> someone sent you a ${prodName} key.</p>
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 22px;"><tr><td align="center" style="padding:3px 0 8px;"><span style="display:block;color:#7a7a7a;font:11px ${mono};letter-spacing:.16em;text-transform:uppercase;">license key</span></td></tr><tr><td align="center" style="padding:0 0 4px;"><table role="presentation" cellpadding="0" cellspacing="0"><tr><td style="background:#fff;padding:12px 18px;"><span style="display:inline-block;color:#000;font:20px ${mono};font-weight:700;letter-spacing:.08em;">${acct.key}</span></td></tr></table></td></tr></table>
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 24px;border-top:1px solid #262626;border-bottom:1px solid #262626;">
+        <tr><td style="padding:5px 0;color:#7a7a7a;font:13px ${mono};">tier</td><td style="padding:5px 0;color:#fff;font:13px ${mono};text-align:right;">${t.label}</td></tr>
+        <tr><td style="padding:5px 0;color:#7a7a7a;font:13px ${mono};">expires</td><td style="padding:5px 0;color:#fff;font:13px ${mono};text-align:right;">${expTxt}</td></tr>
+        <tr><td style="padding:5px 0;color:#7a7a7a;font:13px ${mono};">from</td><td style="padding:5px 0;color:#fff;font:13px ${mono};text-align:right;">${safeSender}</td></tr>
+      </table>
+      <table role="presentation" cellpadding="0" cellspacing="0"><tr><td style="background:#fff;"><a href="${dl}" style="display:inline-block;padding:13px 24px;color:#000;font:13px ${mono};font-weight:700;letter-spacing:.03em;text-decoration:none;">[ DOWNLOAD ${prodName.toUpperCase()} &rarr; ]</a></td></tr></table>
+    </td></tr></table>
+  </td></tr>
+  <tr><td style="padding:20px 2px 0;color:#6e6e6e;font:12px/1.7 ${mono};">manage your key on the <a href="${login}" style="color:#9a9a9a;">my key</a> page.</td></tr>
+</table></td></tr></table></body></html>`;
+
+  return { subject: `someone sent you a ${prodName} key`, text, html };
+}
+
+export function upgradeEmail(acct, fromTier) {
+  const t = TIERS[acct.tier];
+  const ft = TIERS[fromTier];
+  const prod = (t && t.product) || 'onyx';
+  const prodName = prod === 'flint' ? 'Flint' : 'Onyx';
+  const exp = expiresAt(acct);
+  const expTxt = exp ? new Date(exp).toISOString().slice(0, 10) : 'never';
+  const login = `${siteUrl()}/login.html`;
+  const mono = "ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace";
+
+  const text = `your ${prodName} key has been upgraded
+
+key       ${acct.key}
+was       ${ft ? ft.label : fromTier}
+now       ${t.label}
+expires   ${expTxt}
+
+manage:   ${login}
+`;
+
+  const html = `<!doctype html><html><head><meta charset="utf-8"></head>
+<body style="margin:0;padding:0;background:#000;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#000;"><tr><td align="center" style="padding:40px 16px;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;">
+  <tr><td style="padding:0 2px 20px;"><span style="color:#7a7a7a;font:12px ${mono};letter-spacing:.14em;text-transform:uppercase;">${prodName} / upgrade</span></td></tr>
+  <tr><td style="border:1px solid #fff;background:#000;">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-bottom:1px solid #fff;">
+      <tr><td style="padding:9px 14px;color:#fff;font:12px ${mono};">~/${prodName}</td><td align="right" style="padding:9px 14px;color:#7a7a7a;font:12px ${mono};">upgraded</td></tr>
+    </table>
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td style="padding:24px 26px 22px;">
+      <p style="margin:0 0 20px;color:#fff;font:14px/1.6 ${mono};"><span style="color:#7a7a7a;">$</span> your ${prodName} key has been upgraded to ${t.label}.</p>
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 24px;border-top:1px solid #262626;border-bottom:1px solid #262626;">
+        <tr><td style="padding:5px 0;color:#7a7a7a;font:13px ${mono};">key</td><td style="padding:5px 0;color:#fff;font:13px ${mono};text-align:right;">${acct.key}</td></tr>
+        <tr><td style="padding:5px 0;color:#7a7a7a;font:13px ${mono};">was</td><td style="padding:5px 0;color:#fff;font:13px ${mono};text-align:right;">${ft ? ft.label : fromTier}</td></tr>
+        <tr><td style="padding:5px 0;color:#7a7a7a;font:13px ${mono};">now</td><td style="padding:5px 0;color:#fff;font:13px ${mono};text-align:right;">${t.label}</td></tr>
+        <tr><td style="padding:5px 0;color:#7a7a7a;font:13px ${mono};">expires</td><td style="padding:5px 0;color:#fff;font:13px ${mono};text-align:right;">${expTxt}</td></tr>
+      </table>
+      <p style="margin:0 0 16px;color:#d6d6d6;font:13px/1.6 ${mono};">same key, same machine. the new tier takes effect immediately.</p>
+    </td></tr></table>
+  </td></tr>
+  <tr><td style="padding:20px 2px 0;color:#6e6e6e;font:12px/1.7 ${mono};">manage your key on the <a href="${login}" style="color:#9a9a9a;">my key</a> page.</td></tr>
+</table></td></tr></table></body></html>`;
+
+  return { subject: `your ${prodName} key has been upgraded`, text, html };
+}
+
+export async function sendEmail(to, subject, text, html) {
+  const apiKey = process.env.RESEND_API_KEY;
+  if (!apiKey) return { emailed: false, reason: 'RESEND_API_KEY not set' };
+  const from = process.env.SLATE_FROM || 'Slate <keys@useslate.net>';
+  try {
+    const r = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ from, to: [to], subject, text, html }),
+    });
+    if (!r.ok) return { emailed: false, reason: `resend ${r.status}: ${(await r.text()).slice(0, 300)}` };
+    return { emailed: true };
+  } catch (e) {
+    return { emailed: false, reason: String(e && e.message || e) };
+  }
+}
+
 /* ---------- rate limit, shared across every function instance ----------
    netlify functions are serverless: a burst of traffic can land on several
    cold instances, each with its own memory, so an in-process Map only ever

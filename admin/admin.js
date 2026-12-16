@@ -131,6 +131,7 @@
       activity: 'panelActivity',
       resellers: 'panelResellers',
       playbook: 'panelPlaybook',
+      analytics: 'panelAnalytics',
       mindmap: 'panelMindmap',
       settings: 'panelSettings'
     }[name];
@@ -140,6 +141,7 @@
     if (name === 'activity') loadActivity();
     if (name === 'keys' && !state.rows.length) loadKeys();
     if (name === 'resellers') loadResellers();
+    if (name === 'analytics') loadAnalytics();
   }
 
   /* ==================== gate ==================== */
@@ -864,6 +866,53 @@
       if (state.tab === 'dashboard') { loadKeys(); loadTickets(); loadPending(); toast('refreshed'); }
     }
   });
+
+  /* ==================== analytics ==================== */
+  function loadAnalytics() {
+    var days = parseInt($('#analyticsDays').value || '30', 10);
+    call('analytics', { days: days }).then(function (j) {
+      if (!j || !j.days) return;
+      var body = $('#analyticsBody');
+      var totals = {};
+      var dailyTotals = [];
+      var labels = [];
+      j.days.forEach(function (d) {
+        labels.push(d.date.slice(5));
+        var dayTotal = 0;
+        Object.keys(d.counts || {}).forEach(function (p) {
+          if (p === '_total') return;
+          totals[p] = (totals[p] || 0) + d.counts[p];
+          dayTotal += d.counts[p];
+        });
+        dailyTotals.push(dayTotal);
+      });
+
+      // table
+      var sorted = Object.entries(totals).sort(function (a, b) { return b[1] - a[1]; });
+      var total = sorted.reduce(function (s, e) { return s + e[1]; }, 0);
+      body.innerHTML = sorted.map(function (e) {
+        return '<tr><td>' + e[0] + '</td><td style="text-align:right">' + e[1].toLocaleString() + '</td></tr>';
+      }).join('') + '<tr style="border-top:1px solid #333;font-weight:700"><td>total</td><td style="text-align:right">' + total.toLocaleString() + '</td></tr>';
+
+      // bar chart
+      var chart = $('#analyticsChart');
+      var max = Math.max.apply(null, dailyTotals) || 1;
+      var barW = Math.max(2, Math.floor((chart.clientWidth - 10) / dailyTotals.length) - 2);
+      chart.innerHTML = dailyTotals.map(function (v, i) {
+        var h = Math.max(1, Math.round((v / max) * 180));
+        var title = labels[i] + ': ' + v + ' views';
+        return '<div title="' + title + '" style="display:inline-block;width:' + barW + 'px;height:' + h + 'px;background:#35D06A;margin:0 1px;vertical-align:bottom;"></div>';
+      }).join('');
+      chart.style.display = 'flex';
+      chart.style.alignItems = 'flex-end';
+      chart.style.padding = '5px';
+    }).catch(function () {
+      $('#analyticsBody').innerHTML = '<tr><td colspan="2" style="color:#f44">failed to load analytics</td></tr>';
+    });
+  }
+
+  $('#analyticsRefresh').addEventListener('click', loadAnalytics);
+  $('#analyticsDays').addEventListener('change', loadAnalytics);
 
   /* ==================== resume ==================== */
   try {

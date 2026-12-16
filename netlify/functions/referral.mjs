@@ -73,8 +73,9 @@ export async function redeemReferral(code, buyerEmail) {
     return { referrer: referrerEmail, reward: 'logged' };
   }
 
-  // extend the referrer's key
-  const base = Math.max(referrer.started, Date.now());
+  // extend the referrer's key by pushing expiry forward
+  const currentExpiry = referrer.started + t.days * DAY;
+  const base = Math.max(currentExpiry, Date.now());
   referrer.started = base + REWARD_DAYS * DAY - t.days * DAY;
   referrer.referralUses = (referrer.referralUses || 0) + 1;
   touch(referrer, 'referral', `+${REWARD_DAYS}d from ${buyerEmail}`);

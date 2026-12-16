@@ -116,7 +116,16 @@
 
     <div class="r-section">
       <h2>your keys</h2>
+      <div style="margin-bottom:8px">
+        <button onclick="exportKeys()" style="background:none;border:1px solid #333;color:#888;padding:4px 12px;font:11px/1.5 'IBM Plex Mono',monospace;cursor:pointer">export CSV</button>
+        <button onclick="copyAllKeys()" style="background:none;border:1px solid #333;color:#888;padding:4px 12px;font:11px/1.5 'IBM Plex Mono',monospace;cursor:pointer;margin-left:4px">copy all keys</button>
+      </div>
       <div class="r-keys" id="keys-table"></div>
+    </div>
+
+    <div class="r-section">
+      <h2>purchase history</h2>
+      <div id="purchase-history" class="r-keys"></div>
     </div>
   </div>
 </div>
@@ -156,6 +165,39 @@ function render() {
   document.getElementById('s-keys').textContent = DATA.stats.totalKeys;
   document.getElementById('s-spent').textContent = '$' + (DATA.stats.totalSpent || 0).toFixed(2);
   renderKeys(DATA.keys || []);
+  renderHistory(DATA.purchases || []);
+}
+
+function renderHistory(purchases) {
+  const el = document.getElementById('purchase-history');
+  if (!purchases.length) {
+    el.innerHTML = '<div class="r-empty">no purchases yet</div>';
+    return;
+  }
+  const rows = purchases.slice().reverse().map(p =>
+    `<tr><td>${new Date(p.date).toLocaleDateString()}</td><td>${esc(p.tier)}</td><td>${p.qty}</td><td>$${esc((p.total || 0).toFixed(2))}</td><td>${esc(p.discount || '0%')}</td></tr>`
+  ).join('');
+  el.innerHTML = `<table><thead><tr><th>date</th><th>tier</th><th>qty</th><th>total</th><th>discount</th></tr></thead><tbody>${rows}</tbody></table>`;
+}
+
+function exportKeys() {
+  if (!DATA || !DATA.keys || !DATA.keys.length) return;
+  const csv = 'key,tier,email,date\n' + DATA.keys.map(k =>
+    `${k.key},${k.tier},${k.email || ''},${new Date(k.issued).toISOString().slice(0,10)}`
+  ).join('\n');
+  const blob = new Blob([csv], { type: 'text/csv' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `slate-reseller-keys-${new Date().toISOString().slice(0,10)}.csv`;
+  a.click();
+}
+
+function copyAllKeys() {
+  if (!DATA || !DATA.keys || !DATA.keys.length) return;
+  const text = DATA.keys.map(k => k.key).join('\n');
+  navigator.clipboard.writeText(text).then(() => {
+    alert(DATA.keys.length + ' keys copied to clipboard');
+  });
 }
 
 function renderKeys(keys) {

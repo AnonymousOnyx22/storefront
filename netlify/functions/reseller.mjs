@@ -64,6 +64,7 @@ const handle = async event => {
       name: reseller.name,
       created: reseller.created,
       keys: reseller.keys || [],
+      purchases: reseller.purchases || [],
       stats: {
         totalKeys: (reseller.keys || []).length,
         totalSpent: reseller.totalSpent || 0,
@@ -110,6 +111,10 @@ const handle = async event => {
     }
 
     reseller.keys = [...(reseller.keys || []), ...keys];
+    reseller.purchases = [...(reseller.purchases || []), {
+      date: Date.now(), tier, qty, total,
+      discount: `${Math.round(discount * 100)}%`,
+    }];
     reseller.totalSpent = (reseller.totalSpent || 0) + total;
     reseller.lastOrder = Date.now();
     await saveReseller(reseller);

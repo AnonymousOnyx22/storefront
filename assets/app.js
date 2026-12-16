@@ -794,7 +794,7 @@ per key     $${(PRICE[plan] * disc).toFixed(2)}`;
 
 /* ============ ANALYTICS HIT ============ */
 (function hit() {
-  const page = location.pathname.split('/').pop().replace(/\.html$/, '') || 'index';
+  const page = location.pathname.replace(/\.html$/, '').replace(/\/$/, '') || '/';
   fetch('/.netlify/functions/hit', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },

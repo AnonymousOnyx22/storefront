@@ -5,7 +5,7 @@
 // own scheme before anything is issued.
 import {
   TIERS, json, getOrder, getOrderByKey, issueKey, sendKeyEmail, takePending, normEmail, notify, siteUrl,
-  alreadyFulfilled, markFulfilled, saveOrder, touch,
+  alreadyFulfilled, markFulfilled, saveOrder, touch, giftEmail, upgradeEmail, sendEmail,
 } from '../lib/core.mjs';
 import { providerById, available, PROVIDERS } from '../lib/payments.mjs';
 import { searchMembers, assignRole } from '../lib/discord.mjs';
@@ -160,7 +160,16 @@ const handle = async event => {
 
   let allEmailed = true;
   for (const acct of issuedAccounts) {
-    const sent = await sendKeyEmail(acct);
+    let sent;
+    if (pending?.gift && pending?.senderEmail) {
+      const { subject, text, html } = giftEmail(acct, pending.senderEmail);
+      sent = await sendEmail(acct.email, subject, text, html);
+    } else if (pending?.upgrade && pending?.fromTier) {
+      const { subject, text, html } = upgradeEmail(acct, pending.fromTier);
+      sent = await sendEmail(acct.email, subject, text, html);
+    } else {
+      sent = await sendKeyEmail(acct);
+    }
     if (!sent.emailed) {
       allEmailed = false;
       console.error('slate: key email failed', sent.reason, acct.email);

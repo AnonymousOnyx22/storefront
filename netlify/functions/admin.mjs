@@ -378,7 +378,7 @@ const handle = async event => {
         const d = new Date(Date.now() - i * 864e5).toISOString().slice(0, 10);
         let counts;
         try { counts = await s.get(`hits:${d}`, { type: 'json' }); } catch { counts = null; }
-        if (counts) result.push({ date: d, ...counts });
+        if (counts) result.push({ date: d, counts });
       }
       return json(200, { ok: true, days: result });
     }
@@ -396,7 +396,53 @@ const handle = async event => {
         updatedAt: Date.now(),
       };
       await store().setJSON(`manifest:${product}`, manifest);
+
+      // auto-append to changelog entries
+      const changelogKey = `changelog:${product}`;
+      let entries = [];
+      try { entries = await store().get(changelogKey, { type: 'json' }) || []; } catch {}
+      entries.unshift({
+        version,
+        notes: manifest.notes,
+        date: new Date().toISOString().slice(0, 10),
+        mandatory: manifest.mandatory,
+      });
+      entries = entries.slice(0, 100);
+      await store().setJSON(changelogKey, entries);
+
+      // notify discord
+      notifyRelease(version, manifest.notes ? [manifest.notes] : []).catch(() => {});
+
       return json(200, { ok: true, manifest });
+    }
+
+    if (action === 'changelog') {
+      const product = String(body.product || 'onyx').toLowerCase();
+      const changelogKey = `changelog:${product}`;
+      let entries = [];
+      try { entries = await store().get(changelogKey, { type: 'json' }) || []; } catch {}
+      return json(200, { ok: true, entries });
+    }
+
+    if (action === 'send-reminders') {
+      const orders = await listOrders();
+      const now = Date.now();
+      let sentRec = null;
+      try { sentRec = await store().get('reminder:sent', { type: 'json' }); } catch {}
+      const sent = sentRec || {};
+      let pending3 = 0, pending1 = 0;
+      for (const acct of orders) {
+        if (!acct.email || !acct.tier || acct.revoked) continue;
+        const exp = expiresAt(acct);
+        if (!exp || exp < now) continue;
+        const daysLeft = Math.ceil((exp - now) / DAY);
+        const id3 = `3d:${acct.email}:${acct.tier}:${acct.started}`;
+        const id1 = `1d:${acct.email}:${acct.tier}:${acct.started}`;
+        if (daysLeft <= 3 && daysLeft > 1 && !sent[id3]) pending3++;
+        if (daysLeft <= 1 && !sent[id1]) pending1++;
+      }
+      return json(200, { ok: true, pending3day: pending3, pending1day: pending1, total: orders.length,
+        hint: 'POST to /expiry-reminder with admin token to send these' });
     }
 
     return json(400, { error: 'bad_action' });

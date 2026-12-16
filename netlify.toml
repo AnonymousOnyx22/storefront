@@ -75,6 +75,36 @@
   status = 200
 
 [[redirects]]
+  from = "/flint"
+  to = "/flint.html"
+  status = 200
+
+[[redirects]]
+  from = "/refund"
+  to = "/refund.html"
+  status = 200
+
+[[redirects]]
+  from = "/welcome"
+  to = "/welcome.html"
+  status = 200
+
+[[redirects]]
+  from = "/what-is-hwid"
+  to = "/what-is-hwid.html"
+  status = 200
+
+[[redirects]]
+  from = "/rust-hwid-ban"
+  to = "/rust-hwid-ban.html"
+  status = 200
+
+[[redirects]]
+  from = "/reseller"
+  to = "/reseller/index.html"
+  status = 200
+
+[[redirects]]
   from = "/basalt"
   to = "/products.html"
   status = 302
