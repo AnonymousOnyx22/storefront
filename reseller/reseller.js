@@ -96,13 +96,15 @@ async function preview() {
     return;
   }
   if (res.preview) {
-    document.getElementById('buy-preview').innerHTML = `
+    const previewEl = document.getElementById('buy-preview');
+    previewEl.innerHTML = `
       <div class="r-preview">
         ${esc(res.qty)}x ${esc(res.tier)} at $${esc(res.unitPrice)} each (${esc(res.discount)} off)<br>
         <span class="total">total: $${esc(res.total)}</span><br>
         <span style="color:#888">payment: crypto only. contact admin to arrange payment before confirming.</span>
-        <br><button class="r-confirm" onclick="confirmBuy('${esc(tier)}', ${qty})">confirm order</button>
+        <br><button class="r-confirm" id="confirm-btn">confirm order</button>
       </div>`;
+    document.getElementById('confirm-btn').addEventListener('click', () => confirmBuy(tier, qty));
   }
 }
 
@@ -120,6 +122,12 @@ async function confirmBuy(tier, qty) {
 }
 
 (function() {
+  document.getElementById('login-btn').addEventListener('click', login);
+  document.getElementById('preview-btn').addEventListener('click', preview);
+  document.getElementById('export-btn').addEventListener('click', exportKeys);
+  document.getElementById('copy-btn').addEventListener('click', copyAllKeys);
+  document.getElementById('token-input').addEventListener('keydown', e => { if (e.key === 'Enter') login(); });
+
   const saved = sessionStorage.getItem('reseller_token');
   if (saved) {
     TOKEN = saved;

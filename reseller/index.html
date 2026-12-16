@@ -63,7 +63,7 @@
     <p style="color:#666;font:13px/1.5 'IBM Plex Mono',monospace;margin-bottom:20px">enter your reseller token</p>
     <input id="token-input" type="password" placeholder="paste token" autocomplete="off">
     <br>
-    <button onclick="login()">sign in</button>
+    <button id="login-btn">sign in</button>
     <div id="login-error" class="r-error"></div>
   </div>
 
@@ -108,7 +108,7 @@
           <input id="buy-qty" type="number" min="5" max="100" value="5">
         </div>
         <div></div>
-        <button onclick="preview()">preview</button>
+        <button id="preview-btn">preview</button>
       </div>
       <div id="buy-preview"></div>
       <div id="buy-error" class="r-error"></div>
@@ -117,8 +117,8 @@
     <div class="r-section">
       <h2>your keys</h2>
       <div style="margin-bottom:8px">
-        <button onclick="exportKeys()" style="background:none;border:1px solid #333;color:#888;padding:4px 12px;font:11px/1.5 'IBM Plex Mono',monospace;cursor:pointer">export CSV</button>
-        <button onclick="copyAllKeys()" style="background:none;border:1px solid #333;color:#888;padding:4px 12px;font:11px/1.5 'IBM Plex Mono',monospace;cursor:pointer;margin-left:4px">copy all keys</button>
+        <button id="export-btn" style="background:none;border:1px solid #333;color:#888;padding:4px 12px;font:11px/1.5 'IBM Plex Mono',monospace;cursor:pointer">export CSV</button>
+        <button id="copy-btn" style="background:none;border:1px solid #333;color:#888;padding:4px 12px;font:11px/1.5 'IBM Plex Mono',monospace;cursor:pointer;margin-left:4px">copy all keys</button>
       </div>
       <div class="r-keys" id="keys-table"></div>
     </div>

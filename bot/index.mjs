@@ -183,6 +183,14 @@ class Watcher {
     }
     this.lastStatus = result.ok;
     console.log(`[${this.name}] ${result.ok ? 'UP' : 'DOWN'} ${result.ms}ms`);
+
+    if (this === watchers[0]?._instance) {
+      const origin = new URL(this.url).origin;
+      fetch(`${origin}/.netlify/functions/health`, {
+        headers: { 'user-agent': 'slate-bot/1.0' },
+        signal: AbortSignal.timeout(8000),
+      }).catch(() => {});
+    }
   }
 
   heartbeat() {
