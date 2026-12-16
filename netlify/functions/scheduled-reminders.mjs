@@ -37,14 +37,17 @@ async function sendEmail(to, subject, text, html) {
   } catch { return false; }
 }
 
+async function alreadySent(s, id) {
+  try { return Boolean(await s.get(`reminded:${id}`, { type: 'text' })); } catch { return false; }
+}
+async function markSent(s, id) {
+  await s.set(`reminded:${id}`, String(Date.now()));
+}
+
 export default async () => {
   const s = store();
   const now = Date.now();
   const orders = await listOrders();
-
-  let sentRec = null;
-  try { sentRec = await s.get('reminder:sent', { type: 'json' }); } catch {}
-  const sent = sentRec || {};
 
   let count = 0;
 
@@ -62,27 +65,22 @@ export default async () => {
     let id = null;
     let days = daysLeft;
 
-    if (daysLeft <= 3 && daysLeft > 1 && !sent[id3]) {
+    if (daysLeft <= 3 && daysLeft > 1 && !await alreadySent(s, id3)) {
       shouldSend = true; id = id3;
-    } else if (daysLeft <= 1 && !sent[id1]) {
+    } else if (daysLeft <= 1 && !await alreadySent(s, id1)) {
       shouldSend = true; id = id1; days = 1;
     }
 
     if (shouldSend) {
       const { subject, text, html } = reminderEmail(acct, days);
       if (await sendEmail(acct.email, subject, text, html)) {
-        sent[id] = now;
+        await markSent(s, id);
         count++;
       }
     }
   }
 
-  // prune old records
-  const cutoff = now - 60 * DAY;
-  for (const k of Object.keys(sent)) {
-    if (sent[k] < cutoff) delete sent[k];
-  }
-  await s.setJSON('reminder:sent', sent);
+  await s.set('health:reminders', JSON.stringify({ ran: new Date().toISOString(), sent: count, scanned: orders.length }));
 
   return new Response(JSON.stringify({ ok: true, sent: count, scanned: orders.length }));
 };

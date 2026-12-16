@@ -4,7 +4,7 @@
 // actions: login stats list get revoke unrevoke reset unbind setresets
 //          extend retier resend note export release confirm pending
 //          reseller-list reseller-create reseller-ban reseller-unban
-//          analytics changelog set-manifest send-reminders
+//          analytics changelog set-manifest send-reminders health
 //
 // nothing here is reachable from the storefront: admin/index.html is noindex
 // and nothing links to it. the token is the only door.
@@ -105,6 +105,15 @@ const handle = async event => {
 
     if (action === 'stats') {
       return json(200, { ok: true, stats: stats(await listOrders()) });
+    }
+
+    if (action === 'health') {
+      const s = store();
+      let backup = null, reminders = null, bot = null;
+      try { backup = JSON.parse(await s.get('health:backup', { type: 'text' }) || 'null'); } catch {}
+      try { reminders = JSON.parse(await s.get('health:reminders', { type: 'text' }) || 'null'); } catch {}
+      try { bot = JSON.parse(await s.get('health:bot', { type: 'text' }) || 'null'); } catch {}
+      return json(200, { ok: true, backup, reminders, bot });
     }
 
     if (action === 'list') {
@@ -377,9 +386,28 @@ const handle = async event => {
       const result = [];
       for (let i = 0; i < days; i++) {
         const d = new Date(Date.now() - i * 864e5).toISOString().slice(0, 10);
-        let counts;
-        try { counts = await s.get(`hits:${d}`, { type: 'json' }); } catch { counts = null; }
-        if (counts) result.push({ date: d, counts });
+        const counts = {};
+        let total = 0;
+        // scan per-page keys (hits:{date}:{page})
+        let cursor;
+        for (let guard = 0; guard < 10; guard++) {
+          const page = await s.list({ prefix: `hits:${d}:`, cursor });
+          for (const b of page.blobs || []) {
+            const pg = b.key.slice(`hits:${d}:`.length);
+            const n = Number(await s.get(b.key, { type: 'text' }).catch(() => '0')) || 0;
+            if (n) { counts[pg] = n; total += n; }
+          }
+          if (!page.cursor) break;
+          cursor = page.cursor;
+        }
+        // fallback: read legacy single-blob format
+        if (!total) {
+          try {
+            const legacy = await s.get(`hits:${d}`, { type: 'json' });
+            if (legacy) { Object.assign(counts, legacy); total = legacy._total || 0; }
+          } catch {}
+        }
+        if (total) { counts._total = total; result.push({ date: d, counts }); }
       }
       return json(200, { ok: true, days: result });
     }

@@ -200,6 +200,34 @@ await probe('download', async () => {
   return 'blob-based (artifact:latest)';
 });
 
+// ---- dns: email deliverability -----------------------------------------
+import { resolve as dnsResolve } from 'node:dns/promises';
+
+await probe('spf record', async () => {
+  const domain = (from.match(/@([^>]+)/) || [])[1] || 'useslate.net';
+  const records = await dnsResolve(domain, 'TXT');
+  const spf = records.flat().find(r => r.startsWith('v=spf1'));
+  if (!spf) throw new Error(`no SPF record on ${domain} -- add: v=spf1 include:send.resend.com ~all`);
+  if (!spf.includes('resend')) throw new Error(`SPF exists but does not include resend: ${spf}`);
+  return spf.slice(0, 80);
+});
+
+await probe('dmarc record', async () => {
+  const domain = (from.match(/@([^>]+)/) || [])[1] || 'useslate.net';
+  const records = await dnsResolve(`_dmarc.${domain}`, 'TXT');
+  const dmarc = records.flat().find(r => r.startsWith('v=DMARC1'));
+  if (!dmarc) throw new Error(`no DMARC record on _dmarc.${domain} -- add: v=DMARC1; p=quarantine`);
+  return dmarc.slice(0, 80);
+});
+
+await probe('dkim record', async () => {
+  const domain = (from.match(/@([^>]+)/) || [])[1] || 'useslate.net';
+  const records = await dnsResolve(`resend._domainkey.${domain}`, 'TXT');
+  const dkim = records.flat().find(r => r.includes('p='));
+  if (!dkim) throw new Error(`no DKIM record for resend on ${domain}`);
+  return 'resend DKIM key present';
+});
+
 // --------------------------------------------------------------- report
 
 const CRITICAL = new Set(['MISSING', 'WEAK', 'DANGER']);

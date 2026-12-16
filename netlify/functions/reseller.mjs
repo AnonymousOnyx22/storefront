@@ -79,6 +79,7 @@ const handle = async event => {
     const emails = (body.emails || []).slice(0, qty).map(e => normEmail(e)).filter(isEmail);
 
     if (!TIERS[tier] || TIERS[tier].retired) return json(400, { error: 'bad_tier' });
+    if (TIERS[tier].bundle) return json(400, { error: 'no_bundle', message: 'Bundle tiers cannot be purchased through the reseller portal. Buy individual product tiers instead.' });
     if (qty < 5) return json(400, { error: 'min_5_keys', message: 'Minimum bulk order is 5 keys.' });
 
     const discount = discountFor(qty);

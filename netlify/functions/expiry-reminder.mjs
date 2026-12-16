@@ -100,6 +100,13 @@ async function sendReminder(acct, daysLeft) {
   } catch { return false; }
 }
 
+async function alreadySent(s, id) {
+  try { return Boolean(await s.get(`reminded:${id}`, { type: 'text' })); } catch { return false; }
+}
+async function markSent(s, id) {
+  await s.set(`reminded:${id}`, String(Date.now()));
+}
+
 export default serve(async event => {
   if (event.httpMethod !== 'POST') return json(405, { error: 'method' });
   if (!adminTokenOk(event.headers)) return json(401, { error: 'unauthorized' });
@@ -108,44 +115,33 @@ export default serve(async event => {
   const now = Date.now();
   const orders = await listOrders();
 
-  let sentKey = null;
-  try { sentKey = await s.get('reminder:sent', { type: 'json' }); } catch {}
-  const sent = sentKey || {};
-
   let sent3 = 0, sent1 = 0, skipped = 0;
 
   for (const acct of orders) {
     if (!acct.email || !acct.tier || acct.revoked) continue;
     const exp = expiresAt(acct);
-    if (!exp) continue; // permanent keys
-    if (exp < now) continue; // already expired
+    if (!exp) continue;
+    if (exp < now) continue;
 
     const left = exp - now;
     const daysLeft = Math.ceil(left / DAY);
     const id3 = `3d:${acct.email}:${acct.tier}:${acct.started}`;
     const id1 = `1d:${acct.email}:${acct.tier}:${acct.started}`;
 
-    if (daysLeft <= 3 && daysLeft > 1 && !sent[id3]) {
+    if (daysLeft <= 3 && daysLeft > 1 && !await alreadySent(s, id3)) {
       if (await sendReminder(acct, daysLeft)) {
-        sent[id3] = now;
+        await markSent(s, id3);
         sent3++;
       }
-    } else if (daysLeft <= 1 && !sent[id1]) {
+    } else if (daysLeft <= 1 && !await alreadySent(s, id1)) {
       if (await sendReminder(acct, daysLeft)) {
-        sent[id1] = now;
+        await markSent(s, id1);
         sent1++;
       }
     } else {
       skipped++;
     }
   }
-
-  // prune sent records older than 60 days
-  const cutoff = now - 60 * DAY;
-  for (const k of Object.keys(sent)) {
-    if (sent[k] < cutoff) delete sent[k];
-  }
-  await s.setJSON('reminder:sent', sent);
 
   return json(200, { ok: true, sent3, sent1, skipped, total: orders.length });
 });

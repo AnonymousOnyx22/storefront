@@ -22,16 +22,11 @@ const handle = async event => {
 
   const s = store();
   const day = new Date().toISOString().slice(0, 10);
-  const key = `hits:${day}`;
+  const key = `hits:${day}:${page}`;
 
-  let counts;
-  try { counts = await s.get(key, { type: 'json' }); } catch { counts = null; }
-  if (!counts) counts = {};
-
-  counts[page] = (counts[page] || 0) + 1;
-  counts._total = (counts._total || 0) + 1;
-
-  await s.setJSON(key, counts);
+  let count = 0;
+  try { const v = await s.get(key, { type: 'text' }); count = Number(v) || 0; } catch {}
+  await s.set(key, String(count + 1));
 
   return json(200, { ok: true });
 };

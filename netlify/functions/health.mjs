@@ -17,6 +17,12 @@ const handle = async event => {
   }
 
   const status = blobOk ? 'ok' : 'degraded';
+
+  const ua = (event.headers || {})['user-agent'] || '';
+  if (blobOk && ua.startsWith('slate-bot')) {
+    store().set('health:bot', JSON.stringify({ pinged: now, ua, ip })).catch(() => {});
+  }
+
   const cors = {
     'access-control-allow-origin': '*',
     'access-control-allow-methods': 'GET',

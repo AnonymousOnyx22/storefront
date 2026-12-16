@@ -65,7 +65,13 @@ const handle = async event => {
   if (!provider) return json(400, { error: 'no_provider' });
 
   let valid = false;
-  try { valid = Boolean(await provider.verify(raw, headers)); } catch (e) { valid = false; }
+  let verifyError = null;
+  try { valid = Boolean(await provider.verify(raw, headers)); } catch (e) { verifyError = e; }
+  if (verifyError) {
+    console.error('slate webhook: verify network error from', provider.id, verifyError.message);
+    notify('WEBHOOK ERROR: verify failed', [`provider: ${provider.id}`, `error: ${verifyError.message}`], 'error').catch(() => {});
+    return json(500, { error: 'verify_failed' });
+  }
   if (!valid) {
     console.error('slate webhook: bad signature from', provider.id);
     notify('WEBHOOK ERROR: bad signature', [`provider: ${provider.id}`], 'error').catch(() => {});

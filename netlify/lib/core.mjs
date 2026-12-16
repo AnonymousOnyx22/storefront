@@ -349,18 +349,25 @@ export function touch(acct, what, note) {
 /* ---------- admin: listing every order ---------- */
 export async function listOrders() {
   const s = store();
+  const seen = new Set();
   const out = [];
-  let cursor;
-  for (let guard = 0; guard < 40; guard++) {
-    const page = await s.list({ prefix: 'order:', cursor });
-    for (const b of page.blobs || []) {
-      const email = b.key.slice('order:'.length);
-      const acct = await s.get(b.key, { type: 'json' });
-      if (acct) out.push(acct);
+  async function scan(prefix) {
+    let cursor;
+    for (let guard = 0; guard < 40; guard++) {
+      const page = await s.list({ prefix, cursor });
+      for (const b of page.blobs || []) {
+        const acct = await s.get(b.key, { type: 'json' });
+        if (acct && acct.key && !seen.has(acct.key)) {
+          seen.add(acct.key);
+          out.push(acct);
+        }
+      }
+      if (!page.cursor) break;
+      cursor = page.cursor;
     }
-    if (!page.cursor) break;
-    cursor = page.cursor;
   }
+  await scan('order:');
+  await scan('order-k:');
   return out.sort((a, b) => (b.created || 0) - (a.created || 0));
 }
 

@@ -66,6 +66,8 @@ export default async () => {
     }
   } catch {}
 
+  await s.set('health:backup', JSON.stringify({ ran: now.toISOString(), orders: orders.length, resellers: resellers.length, tickets: tickets.length }));
+
   return new Response(JSON.stringify({
     ok: true,
     date: dateKey,
