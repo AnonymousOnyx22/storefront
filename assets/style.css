@@ -55,7 +55,7 @@ main,footer{position:relative;z-index:1}
 .nav{display:flex;align-items:center;gap:24px;height:64px}
 .brand{font-weight:700;text-decoration:none;letter-spacing:.02em;margin-right:auto;display:flex;align-items:center;gap:2px}
 .brand .cur{display:inline-block;animation:blink 1s steps(1) infinite}
-.brand-wrap{position:relative;margin-right:auto;display:flex;align-items:center}
+.brand-wrap{position:relative;margin-right:clamp(16px,3vw,48px);display:flex;align-items:center}
 .brand-wrap .brand{margin-right:0}
 .brand-menu{
   position:absolute;top:calc(100% + 12px);left:-16px;width:290px;
@@ -83,7 +83,7 @@ main,footer{position:relative;z-index:1}
 .bm-item .bm-live{color:var(--ok)}
 .bm-item:hover{background:#0E0E11;border-left-color:var(--white)}
 .bm-item.soon{opacity:.38;pointer-events:none}
-.links{display:flex;gap:clamp(14px,2.4vw,30px);list-style:none}
+.links{display:flex;gap:clamp(14px,2.4vw,26px);list-style:none;font-size:15px;margin-right:auto}
 .links a{text-decoration:none;color:var(--dim);transition:color .2s;position:relative;display:inline-block}
 .links a[aria-current="page"]{color:var(--white)}
 .links a[aria-current="page"]::before{content:"â–¸ ";}
