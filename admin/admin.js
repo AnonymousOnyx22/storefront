@@ -810,8 +810,8 @@
         var keys = (r.keys || []).length;
         var spent = money(r.totalSpent || 0);
         var actions = r.banned
-          ? '<button class="btn ghost" onclick="window._resAction(\'' + esc(r.token) + '\',\'unban\')">unban</button>'
-          : '<button class="btn ghost" onclick="window._resAction(\'' + esc(r.token) + '\',\'ban\')">ban</button>';
+          ? '<button class="btn ghost" data-res-token="' + esc(r.token) + '" data-res-act="unban">unban</button>'
+          : '<button class="btn ghost" data-res-token="' + esc(r.token) + '" data-res-act="ban">ban</button>';
         return '<div class="adm-row resellers" data-token="' + esc(r.token) + '">' +
           '<span>' + esc(r.name) + '</span>' +
           '<span>' + keys + '</span>' +
@@ -825,12 +825,16 @@
     });
   }
 
-  window._resAction = function (token, action) {
+  resRows.addEventListener('click', function (e) {
+    var btn = e.target.closest('[data-res-act]');
+    if (!btn) return;
+    var token = btn.dataset.resToken;
+    var action = btn.dataset.resAct;
     call('reseller-' + action, { token: token }).then(function () {
       toast(action === 'ban' ? 'reseller banned' : 'reseller unbanned');
       loadResellers();
     }).catch(function (err) { toast(err.message); });
-  };
+  });
 
   if ($('#resRefresh')) $('#resRefresh').addEventListener('click', function () { loadResellers().then(function () { toast('refreshed'); }); });
   if ($('#resCreate')) $('#resCreate').addEventListener('click', function () {

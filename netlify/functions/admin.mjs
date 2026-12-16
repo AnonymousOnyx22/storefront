@@ -454,11 +454,9 @@ const handle = async event => {
     }
 
     if (action === 'send-reminders') {
+      const s = store();
       const orders = await listOrders();
       const now = Date.now();
-      let sentRec = null;
-      try { sentRec = await store().get('reminder:sent', { type: 'json' }); } catch {}
-      const sent = sentRec || {};
       let pending3 = 0, pending1 = 0;
       for (const acct of orders) {
         if (!acct.email || !acct.tier || acct.revoked) continue;
@@ -467,8 +465,10 @@ const handle = async event => {
         const daysLeft = Math.ceil((exp - now) / DAY);
         const id3 = `3d:${acct.email}:${acct.tier}:${acct.started}`;
         const id1 = `1d:${acct.email}:${acct.tier}:${acct.started}`;
-        if (daysLeft <= 3 && daysLeft > 1 && !sent[id3]) pending3++;
-        if (daysLeft <= 1 && !sent[id1]) pending1++;
+        const sent3 = Boolean(await s.get(`reminded:${id3}`, { type: 'text' }).catch(() => null));
+        const sent1 = Boolean(await s.get(`reminded:${id1}`, { type: 'text' }).catch(() => null));
+        if (daysLeft <= 3 && daysLeft > 1 && !sent3) pending3++;
+        if (daysLeft <= 1 && !sent1) pending1++;
       }
       return json(200, { ok: true, pending3day: pending3, pending1day: pending1, total: orders.length,
         hint: 'POST to /expiry-reminder with admin token to send these' });
