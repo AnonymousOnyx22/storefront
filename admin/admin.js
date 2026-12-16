@@ -240,7 +240,7 @@
           '<span class="num">' + n + '</span>' +
           '</div>';
       }).join('');
-      return '<p class="note" style="margin:8px 0 4px;text-transform:uppercase;letter-spacing:.08em;font-size:10px">' + sec.label + '</p>' + bars;
+      return '<p class="note" style="margin:8px 0 4px;text-transform:uppercase;letter-spacing:.08em;font-size:11px">' + sec.label + '</p>' + bars;
     }).join('');
   }
 
