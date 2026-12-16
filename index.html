@@ -86,7 +86,7 @@
       <div class="brand-menu">
         <p class="bm-head">Slate Projects</p>
         <a class="bm-item" href="index.html"><b>Onyx</b><span>HWID Spoofer</span><em class="bm-live">available</em></a>
-        <a class="bm-item" href="flint.html"><b>Flint</b><span>Rust Recoil Scripts</span><em class="bm-live">available</em></a>
+        <a class="bm-item" href="flint.html"><b>Flint</b><span>Rust Recoil Scripts</span><em class="bm-dev">in development</em></a>
       </div>
     </div>
     <ul class="links dots">
@@ -122,7 +122,7 @@
 ╚██████╔╝██║ ╚████║   ██║   ██╔╝ ██╗
  ╚═════╝ ╚═╝  ╚═══╝   ╚═╝   ╚═╝  ╚═╝</pre>
 
-    <div class="hero-row">
+    <div class="hero-row" style="display:flex;gap:40px;align-items:flex-start;flex-wrap:wrap">
       <div data-rise>
         <h1 class="h1">A new PC.<br>Same PC.</h1>
         <p class="subhead">Onyx gives your computer a fresh hardware identity. The details games and apps use to recognise it, replaced. One click, then it stays that way.<br><span class="dim">windows 10 &amp; 11 · permanent until you undo it · key by email</span></p>
@@ -136,41 +136,48 @@
         </div>
         <p class="ticker" id="status">identities changed <b id="idCount">1,478</b><br>version 1.2.0 · windows 10 &amp; 11 · 64-bit</p>
       </div>
-      <div class="hud-stage hero-hud" id="demo" data-rise aria-label="Live Onyx demo">
-        <div class="hud-window" id="cliHud"></div>
+      <div class="onyx-mock" data-rise aria-label="Onyx application preview" style="flex:0 0 340px;max-width:380px;font-family:Consolas,'Courier New',monospace;border:1px solid #2a2a32;border-radius:6px;overflow:hidden;background:#0a0a0c;font-size:12px;box-shadow:0 8px 32px rgba(0,0,0,.5)">
+        <div style="display:flex;justify-content:space-between;align-items:center;padding:10px 16px;background:#141418;border-bottom:1px solid #2a2a32">
+          <div><span style="font:bold 13px 'Segoe UI',sans-serif;color:#fff;letter-spacing:4px">O N Y X</span> <span style="font-size:8px;color:#48484e;margin-left:6px">v3.0.0</span></div>
+          <div><span style="font-size:8px;color:#48484e">STATUS:</span> <span style="font-size:9px;font-weight:bold;color:#34d399;margin-left:4px">SPOOFED</span> <span style="color:#34d399;font-size:7px;margin-left:4px">&#11044;</span></div>
+        </div>
+        <div style="margin:10px 16px;padding:10px 14px;background:#141418;border:1px solid #2a2a32;border-radius:4px">
+          <div style="display:flex;justify-content:space-between;margin-bottom:6px"><span style="font-size:8px;font-weight:bold;color:#808088;letter-spacing:1px">HARDWARE IDENTITY</span><span style="font-size:7px;color:#48484e">SPOOFED</span></div>
+          <div style="border-top:1px solid #2a2a32;padding-top:6px">
+            <div style="display:flex;padding:2px 0"><span style="color:#48484e;width:110px;flex-shrink:0">SYSTEM UUID</span><span style="color:#34d399">a7e3c1f9-82b4-4d6e-...</span></div>
+            <div style="display:flex;padding:2px 0"><span style="color:#48484e;width:110px;flex-shrink:0">HOSTNAME</span><span style="color:#34d399">DESKTOP-KR8X2NP</span></div>
+            <div style="display:flex;padding:2px 0"><span style="color:#48484e;width:110px;flex-shrink:0">DISK SERIAL</span><span style="color:#34d399">WD-9KM4F72HXN83...</span></div>
+            <div style="display:flex;padding:2px 0"><span style="color:#48484e;width:110px;flex-shrink:0">VOLUME ID</span><span style="color:#34d399">7A3E-B91D</span></div>
+            <div style="display:flex;padding:2px 0"><span style="color:#48484e;width:110px;flex-shrink:0">MAC ADDRESS</span><span style="color:#34d399">4C:72:B9:1E:8A:3F</span></div>
+            <div style="display:flex;padding:2px 0"><span style="color:#48484e;width:110px;flex-shrink:0">MACHINE GUID</span><span style="color:#34d399">d4f8a2c1-6b39-...</span></div>
+          </div>
+        </div>
+        <div style="margin:0 16px;height:3px;background:#1e1e24;border-radius:2px;overflow:hidden"><div style="width:100%;height:100%;background:linear-gradient(90deg,#34d399,#67e8f9);border-radius:2px"></div></div>
+        <div style="text-align:center;padding:4px;font-size:8px;color:#808088">identity sealed. reboot to apply.</div>
+        <div style="padding:6px 16px 10px"><div style="text-align:center;padding:9px;background:#e8e8ec;color:#0a0a0c;font:bold 12px 'Segoe UI',sans-serif;border-radius:4px;cursor:default">Spoof My PC</div></div>
+        <div style="padding:0 16px 8px;font-size:9px;color:#808088"><span style="color:#48484e">&#9744;</span> Restore on power down</div>
+        <div style="display:flex;justify-content:space-between;padding:7px 16px;background:#141418;border-top:1px solid #2a2a32;font-size:8px;color:#48484e"><span>LICENSE: LIFETIME</span><span>SLATE</span></div>
       </div>
     </div>
 
-    <ul class="blocks" data-rise>
-      <li><span class="d">//</span> <b>one click.</b> no scripts, no config files, no command line. press the button and wait a minute.</li>
-      <li><span class="d">//</span> <b>it stays put.</b> your new identity survives reboots, game updates and windows updates.</li>
-      <li><span class="d">//</span> <b>it's yours to undo.</b> restore your real details whenever you want, from the same window.</li>
-    </ul>
-  </section>
-
-  <section class="wrap" id="what" aria-labelledby="whatTitle">
-    <h2 class="prompt-head" id="whatTitle" data-reveal data-scramble>$ what it does</h2>
-    <p class="sub" data-reveal>Everything a game, a launcher or a website can learn about your machine, replaced with a believable one, all at once.</p>
-    <ul class="blocks" data-rise>
-      <li><span class="d">01</span> <b>new machine identity</b><br>the name, serial and system id your PC reports are swapped for a clean set that matches a real manufacturer.</li>
-      <li><span class="d">02</span> <b>new disk identity</b><br>your drive's serial and volume id change too, so storage can't be used to link you back.</li>
-      <li><span class="d">03</span> <b>new network identity</b><br>a fresh hardware address, from the same vendor as the rest of the profile, so nothing looks pasted on.</li>
-      <li><span class="d">04</span> <b>leftovers cleaned</b><br>the traces windows keeps about your old setup are cleared, so the previous identity stops showing up.</li>
-      <li><span class="d">05</span> <b>one coherent set</b><br>board, disk and network are generated together as one believable machine. Not three random strings.</li>
-      <li><span class="d">06</span> <b>undo any time</b><br>every original value is saved. restore puts your machine back exactly as it was.</li>
+    <ul class="blocks" data-rise style="columns:2;column-gap:32px">
+      <li><span class="d">[ + ]</span> <b>one click spoof.</b> no scripts, no config files, no command line.</li>
+      <li><span class="d">[ + ]</span> <b>survives reboots.</b> game updates and windows updates do not undo it.</li>
+      <li><span class="d">[ + ]</span> <b>full restore.</b> put your real identity back whenever you want.</li>
+      <li><span class="d">[ + ]</span> <b>UEFI pre-boot patcher.</b> SMBIOS tables rewritten before Windows loads.</li>
+      <li><span class="d">[ + ]</span> <b>kernel filter stack.</b> storage, registry, and NDIS filters intercept reads at runtime.</li>
+      <li><span class="d">[ + ]</span> <b>every serial changed.</b> UUID, hostname, disk serial, volume ID, MAC, machine GUID.</li>
+      <li><span class="d">[ + ]</span> <b>all anti-cheats.</b> EAC, BattlEye, Vanguard, Ricochet, ACE, VAC, Warden, Byfron.</li>
+      <li><span class="d">[ + ]</span> <b>instant key delivery.</b> key by email in under a minute.</li>
     </ul>
   </section>
 
   <section class="wrap" id="how" aria-labelledby="howTitle">
-    <h2 class="prompt-head" id="howTitle" data-reveal data-scramble>$ how it works</h2>
-    <p class="sub" data-reveal>Three steps, about five minutes. No technical knowledge needed.</p>
-    <ol class="blocks steps-plain" data-rise>
-      <li><span class="d">01</span> <b>buy a key</b><br>pick a tier and enter your email. the key arrives in under a minute. that email and key are your account. No password.</li>
-      <li><span class="d">02</span> <b>install and activate</b><br>run the installer, paste your key once. it binds to this PC and remembers it.</li>
-      <li><span class="d">03</span> <b>press spoof</b><br>one click in the app, then restart. that's it. Your new identity is live.</li>
-    </ol>
-    <div class="install" data-rise style="margin-top:24px">
-      <a href="guide.html" class="btn ghost">full install guide -&gt;</a>
+    <h2 class="prompt-head" id="howTitle" data-reveal data-scramble>$ get started</h2>
+    <p class="sub" data-reveal>Buy a key, run the installer, press spoof. Done in under five minutes.</p>
+    <div class="install" data-rise style="margin-top:16px">
+      <a href="checkout.html" class="btn">buy a key</a>
+      <a href="guide.html" class="btn ghost">install guide -&gt;</a>
     </div>
   </section>
 
@@ -191,7 +198,7 @@
       <li><b>War Thunder</b><span>EAC</span></li>
       <li><b>FiveM</b><span>custom</span></li>
     </ul>
-    <p class="note"><a href="games.html">see every supported title -&gt;</a> &nbsp;·&nbsp; <a href="status.html">live detection status -&gt;</a></p>
+    <p class="note"><a href="status.html">live detection status -&gt;</a></p>
   </section>
 
   <section class="wrap" id="pricing" aria-labelledby="priceTitle">
@@ -288,28 +295,20 @@
   <section class="wrap" id="flint" aria-labelledby="flintTitle">
     <h2 class="prompt-head" id="flintTitle" data-reveal data-scramble>$ Flint: Rust Recoil Scripts</h2>
     <p class="sub" data-reveal>Kernel-level recoil scripts for Rust. Per-weapon profiles, attachment modifiers, humanization control. Pairs with Onyx for clean HWID + zero recoil.</p>
-    <ul class="blocks" data-rise>
-      <li><span class="d">01</span> <b>kernel mouse input.</b> Flint sends mouse movement through a kernel driver. the game sees hardware-level input, not software calls.</li>
-      <li><span class="d">02</span> <b>14 weapon profiles.</b> AK, LR, M249, Thompson, MP5, Custom SMG, SAR, M39, HMLMG, Python, SAP, M92, Revolver, Prototype 17. each tuned to its fire rate and kick pattern.</li>
-      <li><span class="d">03</span> <b>humanization slider.</b> dial in how much compensation Flint applies. from full control to light assist.</li>
+    <ul class="blocks" data-rise style="columns:2;column-gap:32px">
+      <li><span class="d">[ + ]</span> <b>kernel mouse input.</b> hardware-level movement, not software calls.</li>
+      <li><span class="d">[ + ]</span> <b>14 weapon profiles.</b> AK, LR, M249, Thompson, MP5, Custom SMG, SAR, M39, HMLMG, Python, SAP, M92, Revolver, Prototype 17.</li>
+      <li><span class="d">[ + ]</span> <b>auto weapon detection.</b> detects your equipped weapon and switches profiles automatically.</li>
+      <li><span class="d">[ + ]</span> <b>attachment modifiers.</b> scope and barrel changes adjust recoil compensation in real time.</li>
+      <li><span class="d">[ + ]</span> <b>humanization slider.</b> dial in how natural the compensation looks.</li>
+      <li><span class="d">[ + ]</span> <b>stretch resolution support.</b> works on any aspect ratio.</li>
     </ul>
     <div class="install" data-rise style="margin-top:24px">
-      <a href="flint.html" class="btn">buy Flint</a>
-      <a href="flint.html" class="btn ghost" style="margin-left:8px">details -&gt;</a>
+      <a href="flint.html" class="btn">Flint details</a>
+      <span class="badge" style="margin-left:8px">in development</span>
     </div>
   </section>
 
-  <section class="wrap">
-    <div class="cta">
-      <h2>Two products, one identity</h2>
-      <p class="sub">Onyx wipes your hardware trail. Flint handles recoil. Use both.</p>
-      <div class="install" style="margin-top:16px">
-        <a href="checkout.html" class="btn">buy Onyx</a>
-        <a href="checkout.html?product=flint" class="btn">buy Flint</a>
-        <a href="products.html" class="btn ghost">all products</a>
-      </div>
-    </div>
-  </section>
 </main>
 
 <footer class="foot wrap">
@@ -321,7 +320,6 @@
     <nav class="foot-col" aria-label="Store">
       <p>store</p>
       <a href="checkout.html">buy a key</a>
-      <a href="games.html">supported games</a>
       <a href="status.html">status</a>
       <a href="changelog.html">updates</a>
     </nav>

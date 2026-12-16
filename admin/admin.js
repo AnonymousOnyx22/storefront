@@ -45,7 +45,7 @@
   var ticketBadge = $('#ticketBadge');
 
   var state = {
-    token: '', otp: '',
+    token: '',
     page: 1, q: '', selected: null, rows: [], total: 0, per: 40,
     tickets: [], tsel: null, ticketsOpen: 0,
     allRows: [], statsData: null,
@@ -67,14 +67,12 @@
       method: 'POST',
       headers: {
         'content-type': 'application/json',
-        'x-admin-token': state.token,
-        'x-admin-otp': state.otp || ''
+        'x-admin-token': state.token
       },
       body: JSON.stringify(body)
     }).then(function (r) {
       return r.json().catch(function () { return {}; }).then(function (j) {
         if (r.status === 401 || r.status === 403) {
-          if (j.error === 'bad_otp') throw new Error('2fa code rejected');
           if (j.error === 'no_admin_token') throw new Error('ADMIN_TOKEN is not set on the server');
           throw new Error('token rejected');
         }
@@ -84,8 +82,21 @@
     });
   }
 
+  var TIER_LABELS = {
+    day: '1 day', week: '7 days', month: '30 days', quarter: '90 days', life: 'permanent', once: 'one-time',
+    'flint-day': '1 day', 'flint-week': '7 days', 'flint-month': '30 days', 'flint-life': 'permanent',
+    'basalt-day': '1 day', 'basalt-week': '7 days', 'basalt-month': '30 days', 'basalt-quarter': '90 days', 'basalt-life': 'permanent'
+  };
+  var TIER_PRODUCTS = {
+    day: 'onyx', week: 'onyx', month: 'onyx', life: 'onyx', quarter: 'onyx', once: 'onyx',
+    'flint-day': 'flint', 'flint-week': 'flint', 'flint-month': 'flint', 'flint-life': 'flint',
+    'basalt-day': 'basalt', 'basalt-week': 'basalt', 'basalt-month': 'basalt', 'basalt-quarter': 'basalt', 'basalt-life': 'basalt'
+  };
   function tierLabel(t) {
-    return ({ day: '1 day', week: '7 days', month: '30 days', quarter: '90 days', life: 'permanent', once: 'one-time' })[t] || t || '-';
+    return TIER_LABELS[t] || t || '-';
+  }
+  function tierProduct(t) {
+    return TIER_PRODUCTS[t] || 'onyx';
   }
 
   function rowState(r) {
@@ -128,11 +139,10 @@
   }
 
   /* ==================== gate ==================== */
-  function unlock(token, otp) {
+  function unlock(token) {
     state.token = token;
-    state.otp = otp;
     return call('login').then(function (j) {
-      sessionStorage.setItem(KEY, JSON.stringify({ token: token, otp: otp }));
+      sessionStorage.setItem(KEY, JSON.stringify({ token: token }));
       gate.hidden = true;
       consoleBox.hidden = false;
       envEl.textContent = 'live';
@@ -151,19 +161,17 @@
     var status = $('#gateStatus');
     if (!token) { status.textContent = 'token required'; return; }
     status.textContent = 'checking...';
-    unlock(token, '').then(function () {
+    unlock(token).then(function () {
       status.textContent = '';
     }).catch(function (err) {
       status.textContent = err.message;
       state.token = '';
-      state.otp = '';
     });
   });
 
   outBtn.addEventListener('click', function () {
     sessionStorage.removeItem(KEY);
     state.token = '';
-    state.otp = '';
     state.selected = null;
     state.tsel = null;
     state.rows = [];
@@ -212,16 +220,27 @@
   /* ==================== dashboard ==================== */
   function paintDashTiers(s) {
     if (!s || !s.byTier) { dashTiers.innerHTML = '<span class="note">no data</span>'; return; }
-    var tiers = ['day', 'week', 'month', 'life'];
-    var max = Math.max.apply(null, tiers.map(function (t) { return s.byTier[t] || 0; })) || 1;
-    dashTiers.innerHTML = tiers.map(function (t) {
-      var n = s.byTier[t] || 0;
-      var pct = Math.round((n / max) * 100);
-      return '<div class="adm-tier-bar">' +
-        '<span class="label">' + t + '</span>' +
-        '<div class="bar"><div class="fill" style="width:' + pct + '%"></div></div>' +
-        '<span class="num">' + n + '</span>' +
-        '</div>';
+    var sections = [
+      { label: 'onyx', tiers: ['day', 'week', 'month', 'life'] },
+      { label: 'flint', tiers: ['flint-day', 'flint-week', 'flint-month', 'flint-life'] }
+    ];
+    var allCounts = [];
+    sections.forEach(function (sec) {
+      sec.tiers.forEach(function (t) { allCounts.push(s.byTier[t] || 0); });
+    });
+    var max = Math.max.apply(null, allCounts) || 1;
+    dashTiers.innerHTML = sections.map(function (sec) {
+      var bars = sec.tiers.map(function (t) {
+        var n = s.byTier[t] || 0;
+        var pct = Math.round((n / max) * 100);
+        var short = t.replace(sec.label + '-', '');
+        return '<div class="adm-tier-bar">' +
+          '<span class="label">' + short + '</span>' +
+          '<div class="bar"><div class="fill" style="width:' + pct + '%"></div></div>' +
+          '<span class="num">' + n + '</span>' +
+          '</div>';
+      }).join('');
+      return '<p class="note" style="margin:8px 0 4px;text-transform:uppercase;letter-spacing:.08em;font-size:10px">' + sec.label + '</p>' + bars;
     }).join('');
   }
 
@@ -273,7 +292,9 @@
 
   /* ==================== keys tab ==================== */
   function loadKeys() {
+    rowsBox.classList.add('adm-loading');
     return call('list', { q: state.q, page: state.page, per: state.per }).then(function (j) {
+      rowsBox.classList.remove('adm-loading');
       state.rows = j.rows;
       state.total = j.total;
       state.allRows = j.rows;
@@ -292,6 +313,7 @@
         if (still) paintDetail(still);
       }
     }).catch(function (err) {
+      rowsBox.classList.remove('adm-loading');
       rowsBox.innerHTML = '<div class="adm-empty">' + esc(err.message) + '</div>';
     });
   }
@@ -303,8 +325,10 @@
     }
     rowsBox.innerHTML = rows.map(function (r) {
       var st = rowState(r);
+      var prod = tierProduct(r.tier);
       return '<div class="adm-row' + (state.selected === r.email ? ' sel' : '') + '" data-email="' + esc(r.email) + '">' +
         '<span class="e" title="' + esc(r.email) + '">' + esc(r.email) + '</span>' +
+        '<span class="p">' + esc(prod) + '</span>' +
         '<span class="t">' + esc(tierLabel(r.tier)) + '</span>' +
         '<span class="x">' + (r.expires ? fmtDate(r.expires) : 'never') + '</span>' +
         '<span class="r">' + (r.resets === null ? '&infin;' : r.resets) + '</span>' +
@@ -378,6 +402,7 @@
       '<div class="bd">' +
         '<div class="kv">' +
           '<span class="k">key</span><span class="v">' + esc(r.key) + '</span>' +
+          '<span class="k">product</span><span class="v">' + esc(tierProduct(r.tier)) + '</span>' +
           '<span class="k">tier</span><span class="v">' + esc(tierLabel(r.tier)) + '</span>' +
           '<span class="k">bought</span><span class="v">' + fmtDate(r.created) + '</span>' +
           '<span class="k">started</span><span class="v">' + fmtDate(r.started) + '</span>' +
@@ -410,10 +435,18 @@
         '<div class="adm-inline">' +
           '<label>tier</label>' +
           '<select id="detailTier">' +
+            '<optgroup label="onyx">' +
             '<option value="day"' + (r.tier === 'day' ? ' selected' : '') + '>day</option>' +
             '<option value="week"' + (r.tier === 'week' ? ' selected' : '') + '>week</option>' +
             '<option value="month"' + (r.tier === 'month' ? ' selected' : '') + '>month</option>' +
             '<option value="life"' + (r.tier === 'life' ? ' selected' : '') + '>lifetime</option>' +
+            '</optgroup>' +
+            '<optgroup label="flint">' +
+            '<option value="flint-day"' + (r.tier === 'flint-day' ? ' selected' : '') + '>day</option>' +
+            '<option value="flint-week"' + (r.tier === 'flint-week' ? ' selected' : '') + '>week</option>' +
+            '<option value="flint-month"' + (r.tier === 'flint-month' ? ' selected' : '') + '>month</option>' +
+            '<option value="flint-life"' + (r.tier === 'flint-life' ? ' selected' : '') + '>lifetime</option>' +
+            '</optgroup>' +
           '</select>' +
           '<button data-a="retier">change tier</button>' +
         '</div>' +
@@ -655,11 +688,31 @@
   });
 
   /* ==================== settings actions ==================== */
+  /* issue form: filter tier dropdown by product */
+  var issueProduct = $('#issueProduct');
+  var issueTier = $('#issueTier');
+  if (issueProduct && issueTier) {
+    issueProduct.addEventListener('change', function () {
+      var p = issueProduct.value;
+      var groups = issueTier.querySelectorAll('optgroup');
+      groups.forEach(function (g) {
+        var opts = g.querySelectorAll('option');
+        var show = g.label === p;
+        opts.forEach(function (o) { o.hidden = !show; o.disabled = !show; });
+        if (show && !Array.from(opts).some(function (o) { return o.selected && !o.hidden; })) {
+          opts[0].selected = true;
+        }
+      });
+    });
+    issueProduct.dispatchEvent(new Event('change'));
+  }
+
   $('#issueBtn').addEventListener('click', function () {
     var email = $('#issueEmail').value.trim();
     var tier = $('#issueTier').value;
+    var product = issueProduct ? issueProduct.value : 'onyx';
     if (!email || !email.includes('@')) { toast('enter a valid email'); return; }
-    if (!confirm('issue free ' + tier + ' key to ' + email + '?')) return;
+    if (!confirm('issue free ' + product + ' ' + tier.replace(product + '-', '') + ' key to ' + email + '?')) return;
     call('issue', { email: email, tier: tier }).then(function (j) {
       toast('key issued' + (j.emailed ? ' and emailed' : ''));
       $('#issueEmail').value = '';
@@ -722,11 +775,28 @@
     modalEl.innerHTML = '';
   }
 
+  /* ==================== keyboard ==================== */
+  document.addEventListener('keydown', function (e) {
+    if (!state.token) return;
+    if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT') return;
+    if (e.key === 'Escape') {
+      if (!modalBg.hidden) { closeModal(); return; }
+      if (state.selected) { state.selected = null; detail.hidden = true; paintRows(state.rows); return; }
+      if (state.tsel) { state.tsel = null; tktDetail.hidden = true; return; }
+    }
+    if (e.key === 'r' && !e.ctrlKey && !e.metaKey) {
+      if (state.tab === 'keys') { loadKeys().then(function () { toast('refreshed'); }); }
+      if (state.tab === 'tickets') { loadTickets().then(function () { toast('refreshed'); }); }
+      if (state.tab === 'activity') { loadActivity(); toast('refreshed'); }
+      if (state.tab === 'dashboard') { loadKeys(); loadTickets(); loadPending(); toast('refreshed'); }
+    }
+  });
+
   /* ==================== resume ==================== */
   try {
     var saved = JSON.parse(sessionStorage.getItem(KEY) || 'null');
     if (saved && saved.token) {
-      unlock(saved.token, saved.otp || '').catch(function () {
+      unlock(saved.token).catch(function () {
         sessionStorage.removeItem(KEY);
       });
     }

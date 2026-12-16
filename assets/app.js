@@ -86,7 +86,6 @@ function scramble(el, dur = 600, set = GLYPHS) {
     mouse.tx = e.clientX; mouse.ty = e.clientY;
     if (mouse.x < -900) { mouse.x = e.clientX; mouse.y = e.clientY; }
   });
-  addEventListener('pointerdown', e => { if (!reduce && !still()) ripples.push({ x: e.clientX, y: e.clientY, t: clock }); });
   document.documentElement.addEventListener('pointerleave', () => { if (!still()) { mouse.tx = -999; mouse.ty = -999; } });
   let last = 0;
   function draw(real) {
@@ -135,7 +134,7 @@ const PAGES = {
   'index.html': '~/', 'guide.html': '~/install', 'help.html': '~/help',
   'changelog.html': '~/updates', 'login.html': '~/my-key', 'checkout.html': '~/checkout',
   'privacy.html': '~/privacy', 'terms.html': '~/terms', '404.html': '~/lost',
-  'games.html': '~/games', 'status.html': '~/status',
+  'status.html': '~/status',
 };
 const veil = document.createElement('div');
 veil.className = 'veil'; veil.setAttribute('aria-hidden', 'true');
@@ -216,9 +215,6 @@ const PAL_ITEMS = [
   { k: 'home', d: 'back to the start', go: 'index.html' },
   { k: 'products', d: 'everything we ship', go: 'products.html' },
   { k: 'basalt', d: 'Rust External with ESP and Aimbot', go: 'basalt.html' },
-  { k: 'demo', d: 'try the app at the top of the page', go: 'index.html#demo' },
-  { k: 'what it does', d: 'everything it changes', go: 'index.html#what' },
-  { k: 'games', d: 'supported games and anti-cheats', go: 'games.html' },
   { k: 'install', d: 'step by step setup guide', go: 'guide.html' },
   { k: 'help', d: 'activation, resets, refunds', go: 'help.html' },
   { k: 'pricing', d: 'tiers and what you get', go: 'index.html#pricing' },

@@ -131,8 +131,7 @@ const token = get('ADMIN_TOKEN');
 add('console', 'ADMIN_TOKEN',
   token.length >= 24 ? 'OK' : token ? 'WEAK' : 'MISSING',
   token ? (token.length >= 24 ? masked(token) : `${token.length} chars, use 32+`) : 'admin.html refuses every call');
-add('console', 'ADMIN_TOTP_SECRET', has('ADMIN_TOTP_SECRET') ? 'OK' : 'off',
-  has('ADMIN_TOTP_SECRET') ? 'second factor on' : 'optional; token-only auth is active');
+// TOTP removed: admin console uses token-only auth
 
 // ---- optional ----------------------------------------------------------
 const hooks = ['DISCORD_WEBHOOK_SALES', 'DISCORD_WEBHOOK_TICKETS'].filter(has);

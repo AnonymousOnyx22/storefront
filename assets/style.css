@@ -216,7 +216,7 @@ section{padding:clamp(48px,8vh,88px) 0}
 
 /* ================= HOME ================= */
 .hero{display:grid;gap:32px;padding-top:clamp(32px,7vh,72px);padding-bottom:clamp(24px,4vh,48px)}
-.logo{font-size:clamp(6px,2.55vw,21px);line-height:1.15;white-space:pre;font-weight:500;user-select:none;cursor:crosshair;width:max-content;max-width:100%}
+.logo{font-size:clamp(6px,2.55vw,21px);line-height:1.15;white-space:pre;font-weight:500;user-select:none;cursor:default;width:max-content;max-width:100%}
 
 /* ===== 3D ascii objects ===== */
 .obj{
@@ -664,8 +664,7 @@ html.still .nav-wrap{transform:none !important}
 .co-field input::placeholder{color:var(--dim);opacity:1}
 .co-field input:focus{border-color:var(--white)}
 .co-pay-methods{overflow:hidden;margin-top:8px;padding:6px 0 4px;border-top:1px solid var(--faint);position:relative;mask-image:linear-gradient(90deg,transparent,#000 8%,#000 92%,transparent);-webkit-mask-image:linear-gradient(90deg,transparent,#000 8%,#000 92%,transparent)}
-.co-pay-track{display:flex;gap:10px;width:max-content;animation:payScroll 20s linear infinite}
-.co-pay-track:hover{animation-play-state:paused}
+.co-pay-track{display:flex;gap:10px;width:max-content;animation:payScroll 20s linear infinite;pointer-events:none}
 .still .co-pay-track{animation:none;flex-wrap:wrap}
 @keyframes payScroll{to{transform:translateX(-50%)}}
 .co-pay-methods .pay-icon{border:1px solid rgba(255,255,255,.15);padding:4px 10px;font-size:12px;letter-spacing:.03em;transition:border-color .25s,color .25s,box-shadow .25s,text-shadow .25s;display:inline-flex;align-items:center;gap:5px}

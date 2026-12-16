@@ -44,7 +44,7 @@
       <div class="brand-menu">
         <p class="bm-head">Slate Projects</p>
         <a class="bm-item" href="index.html"><b>Onyx</b><span>HWID Spoofer</span><em class="bm-live">available</em></a>
-        <a class="bm-item" href="flint.html"><b>Flint</b><span>Rust Recoil Scripts</span><em class="bm-live">available</em></a>
+        <a class="bm-item" href="flint.html"><b>Flint</b><span>Rust Recoil Scripts</span><em class="bm-dev">in development</em></a>
 
       </div>
     </div>
@@ -86,12 +86,11 @@
         <h1 class="h1">Your aim.<br>Their recoil gone.</h1>
         <p class="subhead">Flint moves your mouse at the kernel level to cancel weapon recoil in Rust. Per-weapon profiles, attachment modifiers, humanization slider. Works with the current aim cone system.<br><span class="dim">kernel driver input &middot; 14 weapon profiles &middot; humanization control</span></p>
         <div class="badge-row">
-          <span class="badge"><span class="dot"></span>available now</span>
+          <span class="badge">in development</span>
           <span class="badge">Rust</span>
           <span class="badge">kernel mouse input</span>
         </div>
         <div class="install">
-          <a href="checkout.html?tier=flint-week" class="btn">buy a key</a>
           <a href="#weapons" class="btn ghost">see weapons</a>
         </div>
         <p class="ticker">rust recoil scripts by Slate<br>kernel input &middot; per-weapon profiles &middot; attachment aware</p>
@@ -141,66 +140,13 @@
     </ul>
   </section>
 
-  <section class="wrap" id="how" aria-labelledby="howTitle">
-    <h2 class="prompt-head" id="howTitle" data-reveal data-scramble>$ how it works</h2>
-    <p class="sub" data-reveal>Three layers. Driver, engine, overlay.</p>
-    <ul class="blocks" data-rise>
-      <li><span class="d">01</span> <b>kernel mouse driver.</b> Flint loads a signed driver that sends mouse input at the hardware level. the OS and anti-cheat see it as a real mouse device, not a software call like mouse_event or SendInput.</li>
-      <li><span class="d">02</span> <b>recoil engine.</b> when you fire, Flint reads the active weapon and attachments, looks up the recoil table, and sends the inverse mouse movement at the weapon's fire rate. the result: your crosshair stays put.</li>
-      <li><span class="d">03</span> <b>aim cone aware.</b> Rust's current recoil system uses an aim cone that widens during sustained fire. Flint compensates for the deterministic vertical component while the random cone spread handles itself.</li>
-    </ul>
-  </section>
-
   <section class="wrap" id="pricing" aria-labelledby="flintPriceTitle">
     <h2 class="prompt-head" id="flintPriceTitle" data-reveal data-scramble>$ pricing</h2>
-    <div class="tiers" data-rise>
-      <ul class="tier">
-        <li class="tier-name">1 day</li>
-        <li class="tier-price">$6.99</li>
-        <li>1 PC</li>
-        <li>all weapons</li>
-        <li>all updates</li>
-        <li>instant email</li>
-        <li class="tier-buy"><a class="btn ghost" href="checkout.html?tier=flint-day">buy 1 day</a></li>
-      </ul>
-      <ul class="tier featured">
-        <li class="tier-name">7 days <span class="dim">// most popular</span></li>
-        <li class="tier-price">$14.99</li>
-        <li>1 PC</li>
-        <li>all weapons</li>
-        <li>all updates</li>
-        <li>instant email</li>
-        <li class="tier-buy"><a class="btn" href="checkout.html?tier=flint-week">buy 7 days</a></li>
-      </ul>
-      <ul class="tier">
-        <li class="tier-name">30 days</li>
-        <li class="tier-price">$29.99</li>
-        <li>1 PC</li>
-        <li>all weapons</li>
-        <li>all updates</li>
-        <li>instant email</li>
-        <li class="tier-buy"><a class="btn ghost" href="checkout.html?tier=flint-month">buy 30 days</a></li>
-      </ul>
-      <ul class="tier">
-        <li class="tier-name">90 days</li>
-        <li class="tier-price">$49.99</li>
-        <li>1 PC</li>
-        <li>all weapons</li>
-        <li>all updates</li>
-        <li>instant email</li>
-        <li class="tier-buy"><a class="btn ghost" href="checkout.html?tier=flint-quarter">buy 90 days</a></li>
-      </ul>
-      <ul class="tier tier-perm">
-        <li class="tier-name">permanent <span class="dim">// best value</span></li>
-        <li class="tier-price">$99.99</li>
-        <li>1 PC</li>
-        <li>all weapons</li>
-        <li>lifetime updates</li>
-        <li>instant email</li>
-        <li class="tier-buy"><a class="btn ghost" href="checkout.html?tier=flint-life">buy permanent</a></li>
-      </ul>
+    <p class="sub" data-reveal>Flint is in development. Pricing and availability will be announced here and in the Discord.</p>
+    <div class="install" data-rise style="margin-top:16px">
+      <a href="https://discord.gg/GGMAPD3dv" target="_blank" rel="noopener" class="btn ghost">join the Discord</a>
+      <a href="products.html" class="btn ghost">all products &rarr;</a>
     </div>
-    <p class="note" data-rise style="margin-top:16px">Every tier includes all 14 weapons and all attachment modifiers. <a href="https://discord.gg/GGMAPD3dv" target="_blank" rel="noopener">Join the Discord</a> for support. <a href="products.html">all products &rarr;</a></p>
   </section>
 
   <section class="wrap" id="faq" aria-labelledby="faqTitle">
@@ -255,10 +201,10 @@
 
   <section class="wrap" style="padding-bottom:64px">
     <div class="cta" data-rise>
-      <h2>Pair Flint with Onyx</h2>
-      <p class="sub">Clean your hardware identity before you play. Onyx changes every serial on your machine so bans do not follow you. Flint handles recoil, Onyx handles your HWID.</p>
+      <h2>Flint is in development</h2>
+      <p class="sub">Kernel recoil scripts for Rust. Per-weapon profiles, attachment modifiers, humanization control. Join the Discord for updates.</p>
       <div style="margin-top:16px">
-        <a class="btn" href="checkout.html?tier=flint-week">buy Flint</a>
+        <a class="btn" href="https://discord.gg/useslate">join Discord</a>
         <a class="btn ghost" href="index.html">get Onyx</a>
       </div>
     </div>
@@ -275,7 +221,6 @@
       <p>store</p>
       <a href="products.html">products</a>
       <a href="checkout.html">buy a key</a>
-      <a href="games.html">supported games</a>
       <a href="status.html">status</a>
     </nav>
     <nav class="foot-col" aria-label="Support">

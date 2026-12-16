@@ -1,6 +1,5 @@
 // POST /admin  { action, ... }
-// the seller dashboard. every call needs the x-admin-token header. if
-// ADMIN_TOTP_SECRET is set, a 6-digit code in x-admin-otp is also required.
+// the seller dashboard. every call needs the x-admin-token header.
 //
 // actions: login stats list get revoke unrevoke reset unbind setresets
 //          extend retier resend note export release confirm pending
@@ -10,7 +9,7 @@
 import {
   TIERS, json, readBody, normEmail, getOrder, saveOrder, issueKey,
   sendKeyEmail, expiresAt, isRevoked, touch, listOrders, searchOrders,
-  adminRow, adminTokenOk, totpOk, toCsv, limited, refOf, store,
+  adminRow, adminTokenOk, toCsv, limited, refOf, store,
   notifyRelease, takePending, markFulfilled, notify, siteUrl,
 } from '../lib/core.mjs';
 
@@ -39,9 +38,6 @@ function auth(event) {
   const h = event.headers || {};
   if (!process.env.ADMIN_TOKEN) return 'no_admin_token';
   if (!adminTokenOk(h)) return 'bad_token';
-  if (process.env.ADMIN_TOTP_SECRET) {
-    if (!totpOk(process.env.ADMIN_TOTP_SECRET, h['x-admin-otp'] || h['X-Admin-Otp'])) return 'bad_otp';
-  }
   return null;
 }
 
@@ -89,7 +85,7 @@ const handle = async event => {
   if (await limited(`admin:${ip}`, 300)) return json(429, { error: 'rate_limited' });
 
   const bad = auth(event);
-  if (bad) return json(bad === 'bad_otp' ? 401 : 403, { error: bad });
+  if (bad) return json(403, { error: bad });
 
   const body = readBody(event);
   const action = String(body.action || '');

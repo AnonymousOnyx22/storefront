@@ -16,7 +16,7 @@
 <body>
 
 <header class="adm-bar">
-  <a href="/admin" class="brand"><span class="d">Slate/</span>Slate<span class="cur">_</span></a>
+  <a href="/admin" class="brand">Slate<span class="cur">_</span></a>
   <span class="adm-where">~/admin</span>
   <span class="adm-spacer"></span>
   <span class="badge" id="admEnv">locked</span>
@@ -99,7 +99,7 @@
       <div class="adm-grid">
         <div class="adm-list">
           <div class="adm-head" id="admHead">
-            <span>email</span><span>tier</span><span>expires</span><span>resets</span><span>machine</span><span>state</span>
+            <span>email</span><span>product</span><span>tier</span><span>expires</span><span>resets</span><span>machine</span><span>state</span>
           </div>
           <div id="admRows"></div>
         </div>
@@ -147,12 +147,27 @@
               <input id="issueEmail" type="email" placeholder="customer@example.com" autocomplete="off">
             </div>
             <div class="adm-form-row">
+              <label for="issueProduct">product</label>
+              <select id="issueProduct">
+                <option value="onyx" selected>onyx</option>
+                <option value="flint">flint</option>
+              </select>
+            </div>
+            <div class="adm-form-row">
               <label for="issueTier">tier</label>
               <select id="issueTier">
-                <option value="day">day</option>
-                <option value="week">week</option>
-                <option value="month" selected>month</option>
-                <option value="life">lifetime</option>
+                <optgroup label="onyx" id="issueOnyxGroup">
+                  <option value="day">day</option>
+                  <option value="week">week</option>
+                  <option value="month" selected>month</option>
+                  <option value="life">lifetime</option>
+                </optgroup>
+                <optgroup label="flint" id="issueFlintGroup">
+                  <option value="flint-day">day</option>
+                  <option value="flint-week">week</option>
+                  <option value="flint-month">month</option>
+                  <option value="flint-life">lifetime</option>
+                </optgroup>
               </select>
             </div>
             <button type="button" id="issueBtn" class="btn">issue key</button>
@@ -196,12 +211,16 @@
           <div class="adm-card-hd">tier definitions</div>
           <div class="adm-card-bd" id="tierDefs">
             <table class="adm-tier-table">
-              <thead><tr><th>tier</th><th>price</th><th>days</th><th>resets</th></tr></thead>
+              <thead><tr><th>product</th><th>tier</th><th>price</th><th>days</th><th>resets</th></tr></thead>
               <tbody>
-                <tr><td>day</td><td>$6.99</td><td>1</td><td>unlimited</td></tr>
-                <tr><td>week</td><td>$14.99</td><td>7</td><td>unlimited</td></tr>
-                <tr><td>month</td><td>$29.99</td><td>30</td><td>unlimited</td></tr>
-                <tr><td>lifetime</td><td>$99.99</td><td>-</td><td>unlimited</td></tr>
+                <tr><td>onyx</td><td>day</td><td>$6.99</td><td>1</td><td>unlimited</td></tr>
+                <tr><td>onyx</td><td>week</td><td>$14.99</td><td>7</td><td>unlimited</td></tr>
+                <tr><td>onyx</td><td>month</td><td>$29.99</td><td>30</td><td>unlimited</td></tr>
+                <tr><td>onyx</td><td>lifetime</td><td>$99.99</td><td>-</td><td>unlimited</td></tr>
+                <tr><td>flint</td><td>day</td><td>$6.99</td><td>1</td><td>unlimited</td></tr>
+                <tr><td>flint</td><td>week</td><td>$14.99</td><td>7</td><td>unlimited</td></tr>
+                <tr><td>flint</td><td>month</td><td>$29.99</td><td>30</td><td>unlimited</td></tr>
+                <tr><td>flint</td><td>lifetime</td><td>$99.99</td><td>-</td><td>unlimited</td></tr>
               </tbody>
             </table>
             <p class="note" style="margin-top:8px">Tier prices are set in core.mjs TIERS. Edit and redeploy to change.</p>

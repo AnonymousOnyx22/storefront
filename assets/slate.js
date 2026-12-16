@@ -22,7 +22,6 @@ const TIERS = {
   'flint-day':      { label: '1 day',     price: 6.99,  days: 1,    resets: Infinity, product: 'flint' },
   'flint-week':     { label: '7 days',    price: 14.99, days: 7,    resets: Infinity, product: 'flint' },
   'flint-month':    { label: '30 days',   price: 29.99, days: 30,   resets: Infinity, product: 'flint' },
-  'flint-quarter':  { label: '90 days',   price: 49.99, days: 90,   resets: Infinity, product: 'flint' },
   'flint-life':     { label: 'permanent', price: 99.99, days: null, resets: Infinity, product: 'flint' },
 };
 const DAY = 864e5;
@@ -101,10 +100,12 @@ function say(box, html) { box.insertAdjacentHTML('beforeend', `<div>${html}</div
   let product = 'onyx';
   let tier = params.get('tier');
   if (tier && tier.startsWith('flint-')) product = 'flint';
-  if (!TIERS[tier]) tier = product === 'flint' ? 'flint-month' : 'month';
+  if (params.get('product') === 'flint') product = 'flint';
+  if (product === 'flint') { location.href = 'flint.html'; return; }
+  if (!TIERS[tier]) tier = 'month';
 
   const SLATE_TIERS = ['day', 'week', 'month', 'life'];
-  const FLINT_TIERS = ['flint-day', 'flint-week', 'flint-month', 'flint-quarter', 'flint-life'];
+  const FLINT_TIERS = ['flint-day', 'flint-week', 'flint-month', 'flint-life'];
 
   const HINT = {
     day:     'one day, unlimited spoofs. good for a single session or a test.',
@@ -114,7 +115,6 @@ function say(box, html) { box.insertAdjacentHTML('beforeend', `<div>${html}</div
     'flint-day':      'one day of Flint. good to try it out.',
     'flint-week':     'the 30 day key works out to $1.00 a day.',
     'flint-month':    'permanent is $99.99 once and never expires.',
-    'flint-quarter':  '90 days at $49.99. good value for a full wipe cycle.',
     'flint-life':     'nothing to renew, ever.',
   };
   const hint = $('#tierHint');

@@ -23,10 +23,6 @@
   to = "/checkout.html"
   status = 200
 
-[[redirects]]
-  from = "/games"
-  to = "/games.html"
-  status = 200
 
 [[redirects]]
   from = "/status"
@@ -50,8 +46,8 @@
 
 [[redirects]]
   from = "/pricing"
-  to = "/pricing.html"
-  status = 200
+  to = "/index.html#pricing"
+  status = 302
 
 [[redirects]]
   from = "/updates"
@@ -80,8 +76,8 @@
 
 [[redirects]]
   from = "/basalt"
-  to = "/basalt.html"
-  status = 200
+  to = "/products.html"
+  status = 302
 
 [[redirects]]
   from = "/docs"

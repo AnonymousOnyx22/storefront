@@ -18,7 +18,6 @@ export const TIERS = {
   'flint-day':     { label: '1 day',     price: 6.99,  days: 1,    resets: Infinity, product: 'flint' },
   'flint-week':    { label: '7 days',    price: 14.99, days: 7,    resets: Infinity, product: 'flint' },
   'flint-month':   { label: '30 days',   price: 29.99, days: 30,   resets: Infinity, product: 'flint' },
-  'flint-quarter': { label: '90 days',   price: 49.99, days: 90,   resets: Infinity, product: 'flint' },
   'flint-life':    { label: 'permanent', price: 99.99, days: null, resets: Infinity, product: 'flint' },
   // retired: kept only so old records and admin history still resolve.
   'basalt-day':     { label: '1 day',     price: 9.99,  days: 1,    resets: Infinity, retired: true, product: 'basalt' },
@@ -358,7 +357,7 @@ export function adminRow(acct) {
   };
 }
 
-/* ---------- admin auth: bearer token + totp ---------- */
+/* ---------- admin auth: bearer token ---------- */
 export function safeEq(a, b) {
   const key = randomBytes(32);
   const x = createHmac('sha256', key).update(String(a)).digest();
@@ -371,41 +370,6 @@ export function adminTokenOk(headers = {}) {
   if (!want) return false;
   const got = headers['x-admin-token'] || headers['X-Admin-Token'] || '';
   return got.length > 0 && safeEq(got, want);
-}
-
-const B32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
-function b32decode(s) {
-  let bits = 0, val = 0;
-  const out = [];
-  for (const ch of String(s).toUpperCase().replace(/=+$/, '')) {
-    const i = B32.indexOf(ch);
-    if (i < 0) continue;
-    val = (val << 5) | i;
-    bits += 5;
-    if (bits >= 8) { out.push((val >>> (bits - 8)) & 255); bits -= 8; }
-  }
-  return Buffer.from(out);
-}
-
-/* rfc 6238 totp, 6 digits, 30s step. accepts one step of drift either way */
-export function totpNow(secret, at = Date.now()) {
-  const key = b32decode(secret);
-  const step = Math.floor(at / 30000);
-  const buf = Buffer.alloc(8);
-  buf.writeUInt32BE(Math.floor(step / 2 ** 32), 0);
-  buf.writeUInt32BE(step >>> 0, 4);
-  const mac = createHmac('sha1', key).update(buf).digest();
-  const off = mac[mac.length - 1] & 15;
-  const n = (mac.readUInt32BE(off) & 0x7fffffff) % 1e6;
-  return String(n).padStart(6, '0');
-}
-
-export function totpOk(secret, code) {
-  if (!secret) return true;
-  const c = String(code || '').replace(/\D/g, '');
-  if (c.length !== 6) return false;
-  const now = Date.now();
-  return [-30000, 0, 30000].some(d => safeEq(totpNow(secret, now + d), c));
 }
 
 /* a stable, non-reversible id for a support ticket reference */

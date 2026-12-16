@@ -92,11 +92,11 @@ async function handlePurchaseButton(interaction) {
 
   const tierOptions = Object.entries(TIERS)
     .filter(([, t]) => !t.retired)
-    .map(([k, t]) => ({
-      label: `${t.label} - $${t.price}`,
-      value: k,
-      description: `$${t.price} USD, unlimited spoofs`,
-    }));
+    .map(([k, t]) => {
+      const prod = (t.product || 'onyx')[0].toUpperCase() + (t.product || 'onyx').slice(1);
+      const desc = t.product === 'flint' ? `$${t.price} USD, recoil scripts` : `$${t.price} USD, unlimited spoofs`;
+      return { label: `${prod} ${t.label} - $${t.price}`, value: k, description: desc };
+    });
 
   await sendMessage(ch.id, {
     content: `<@${user.id}>`,
