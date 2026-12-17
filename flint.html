@@ -84,17 +84,17 @@
 ██║     ███████╗██║██║ ╚████║   ██║
 ╚═╝     ╚══════╝╚═╝╚═╝  ╚═══╝   ╚═╝</pre>
 
-    <div class="hero-row" style="display:flex;gap:40px;align-items:flex-start;flex-wrap:wrap">
+    <div class="hero-row" style="display:flex;gap:60px;align-items:flex-start;flex-wrap:wrap">
       <div data-rise>
         <h1 class="h1">Your aim.<br>Their recoil gone.</h1>
-        <p class="subhead">Flint moves your mouse at the kernel level to cancel weapon recoil in Rust. Per-weapon profiles, attachment modifiers, humanization slider. Works with the current aim cone system.<br><span class="dim">kernel driver input &middot; 14 weapon profiles &middot; humanization control</span></p>
+        <p class="subhead">Flint moves your mouse at the kernel level to cancel weapon recoil in Rust. Per-weapon profiles, humanization slider. Works with the current aim cone system.<br><span class="dim">kernel driver input &middot; 14 weapon profiles &middot; humanization control</span></p>
         <div class="badge-row">
           <span class="badge">in development</span>
           <span class="badge">Rust</span>
           <span class="badge">kernel mouse input</span>
         </div>
         <div class="install">
-          <a href="#weapons" class="btn ghost">see weapons</a>
+          <a href="#pricing" class="btn ghost">pricing</a>
         </div>
         <p class="ticker">rust recoil scripts by Slate<br>kernel input &middot; per-weapon profiles &middot; attachment aware</p>
       </div>
@@ -171,46 +171,13 @@
       </div>
     </div>
 
-    <ul class="blocks" data-rise>
-      <li><span class="d">//</span> <b>kernel mouse input.</b> Flint sends mouse movement through a kernel driver. the game and anti-cheat see hardware-level input, not software calls.</li>
-      <li><span class="d">//</span> <b>per-weapon profiles.</b> each weapon has its own recoil curve tuned to its fire rate and kick pattern. switch weapons, Flint switches profiles.</li>
-      <li><span class="d">//</span> <b>attachment aware.</b> muzzle brake, compensator, burst module. Flint adjusts the compensation curve based on what you have equipped.</li>
-      <li><span class="d">//</span> <b>humanization slider.</b> dial in how much compensation Flint applies. from full control to light assist. per-shot jitter and timing variance built in.</li>
-    </ul>
-  </section>
-
-  <section class="wrap" id="weapons" aria-labelledby="weapTitle">
-    <h2 class="prompt-head" id="weapTitle" data-reveal data-scramble>$ weapon profiles</h2>
-    <p class="sub" data-reveal>Every weapon has its own recoil table. These are the profiles Flint ships with at launch.</p>
-    <ul class="specs" data-rise>
-      <li><span class="k">Assault Rifle</span><span class="v">450 RPM &middot; 50 dmg &middot; hardest recoil in Rust &middot; highest priority profile</span></li>
-      <li><span class="k">LR-300</span><span class="v">500 RPM &middot; 40 dmg &middot; moderate vertical pull &middot; tighter than AK</span></li>
-      <li><span class="k">M249</span><span class="v">500 RPM &middot; 65 dmg &middot; sustained fire LMG &middot; heavy vertical climb</span></li>
-      <li><span class="k">Thompson</span><span class="v">462 RPM &middot; 37.5 dmg &middot; low recoil baseline &middot; short range</span></li>
-      <li><span class="k">MP5A4</span><span class="v">600 RPM &middot; 37.5 dmg &middot; fast fire SMG &middot; moderate kick</span></li>
-      <li><span class="k">Custom SMG</span><span class="v">600 RPM &middot; 30 dmg &middot; cheap craft SMG &middot; erratic pattern</span></li>
-      <li><span class="k">Semi-Auto Rifle</span><span class="v">343 RPM &middot; 40 dmg &middot; tap fire, vertical snap compensation</span></li>
-      <li><span class="k">M39</span><span class="v">300 RPM &middot; 50 dmg &middot; DMR &middot; sharp single-shot kick</span></li>
-      <li><span class="k">HMLMG</span><span class="v">500 RPM &middot; 33 dmg &middot; belt-fed &middot; sustained spray profile</span></li>
-      <li><span class="k">Python Revolver</span><span class="v">400 RPM &middot; 55 dmg &middot; heavy kick per shot &middot; tap fire</span></li>
-      <li><span class="k">SAP Pistol</span><span class="v">600 RPM &middot; 40 dmg &middot; fast semi-auto &middot; light vertical</span></li>
-      <li><span class="k">M92 Pistol</span><span class="v">600 RPM &middot; 33 dmg &middot; cheap sidearm &middot; moderate snap</span></li>
-      <li><span class="k">Revolver</span><span class="v">343 RPM &middot; 35 dmg &middot; early game &middot; sharp kick</span></li>
-      <li><span class="k">Prototype 17</span><span class="v">600 RPM &middot; 30 dmg &middot; burst pistol &middot; controlled pattern</span></li>
-    </ul>
-  </section>
-
-  <section class="wrap" id="attachments" aria-labelledby="attTitle">
-    <h2 class="prompt-head" id="attTitle" data-reveal data-scramble>$ attachment modifiers</h2>
-    <p class="sub" data-reveal>Flint adjusts compensation when you change attachments. These are the modifiers applied on top of the base profile.</p>
-    <ul class="specs" data-rise>
-      <li><span class="k">Muzzle Brake</span><span class="v">recoil x0.5 &middot; Flint halves its compensation to match</span></li>
-      <li><span class="k">Muzzle Boost</span><span class="v">recoil x0.7 &middot; faster fire rate, scaled compensation</span></li>
-      <li><span class="k">Silencer</span><span class="v">recoil x0.8 &middot; quieter shots, adjusted profile</span></li>
-      <li><span class="k">Holosight</span><span class="v">1x optic &middot; no recoil change</span></li>
-      <li><span class="k">Simple Handmade</span><span class="v">1x optic &middot; no recoil change</span></li>
-      <li><span class="k">8x Scope</span><span class="v">recoil x1.5 &middot; zoomed sensitivity scaling</span></li>
-      <li><span class="k">16x Scope</span><span class="v">recoil x1.8 &middot; long range, heavy scaling</span></li>
+    <ul class="blocks" data-rise style="columns:2;column-gap:32px">
+      <li><span class="d">[ + ]</span> <b>kernel mouse input.</b> hardware-level mouse movement through a kernel driver. invisible to anti-cheat.</li>
+      <li><span class="d">[ + ]</span> <b>14 weapon profiles.</b> each weapon tuned to its fire rate and kick pattern. switch weapons, Flint switches profiles.</li>
+      <li><span class="d">[ + ]</span> <b>scope and barrel aware.</b> select your attachments and Flint adjusts the compensation curve.</li>
+      <li><span class="d">[ + ]</span> <b>humanization slider.</b> from full control to light assist. per-shot jitter and timing variance built in.</li>
+      <li><span class="d">[ + ]</span> <b>fire mode selector.</b> full auto, burst, or semi. each mode uses the right compensation timing.</li>
+      <li><span class="d">[ + ]</span> <b>per-weapon keybinds.</b> bind any key to swap weapon profiles instantly mid-game.</li>
     </ul>
   </section>
 
