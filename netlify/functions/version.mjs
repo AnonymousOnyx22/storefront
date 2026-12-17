@@ -22,12 +22,12 @@ const handle = async event => {
     return json(400, { error: 'unknown_product' });
   }
 
-  // check blob store for a pushed version override (admin can bump without redeploy)
+  // check blob store for a pushed version (admin set-manifest writes to manifest:{product})
   let info = PRODUCTS[product];
   try {
-    const override = await store().get(`version:${product}`, { type: 'json' });
-    if (override && override.version) {
-      info = { ...info, ...override };
+    const manifest = await store().get(`manifest:${product}`, { type: 'json' });
+    if (manifest && manifest.version) {
+      info = { ...info, version: manifest.version, download: manifest.url || '', notes: manifest.notes || '' };
     }
   } catch {
     // fall back to hardcoded
