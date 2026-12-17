@@ -40,16 +40,13 @@
 
 <header class="nav-wrap">
   <nav class="nav wrap" aria-label="Main">
-    <div class="nav-brands">
-      <div class="brand-wrap">
-        <a href="index.html" class="brand"><span class="d">Slate/</span>Onyx<span class="cur">_</span></a>
-        <div class="brand-menu">
-          <p class="bm-head">Slate Projects</p>
-          <a class="bm-item" href="index.html"><b>Onyx</b><span>HWID Spoofer</span><em class="bm-live">available</em></a>
-          <a class="bm-item" href="flint.html"><b>Flint</b><span>Rust Recoil Scripts</span><em class="bm-dev">in development</em></a>
-        </div>
+    <div class="brand-wrap">
+      <a href="flint.html" class="brand"><span class="d">Slate/</span>Flint<span class="cur">_</span></a>
+      <div class="brand-menu">
+        <p class="bm-head">Slate Projects</p>
+        <a class="bm-item" href="index.html"><b>Onyx</b><span>HWID Spoofer</span><em class="bm-live">available</em></a>
+        <a class="bm-item" href="flint.html"><b>Flint</b><span>Rust Recoil Scripts</span><em class="bm-dev">in development</em></a>
       </div>
-      <a href="flint.html" class="brand brand-alt"><span class="d">Slate/</span>Flint<span class="cur">_</span></a>
     </div>
     <ul class="links dots">
       <li><a href="index.html">~/</a></li>
@@ -101,29 +98,76 @@
         </div>
         <p class="ticker">rust recoil scripts by Slate<br>kernel input &middot; per-weapon profiles &middot; attachment aware</p>
       </div>
-      <div class="flint-mock" data-rise aria-label="Flint application preview" style="flex:0 0 340px;max-width:380px;font-family:Consolas,'Courier New',monospace;border:1px solid #2a2a32;border-radius:6px;overflow:hidden;background:#0a0a0c;font-size:12px;box-shadow:0 8px 32px rgba(0,0,0,.5)">
-        <div style="display:flex;justify-content:space-between;align-items:center;padding:10px 16px;background:#141418;border-bottom:1px solid #2a2a32">
-          <div><span style="font:bold 13px 'Segoe UI',sans-serif;color:#fff;letter-spacing:4px">F L I N T</span> <span style="font-size:8px;color:#48484e;margin-left:6px">v1.0.0</span></div>
-          <div><span style="font-size:8px;color:#48484e">STATUS:</span> <span style="font-size:9px;font-weight:bold;color:#f59e0b;margin-left:4px">ACTIVE</span> <span style="color:#f59e0b;font-size:7px;margin-left:4px">&#11044;</span></div>
+      <div class="flint-mock" data-rise aria-label="Flint application preview" style="flex:0 0 420px;max-width:460px;font-family:'Segoe UI',system-ui,sans-serif;border:1px solid #2a2a32;border-radius:8px;overflow:hidden;background:#000;font-size:13px;box-shadow:0 12px 48px rgba(0,0,0,.6)">
+        <!-- title bar -->
+        <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 14px;background:#000;border-bottom:1px solid #1a1a1e">
+          <div><span style="font:bold 10px 'Segoe UI',sans-serif;color:#fff;letter-spacing:3px">FLINT</span> <span style="font-size:8px;color:#48484e;margin-left:6px">by SLATE</span></div>
+          <div style="display:flex;gap:6px"><span style="color:#48484e;font-size:11px">&#8211;</span> <span style="color:#48484e;font-size:11px">&#10005;</span></div>
         </div>
-        <div style="margin:10px 16px;padding:10px 14px;background:#141418;border:1px solid #2a2a32;border-radius:4px">
-          <div style="display:flex;justify-content:space-between;margin-bottom:6px"><span style="font-size:8px;font-weight:bold;color:#808088;letter-spacing:1px">WEAPON PROFILE</span><span style="font-size:7px;color:#48484e">LOADED</span></div>
-          <div style="border-top:1px solid #2a2a32;padding-top:6px">
-            <div style="display:flex;padding:2px 0"><span style="color:#48484e;width:110px;flex-shrink:0">WEAPON</span><span style="color:#f59e0b">Assault Rifle</span></div>
-            <div style="display:flex;padding:2px 0"><span style="color:#48484e;width:110px;flex-shrink:0">FIRE RATE</span><span style="color:#f59e0b">450 RPM</span></div>
-            <div style="display:flex;padding:2px 0"><span style="color:#48484e;width:110px;flex-shrink:0">MUZZLE</span><span style="color:#f59e0b">muzzle brake</span></div>
-            <div style="display:flex;padding:2px 0"><span style="color:#48484e;width:110px;flex-shrink:0">BARREL</span><span style="color:#f59e0b">none</span></div>
-            <div style="display:flex;padding:2px 0"><span style="color:#48484e;width:110px;flex-shrink:0">SCOPE</span><span style="color:#f59e0b">holo sight</span></div>
+        <div style="display:flex">
+          <!-- sidebar -->
+          <div style="width:38px;background:#000;border-right:1px solid #1a1a1e;padding:10px 0;display:flex;flex-direction:column;align-items:center;gap:14px">
+            <span style="font-size:14px;color:#f59e0b" title="weapons">&#9876;</span>
+            <span style="font-size:14px;color:#48484e" title="keybinds">&#9000;</span>
+            <span style="font-size:14px;color:#48484e" title="settings">&#9881;</span>
+          </div>
+          <!-- main content -->
+          <div style="flex:1;background:#0c0c0e;padding:14px 16px">
+            <!-- weapon dropdown -->
+            <div style="font-size:8px;font-weight:600;color:#48484e;letter-spacing:1.5px;margin-bottom:6px">WEAPON</div>
+            <div style="background:#141418;border:1px solid #2a2a32;border-radius:6px;padding:10px 12px;margin-bottom:12px;display:flex;justify-content:space-between;align-items:center;cursor:default">
+              <span style="color:#fff;font-size:12px;font-weight:600">Assault Rifle</span>
+              <span style="color:#48484e;font-size:9px">&#9662;</span>
+            </div>
+            <div style="font-size:8px;color:#48484e;margin:-8px 0 12px 2px">Heavy vertical kick, best with muzzle brake</div>
+            <!-- scope + barrel row -->
+            <div style="display:flex;gap:10px;margin-bottom:12px">
+              <div style="flex:1">
+                <div style="font-size:8px;font-weight:600;color:#48484e;letter-spacing:1.5px;margin-bottom:5px">SCOPE</div>
+                <div style="background:#141418;border:1px solid #2a2a32;border-radius:6px;padding:9px 10px;display:flex;justify-content:space-between;align-items:center">
+                  <span style="color:#fff;font-size:11px">Holo Sight</span>
+                  <span style="color:#48484e;font-size:9px">&#9662;</span>
+                </div>
+              </div>
+              <div style="flex:1">
+                <div style="font-size:8px;font-weight:600;color:#48484e;letter-spacing:1.5px;margin-bottom:5px">BARREL</div>
+                <div style="background:#141418;border:1px solid #2a2a32;border-radius:6px;padding:9px 10px;display:flex;justify-content:space-between;align-items:center">
+                  <span style="color:#fff;font-size:11px">Muzzle Brake</span>
+                  <span style="color:#48484e;font-size:9px">&#9662;</span>
+                </div>
+              </div>
+            </div>
+            <!-- divider -->
+            <div style="height:1px;background:#1a1a1e;margin:4px 0 14px"></div>
+            <!-- humanization card -->
+            <div style="background:#141418;border:1px solid #2a2a32;border-radius:6px;padding:12px;margin-bottom:12px">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+                <span style="font-size:8px;font-weight:600;color:#48484e;letter-spacing:1.5px">HUMANIZATION</span>
+                <span style="font-size:14px;font-weight:bold;color:#fff">72%</span>
+              </div>
+              <div style="height:4px;background:#1e1e24;border-radius:2px;overflow:hidden;margin-bottom:8px"><div style="width:72%;height:100%;background:linear-gradient(90deg,#f59e0b,#fbbf24);border-radius:2px"></div></div>
+              <div style="display:flex;gap:6px">
+                <span style="flex:1;text-align:center;padding:5px 0;font-size:9px;color:#48484e;background:#0c0c0e;border-radius:4px;border:1px solid #2a2a32">0%</span>
+                <span style="flex:1;text-align:center;padding:5px 0;font-size:9px;color:#48484e;background:#0c0c0e;border-radius:4px;border:1px solid #2a2a32">50%</span>
+                <span style="flex:1;text-align:center;padding:5px 0;font-size:9px;color:#f59e0b;background:#1a1708;border-radius:4px;border:1px solid #f59e0b">100%</span>
+              </div>
+            </div>
+            <!-- fire mode -->
+            <div style="background:#141418;border:1px solid #2a2a32;border-radius:6px;padding:12px">
+              <div style="font-size:8px;font-weight:600;color:#48484e;letter-spacing:1.5px;margin-bottom:8px">FIRE MODE</div>
+              <div style="display:flex;gap:6px">
+                <span style="flex:1;text-align:center;padding:5px 0;font-size:9px;color:#f59e0b;background:#1a1708;border-radius:4px;border:1px solid #f59e0b">full auto</span>
+                <span style="flex:1;text-align:center;padding:5px 0;font-size:9px;color:#48484e;background:#0c0c0e;border-radius:4px;border:1px solid #2a2a32">burst</span>
+                <span style="flex:1;text-align:center;padding:5px 0;font-size:9px;color:#48484e;background:#0c0c0e;border-radius:4px;border:1px solid #2a2a32">semi</span>
+              </div>
+            </div>
           </div>
         </div>
-        <div style="margin:8px 16px;padding:10px 14px;background:#141418;border:1px solid #2a2a32;border-radius:4px">
-          <div style="display:flex;justify-content:space-between;margin-bottom:6px"><span style="font-size:8px;font-weight:bold;color:#808088;letter-spacing:1px">HUMANIZATION</span><span style="font-size:7px;color:#48484e">72%</span></div>
-          <div style="height:3px;background:#1e1e24;border-radius:2px;overflow:hidden"><div style="width:72%;height:100%;background:linear-gradient(90deg,#f59e0b,#fbbf24);border-radius:2px"></div></div>
-          <div style="display:flex;justify-content:space-between;margin-top:5px;font-size:8px;color:#48484e"><span>precise</span><span>natural</span></div>
+        <!-- footer status bar -->
+        <div style="display:flex;justify-content:space-between;align-items:center;padding:6px 14px;background:#000;border-top:1px solid #1a1a1e;font-size:9px">
+          <span style="color:#f59e0b;font-weight:600">ACTIVE</span>
+          <span style="color:#808088">Assault Rifle &middot; muzzle brake &middot; holo</span>
         </div>
-        <div style="margin:0 16px;height:3px;background:#1e1e24;border-radius:2px;overflow:hidden"><div style="width:100%;height:100%;background:linear-gradient(90deg,#f59e0b,#fbbf24);border-radius:2px"></div></div>
-        <div style="text-align:center;padding:4px;font-size:8px;color:#808088">profile loaded. hold mouse1 to compensate.</div>
-        <div style="display:flex;justify-content:space-between;padding:7px 16px;background:#141418;border-top:1px solid #2a2a32;font-size:8px;color:#48484e"><span>LICENSE: LIFETIME</span><span>SLATE</span></div>
       </div>
     </div>
 
