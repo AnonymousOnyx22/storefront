@@ -1034,6 +1034,18 @@ a.prod-card:hover{border-color:var(--white);background:rgba(255,255,255,.02)}
 .ok{color:var(--ok)}
 .warn{color:#E8A838}
 
+/* ================= BRACKET TAG ANIMATION ================= */
+.bracket-tag{animation:bracketPulse 2.8s ease-in-out infinite;display:inline-block}
+@keyframes bracketPulse{0%,100%{opacity:.55;text-shadow:none}50%{opacity:1;text-shadow:0 0 12px rgba(255,255,255,.25),0 0 24px rgba(255,255,255,.1)}}
+
+/* ================= FLINT RAINBOW BAR ================= */
+.fm-rainbow{height:2px;background:linear-gradient(90deg,#f59e0b,#ef4444,#ec4899,#8b5cf6,#3b82f6,#10b981,#f59e0b);background-size:200% 100%;animation:rainbowSlide 3s linear infinite}
+@keyframes rainbowSlide{to{background-position:-200% 0}}
+
+/* ================= INTERAC PAY ICON ================= */
+.pay-icon[data-pay="interac"]{color:#ffcf4a;border-color:rgba(255,207,74,.5);box-shadow:0 0 4px rgba(255,207,74,.5),0 0 12px rgba(255,207,74,.25),0 0 28px rgba(255,207,74,.08);text-shadow:0 0 6px rgba(255,207,74,.4)}
+.pay-icon[data-pay="interac"]:hover{box-shadow:0 0 6px rgba(255,207,74,.7),0 0 18px rgba(255,207,74,.4),0 0 36px rgba(255,207,74,.15)}
+
 /* ================= MOBILE TOUCH & INPUT FIXES ================= */
 @media (max-width:820px){
   .co-field input,.field input,.ticket-form .field textarea{font-size:16px}

@@ -86,8 +86,8 @@
 
     <div class="hero-row" style="display:flex;gap:60px;align-items:flex-start;flex-wrap:wrap">
       <div data-rise>
-        <h1 class="h1"><span style="color:var(--dim);font-weight:400;font-size:.65em">[ Recoil Scripts ]</span></h1>
-        <p class="subhead">Flint moves your mouse at the kernel level to cancel weapon recoil in Rust. Per-weapon profiles, humanization slider. Works with the current aim cone system.<br><span class="dim">kernel driver input &middot; 16 weapon profiles &middot; humanization control</span></p>
+        <h1 class="h1"><span class="bracket-tag" style="color:var(--dim);font-weight:400;font-size:.65em">[ Recoil Scripts ]</span></h1>
+        <p class="subhead">Flint moves your mouse at the kernel level to cancel weapon recoil in Rust. Per-weapon profiles, humanization slider. Works with the current aim cone system.<br><span class="dim">kernel driver input &middot; 17 weapon profiles &middot; humanization control</span></p>
         <div class="badge-row">
           <span class="badge">in development</span>
           <span class="badge">Rust</span>
@@ -99,6 +99,8 @@
         <p class="ticker">rust recoil scripts by Slate<br>kernel input &middot; per-weapon profiles &middot; attachment aware</p>
       </div>
       <div class="flint-mock" data-rise aria-label="Flint application preview" style="flex:0 0 420px;max-width:460px;font-family:'Segoe UI',system-ui,sans-serif;border:1px solid #2a2a32;border-radius:8px;overflow:hidden;background:#000;font-size:13px;box-shadow:0 12px 48px rgba(0,0,0,.6)">
+        <!-- rainbow accent -->
+        <div class="fm-rainbow"></div>
         <!-- title bar -->
         <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 14px;background:#000;border-bottom:1px solid #1a1a1e">
           <div><span style="font:bold 10px 'Segoe UI',sans-serif;color:#fff;letter-spacing:3px">FLINT</span> <span style="font-size:8px;color:#48484e;margin-left:6px">by SLATE</span></div>
@@ -115,25 +117,63 @@
           <div style="flex:1;background:#0c0c0e;padding:14px 16px">
             <!-- weapon dropdown -->
             <div style="font-size:8px;font-weight:600;color:#48484e;letter-spacing:1.5px;margin-bottom:6px">WEAPON</div>
-            <div style="background:#141418;border:1px solid #2a2a32;border-radius:6px;padding:10px 12px;margin-bottom:12px;display:flex;justify-content:space-between;align-items:center;cursor:default">
-              <span style="color:#fff;font-size:12px;font-weight:600">Assault Rifle</span>
-              <span style="color:#48484e;font-size:9px">&#9662;</span>
+            <div class="fm-dd" data-dd="weapon" style="background:#141418;border:1px solid #2a2a32;border-radius:6px;padding:10px 12px;margin-bottom:4px;display:flex;justify-content:space-between;align-items:center;cursor:pointer;transition:border-color .15s">
+              <span class="fm-dd-label" style="color:#fff;font-size:12px;font-weight:600">Assault Rifle</span>
+              <span class="fm-dd-arrow" style="color:#48484e;font-size:9px;transition:transform .2s">&#9662;</span>
             </div>
-            <div style="font-size:8px;color:#48484e;margin:-8px 0 12px 2px">Heavy vertical kick, best with muzzle brake</div>
+            <div class="fm-dd-list" data-for="weapon" style="max-height:0;overflow:hidden;transition:max-height .25s ease;margin-bottom:4px">
+              <div style="background:#141418;border:1px solid #2a2a32;border-top:0;border-radius:0 0 6px 6px;padding:4px 0">
+                <div class="fm-opt fm-opt-active" data-val="Assault Rifle" data-desc="Heavy vertical kick, best with muzzle brake" style="padding:7px 12px;font-size:11px;color:#fff;cursor:pointer;display:flex;align-items:center;gap:8px;transition:background .1s"><span style="font-size:14px">&#128299;</span> Assault Rifle</div>
+                <div class="fm-opt" data-val="LR-300" data-desc="Tight grouping, low horizontal drift" style="padding:7px 12px;font-size:11px;color:#9898a0;cursor:pointer;display:flex;align-items:center;gap:8px;transition:background .1s"><span style="font-size:14px">&#128299;</span> LR-300</div>
+                <div class="fm-opt" data-val="Thompson" data-desc="Fast fire rate, moderate kick" style="padding:7px 12px;font-size:11px;color:#9898a0;cursor:pointer;display:flex;align-items:center;gap:8px;transition:background .1s"><span style="font-size:14px">&#128299;</span> Thompson</div>
+                <div class="fm-opt" data-val="MP5A4" data-desc="High RPM, light recoil" style="padding:7px 12px;font-size:11px;color:#9898a0;cursor:pointer;display:flex;align-items:center;gap:8px;transition:background .1s"><span style="font-size:14px">&#128299;</span> MP5A4</div>
+                <div class="fm-opt" data-val="Custom SMG" data-desc="Budget spray, low damage per shot" style="padding:7px 12px;font-size:11px;color:#9898a0;cursor:pointer;display:flex;align-items:center;gap:8px;transition:background .1s"><span style="font-size:14px">&#128299;</span> Custom SMG</div>
+                <div class="fm-opt" data-val="M249" data-desc="100-round belt, sustained fire" style="padding:7px 12px;font-size:11px;color:#9898a0;cursor:pointer;display:flex;align-items:center;gap:8px;transition:background .1s"><span style="font-size:14px">&#128299;</span> M249</div>
+                <div class="fm-opt" data-val="HMLMG" data-desc="Heavy LMG, strong left drift" style="padding:7px 12px;font-size:11px;color:#9898a0;cursor:pointer;display:flex;align-items:center;gap:8px;transition:background .1s"><span style="font-size:14px">&#128299;</span> HMLMG</div>
+                <div class="fm-opt" data-val="UZI" data-desc="750 RPM, fastest automatic" style="padding:7px 12px;font-size:11px;color:#9898a0;cursor:pointer;display:flex;align-items:center;gap:8px;transition:background .1s"><span style="font-size:14px">&#128299;</span> UZI</div>
+                <div class="fm-opt" data-val="Semi-Auto Rifle" data-desc="Tap fire, consistent vertical" style="padding:7px 12px;font-size:11px;color:#9898a0;cursor:pointer;display:flex;align-items:center;gap:8px;transition:background .1s"><span style="font-size:14px">&#128299;</span> Semi-Auto Rifle</div>
+                <div class="fm-opt" data-val="M39" data-desc="DMR, rightward drift" style="padding:7px 12px;font-size:11px;color:#9898a0;cursor:pointer;display:flex;align-items:center;gap:8px;transition:background .1s"><span style="font-size:14px">&#128299;</span> M39</div>
+                <div class="fm-opt" data-val="SKS" data-desc="DMR, tight grouping" style="padding:7px 12px;font-size:11px;color:#9898a0;cursor:pointer;display:flex;align-items:center;gap:8px;transition:background .1s"><span style="font-size:14px">&#128299;</span> SKS</div>
+                <div class="fm-opt" data-val="Python" data-desc="Heavy revolver, massive kick" style="padding:7px 12px;font-size:11px;color:#9898a0;cursor:pointer;display:flex;align-items:center;gap:8px;transition:background .1s"><span style="font-size:14px">&#128299;</span> Python</div>
+                <div class="fm-opt" data-val="M92" data-desc="Fast pistol, strong vertical" style="padding:7px 12px;font-size:11px;color:#9898a0;cursor:pointer;display:flex;align-items:center;gap:8px;transition:background .1s"><span style="font-size:14px">&#128299;</span> M92</div>
+                <div class="fm-opt" data-val="Semi-Auto Pistol" data-desc="Light recoil, fast follow-up" style="padding:7px 12px;font-size:11px;color:#9898a0;cursor:pointer;display:flex;align-items:center;gap:8px;transition:background .1s"><span style="font-size:14px">&#128299;</span> Semi-Auto Pistol</div>
+                <div class="fm-opt" data-val="Revolver" data-desc="Variable kick per shot" style="padding:7px 12px;font-size:11px;color:#9898a0;cursor:pointer;display:flex;align-items:center;gap:8px;transition:background .1s"><span style="font-size:14px">&#128299;</span> Revolver</div>
+                <div class="fm-opt" data-val="Prototype 17" data-desc="Fast semi-auto, controlled" style="padding:7px 12px;font-size:11px;color:#9898a0;cursor:pointer;display:flex;align-items:center;gap:8px;transition:background .1s"><span style="font-size:14px">&#128299;</span> Prototype 17</div>
+                <div class="fm-opt" data-val="Heavy Revolver" data-desc="Huge single-shot kick" style="padding:7px 12px;font-size:11px;color:#9898a0;cursor:pointer;display:flex;align-items:center;gap:8px;transition:background .1s"><span style="font-size:14px">&#128299;</span> Heavy Revolver</div>
+              </div>
+            </div>
+            <div class="fm-dd-desc" style="font-size:8px;color:#48484e;margin:0 0 12px 2px">Heavy vertical kick, best with muzzle brake</div>
             <!-- scope + barrel row -->
             <div style="display:flex;gap:10px;margin-bottom:12px">
               <div style="flex:1">
                 <div style="font-size:8px;font-weight:600;color:#48484e;letter-spacing:1.5px;margin-bottom:5px">SCOPE</div>
-                <div style="background:#141418;border:1px solid #2a2a32;border-radius:6px;padding:9px 10px;display:flex;justify-content:space-between;align-items:center">
-                  <span style="color:#fff;font-size:11px">Holo Sight</span>
-                  <span style="color:#48484e;font-size:9px">&#9662;</span>
+                <div class="fm-dd" data-dd="scope" style="background:#141418;border:1px solid #2a2a32;border-radius:6px;padding:9px 10px;display:flex;justify-content:space-between;align-items:center;cursor:pointer;transition:border-color .15s">
+                  <span class="fm-dd-label" style="color:#fff;font-size:11px">Holo Sight</span>
+                  <span class="fm-dd-arrow" style="color:#48484e;font-size:9px;transition:transform .2s">&#9662;</span>
+                </div>
+                <div class="fm-dd-list" data-for="scope" style="max-height:0;overflow:hidden;transition:max-height .25s ease">
+                  <div style="background:#141418;border:1px solid #2a2a32;border-top:0;border-radius:0 0 6px 6px;padding:4px 0">
+                    <div class="fm-opt fm-opt-active" data-val="Holo Sight" style="padding:6px 10px;font-size:10px;color:#fff;cursor:pointer;transition:background .1s">Holo Sight</div>
+                    <div class="fm-opt" data-val="Simple Sight" style="padding:6px 10px;font-size:10px;color:#9898a0;cursor:pointer;transition:background .1s">Simple Sight</div>
+                    <div class="fm-opt" data-val="8x Scope" style="padding:6px 10px;font-size:10px;color:#9898a0;cursor:pointer;transition:background .1s">8x Scope</div>
+                    <div class="fm-opt" data-val="16x Scope" style="padding:6px 10px;font-size:10px;color:#9898a0;cursor:pointer;transition:background .1s">16x Scope</div>
+                    <div class="fm-opt" data-val="None" style="padding:6px 10px;font-size:10px;color:#9898a0;cursor:pointer;transition:background .1s">None</div>
+                  </div>
                 </div>
               </div>
               <div style="flex:1">
                 <div style="font-size:8px;font-weight:600;color:#48484e;letter-spacing:1.5px;margin-bottom:5px">BARREL</div>
-                <div style="background:#141418;border:1px solid #2a2a32;border-radius:6px;padding:9px 10px;display:flex;justify-content:space-between;align-items:center">
-                  <span style="color:#fff;font-size:11px">Muzzle Brake</span>
-                  <span style="color:#48484e;font-size:9px">&#9662;</span>
+                <div class="fm-dd" data-dd="barrel" style="background:#141418;border:1px solid #2a2a32;border-radius:6px;padding:9px 10px;display:flex;justify-content:space-between;align-items:center;cursor:pointer;transition:border-color .15s">
+                  <span class="fm-dd-label" style="color:#fff;font-size:11px">Muzzle Brake</span>
+                  <span class="fm-dd-arrow" style="color:#48484e;font-size:9px;transition:transform .2s">&#9662;</span>
+                </div>
+                <div class="fm-dd-list" data-for="barrel" style="max-height:0;overflow:hidden;transition:max-height .25s ease">
+                  <div style="background:#141418;border:1px solid #2a2a32;border-top:0;border-radius:0 0 6px 6px;padding:4px 0">
+                    <div class="fm-opt fm-opt-active" data-val="Muzzle Brake" style="padding:6px 10px;font-size:10px;color:#fff;cursor:pointer;transition:background .1s">Muzzle Brake</div>
+                    <div class="fm-opt" data-val="Muzzle Boost" style="padding:6px 10px;font-size:10px;color:#9898a0;cursor:pointer;transition:background .1s">Muzzle Boost</div>
+                    <div class="fm-opt" data-val="Silencer" style="padding:6px 10px;font-size:10px;color:#9898a0;cursor:pointer;transition:background .1s">Silencer</div>
+                    <div class="fm-opt" data-val="None" style="padding:6px 10px;font-size:10px;color:#9898a0;cursor:pointer;transition:background .1s">None</div>
+                  </div>
                 </div>
               </div>
             </div>
@@ -173,7 +213,7 @@
 
     <ul class="blocks" data-rise style="columns:2;column-gap:32px">
       <li><span class="d">[ + ]</span> <b>kernel mouse input.</b> hardware-level mouse movement through a kernel driver. invisible to anti-cheat.</li>
-      <li><span class="d">[ + ]</span> <b>16 weapon profiles.</b> each weapon tuned to its fire rate and kick pattern. switch weapons, Flint switches profiles.</li>
+      <li><span class="d">[ + ]</span> <b>17 weapon profiles.</b> each weapon tuned to its fire rate and kick pattern. switch weapons, Flint switches profiles.</li>
       <li><span class="d">[ + ]</span> <b>scope and barrel aware.</b> select your attachments and Flint adjusts the compensation curve.</li>
       <li><span class="d">[ + ]</span> <b>humanization slider.</b> from full control to light assist. per-shot jitter and timing variance built in.</li>
       <li><span class="d">[ + ]</span> <b>fire mode selector.</b> full auto, burst, or semi. each mode uses the right compensation timing.</li>
@@ -211,7 +251,7 @@
       </details>
       <details>
         <summary>How do I switch weapons?</summary>
-        <p>Select your weapon from the dropdown in the GUI. Flint loads the matching recoil profile instantly. 16 weapons supported.</p>
+        <p>Select your weapon from the dropdown in the GUI. Flint loads the matching recoil profile instantly. 17 weapons supported.</p>
       </details>
       <details>
         <summary>What about attachments?</summary>
@@ -230,7 +270,7 @@
         <tbody>
           <tr><td>kernel-level input</td><td class="d">no, software calls</td><td class="ok"><b>yes, hardware-level</b></td></tr>
           <tr><td>humanization</td><td class="d">none or basic</td><td class="ok"><b>jitter, fatigue, timing variance</b></td></tr>
-          <tr><td>per-weapon profiles</td><td class="d">manual config</td><td class="ok"><b>16 weapons, tuned curves</b></td></tr>
+          <tr><td>per-weapon profiles</td><td class="d">manual config</td><td class="ok"><b>17 weapons, tuned curves</b></td></tr>
           <tr><td>attachment modifiers</td><td class="d">not supported</td><td class="ok"><b>7 barrel/scope modifiers</b></td></tr>
           <tr><td>GUI</td><td class="d">text config files</td><td class="ok"><b>point and click</b></td></tr>
           <tr><td>auto sensitivity</td><td class="d">manual calculation</td><td class="ok"><b>reads from client.cfg</b></td></tr>
@@ -292,5 +332,73 @@
 <div class="progress" id="progress" aria-hidden="true"></div>
 <script src="assets/ascii3d.js"></script>
 <script src="assets/app.js"></script>
+<script>
+(function(){
+  var mock=document.querySelector('.flint-mock');
+  if(!mock)return;
+  mock.querySelectorAll('.fm-dd').forEach(function(dd){
+    dd.addEventListener('click',function(e){
+      e.stopPropagation();
+      var key=dd.getAttribute('data-dd');
+      var list=mock.querySelector('.fm-dd-list[data-for="'+key+'"]');
+      var arrow=dd.querySelector('.fm-dd-arrow');
+      var open=list.style.maxHeight&&list.style.maxHeight!=='0px';
+      mock.querySelectorAll('.fm-dd-list').forEach(function(l){l.style.maxHeight='0';});
+      mock.querySelectorAll('.fm-dd-arrow').forEach(function(a){a.style.transform='';});
+      mock.querySelectorAll('.fm-dd').forEach(function(d){d.style.borderColor='';});
+      if(!open){
+        list.style.maxHeight=list.scrollHeight+'px';
+        arrow.style.transform='rotate(180deg)';
+        dd.style.borderColor='#f59e0b';
+        dd.style.borderRadius='6px 6px 0 0';
+      }else{
+        dd.style.borderRadius='';
+      }
+    });
+  });
+  mock.querySelectorAll('.fm-opt').forEach(function(opt){
+    opt.addEventListener('click',function(e){
+      e.stopPropagation();
+      var list=opt.closest('.fm-dd-list');
+      var key=list.getAttribute('data-for');
+      var dd=mock.querySelector('.fm-dd[data-dd="'+key+'"]');
+      var label=dd.querySelector('.fm-dd-label');
+      var arrow=dd.querySelector('.fm-dd-arrow');
+      list.querySelectorAll('.fm-opt').forEach(function(o){
+        o.classList.remove('fm-opt-active');
+        o.style.color='#9898a0';
+      });
+      opt.classList.add('fm-opt-active');
+      opt.style.color='#fff';
+      label.textContent=opt.getAttribute('data-val');
+      if(opt.getAttribute('data-desc')){
+        var desc=mock.querySelector('.fm-dd-desc');
+        if(desc)desc.textContent=opt.getAttribute('data-desc');
+      }
+      list.style.maxHeight='0';
+      arrow.style.transform='';
+      dd.style.borderColor='';
+      dd.style.borderRadius='';
+      var w=mock.querySelector('.fm-dd[data-dd="weapon"] .fm-dd-label');
+      var s=mock.querySelector('.fm-dd[data-dd="scope"] .fm-dd-label');
+      var b=mock.querySelector('.fm-dd[data-dd="barrel"] .fm-dd-label');
+      var foot=mock.querySelector('[style*="ACTIVE"]');
+      if(foot){
+        var sibling=foot.nextElementSibling||foot.parentElement.querySelector('span:last-child');
+        if(sibling&&w)sibling.textContent=w.textContent+' · '+(b?b.textContent.toLowerCase():'muzzle brake')+' · '+(s?s.textContent.toLowerCase():'holo sight');
+      }
+    });
+  });
+  mock.querySelectorAll('.fm-opt').forEach(function(opt){
+    opt.addEventListener('mouseenter',function(){opt.style.background='#1e1e24';});
+    opt.addEventListener('mouseleave',function(){opt.style.background='';});
+  });
+  document.addEventListener('click',function(){
+    mock.querySelectorAll('.fm-dd-list').forEach(function(l){l.style.maxHeight='0';});
+    mock.querySelectorAll('.fm-dd-arrow').forEach(function(a){a.style.transform='';});
+    mock.querySelectorAll('.fm-dd').forEach(function(d){d.style.borderColor='';d.style.borderRadius='';});
+  });
+})();
+</script>
 </body>
 </html>

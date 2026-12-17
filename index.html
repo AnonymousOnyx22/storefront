@@ -127,7 +127,7 @@
 
     <div class="hero-row" style="display:flex;gap:60px;align-items:flex-start;flex-wrap:wrap">
       <div data-rise>
-        <h1 class="h1"><span style="color:var(--dim);font-weight:400;font-size:.65em">[ HWID Spoofer ]</span></h1>
+        <h1 class="h1"><span class="bracket-tag" style="color:var(--dim);font-weight:400;font-size:.65em">[ EAC Spoofer ]</span></h1>
         <p class="subhead">Onyx gives your computer a fresh hardware identity. The details games and apps use to recognise it, replaced. One click, then it stays that way.<br><span class="dim">windows 10 &amp; 11 · permanent until you undo it · key by email</span></p>
         <div class="badge-row">
           <span class="badge">available now</span>
@@ -346,7 +346,7 @@
     <p class="sub" data-reveal>Kernel-level recoil scripts for Rust. Per-weapon profiles, attachment modifiers, humanization control. Pairs with Onyx for clean HWID + zero recoil.</p>
     <ul class="blocks" data-rise style="columns:2;column-gap:32px">
       <li><span class="d">[ + ]</span> <b>kernel mouse input.</b> hardware-level movement, not software calls.</li>
-      <li><span class="d">[ + ]</span> <b>16 weapon profiles.</b> AK, LR, M249, Thompson, MP5, Custom SMG, SAR, M39, HMLMG, Python, SAP, M92, Revolver, Prototype 17, Heavy Revolver, SKS.</li>
+      <li><span class="d">[ + ]</span> <b>17 weapon profiles.</b> AK, LR, M249, Thompson, MP5, Custom SMG, SAR, M39, HMLMG, Python, SAP, M92, Revolver, Prototype 17, Heavy Revolver, SKS, UZI.</li>
       <li><span class="d">[ + ]</span> <b>auto weapon detection.</b> detects your equipped weapon and switches profiles automatically.</li>
       <li><span class="d">[ + ]</span> <b>attachment modifiers.</b> scope and barrel changes adjust recoil compensation in real time.</li>
       <li><span class="d">[ + ]</span> <b>humanization slider.</b> dial in how natural the compensation looks.</li>
@@ -400,5 +400,56 @@
 <div class="progress" id="progress" aria-hidden="true"></div>
 <script src="assets/ascii3d.js"></script>
 <script src="assets/app.js"></script>
+<script>
+(function(){
+  var mock=document.querySelector('.onyx-mock');
+  if(!mock)return;
+  var btn=mock.querySelector('[style*="Spoof My PC"]')||Array.from(mock.querySelectorAll('div')).find(function(d){return d.textContent.trim()==='Spoof My PC';});
+  if(!btn)return;
+  var chk=mock.querySelector('[style*="9744"]')||Array.from(mock.querySelectorAll('span')).find(function(s){return s.textContent==='☐';});
+  if(chk){
+    chk.style.cursor='pointer';
+    chk.addEventListener('click',function(){
+      chk.textContent=chk.textContent==='☐'?'☑':'☐';
+      chk.style.color=chk.textContent==='☑'?'#34d399':'#48484e';
+    });
+  }
+  btn.style.cursor='pointer';
+  btn.style.transition='all .15s';
+  btn.addEventListener('mouseenter',function(){btn.style.background='#fff';btn.style.transform='scale(1.02)';});
+  btn.addEventListener('mouseleave',function(){btn.style.background='#e8e8ec';btn.style.transform='';});
+  function rHex(n){for(var s='',i=0;i<n;i++)s+='0123456789abcdef'[Math.random()*16|0];return s;}
+  function rMAC(){for(var a=[],i=0;i<6;i++)a.push(rHex(2).toUpperCase());return a.join(':');}
+  function rUUID(){return rHex(8)+'-'+rHex(4)+'-4'+rHex(3)+'-'+rHex(4)+'-'+rHex(12);}
+  function rHost(){return 'DESKTOP-'+(rHex(7)).toUpperCase();}
+  function rDisk(){return 'WD-'+rHex(10).toUpperCase()+'...';}
+  function rVol(){return rHex(4).toUpperCase()+'-'+rHex(4).toUpperCase();}
+  btn.addEventListener('click',function(){
+    if(btn._running)return;
+    btn._running=true;
+    btn.textContent='Spoofing...';
+    btn.style.background='#f59e0b';btn.style.color='#000';
+    var vals=mock.querySelectorAll('[style*="color:#34d399"]');
+    var bar=mock.querySelector('[style*="width:100%"]');
+    if(bar)bar.style.width='0';
+    var fields=[rUUID().slice(0,24)+'...',rHost(),rDisk(),rVol(),rMAC(),rUUID().slice(0,16)+'...'];
+    var i=0;
+    var iv=setInterval(function(){
+      if(i<vals.length){
+        vals[i].style.color='#f59e0b';
+        vals[i].textContent=fields[i]||rHex(16);
+        if(bar)bar.style.width=Math.round((i+1)/vals.length*100)+'%';
+        setTimeout(function(el){el.style.color='#34d399';},300,vals[i]);
+        i++;
+      }else{
+        clearInterval(iv);
+        btn.textContent='Spoof My PC';
+        btn.style.background='#e8e8ec';btn.style.color='#0a0a0c';
+        btn._running=false;
+      }
+    },200);
+  });
+})();
+</script>
 </body>
 </html>

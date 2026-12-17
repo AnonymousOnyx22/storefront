@@ -1452,6 +1452,246 @@ per key     $${(PRICE[plan] * disc).toFixed(2)}`;
 })();
 })();
 
+/* ============ FLINT: interactive mockup dropdowns ============ */
+(function flintMock() {
+  const mock = $('.flint-mock'); if (!mock) return;
+
+  const WEAPON_ICONS = {
+    'Assault Rifle': 'M2 8h14l2 2v2l-3 1h-7l-2 2H4l-1-1V9z',
+    'LR-300':        'M2 8h14l2 2v2l-3 1h-7l-2 2H4l-1-1V9z',
+    'Thompson':      'M3 8h10l1.5 1.5v2l-2 .5H5l-1 2H3l-.5-1V9z',
+    'MP5A4':         'M3 8h10l1.5 1.5v2l-2 .5H5l-1 2H3l-.5-1V9z',
+    'Custom SMG':    'M3 8h10l1.5 1.5v2l-2 .5H5l-1 2H3l-.5-1V9z',
+    'UZI':           'M4 7h8l1 1.5v3l-1.5.5H6l-.5 2H4l-.5-1V8z',
+    'M249':          'M1 8h16l2 2v2l-3 1H6l-1 2H2V9zM7 13h3v2H7z',
+    'HMLMG':         'M1 8h16l2 2v2l-3 1H6l-1 2H2V9zM7 13h3v2H7z',
+    'Semi-Auto Rifle':'M2 7h14l2 2v2l-3 1h-7l-2 2H4V8zM13 6h3v1h-3z',
+    'M39':           'M2 7h14l2 2v2l-3 1h-7l-2 2H4V8zM13 6h3v1h-3z',
+    'SKS':           'M2 7h14l2 2v2l-3 1h-7l-2 2H4V8zM13 6h3v1h-3z',
+    'Python':        'M5 7h7l1 2v2H6v2H4V8zM5 7V5h2v2z',
+    'M92':           'M5 7h7l1 2v2H6v2H4V8z',
+    'Semi-Auto Pistol':'M5 7h7l1 2v2H6v2H4V8z',
+    'Revolver':      'M5 7h7l1 2v2H6v2H4V8zM5 7V5h2v2z',
+    'Prototype 17':  'M5 7h7l1 2v2H6v2H4V8z',
+    'Heavy Revolver':'M4 6h8l1.5 2.5v2H6v2.5H3.5V7zM4 6V4h2.5v2z',
+  };
+
+  function weaponSvg(name) {
+    const d = WEAPON_ICONS[name] || WEAPON_ICONS['Assault Rifle'];
+    return `<svg viewBox="0 0 20 16" width="20" height="14" fill="currentColor" style="opacity:.7;flex-shrink:0"><path d="${d}"/></svg>`;
+  }
+
+  $$('.fm-opt', mock).forEach(opt => {
+    const em = opt.querySelector('span[style*="font-size:14px"]');
+    if (em) {
+      const tmp = document.createElement('span');
+      tmp.innerHTML = weaponSvg(opt.dataset.val);
+      em.replaceWith(tmp.firstElementChild);
+    }
+  });
+
+  function closeDDs(except) {
+    $$('.fm-dd', mock).forEach(dd => {
+      if (dd === except) return;
+      const list = $(`[data-for="${dd.dataset.dd}"]`, mock);
+      if (list) { list.style.maxHeight = '0'; dd.style.borderColor = ''; }
+      const arrow = $('.fm-dd-arrow', dd);
+      if (arrow) arrow.style.transform = '';
+    });
+  }
+
+  $$('.fm-dd', mock).forEach(dd => {
+    dd.addEventListener('click', () => {
+      const name = dd.dataset.dd;
+      const list = $(`[data-for="${name}"]`, mock);
+      if (!list) return;
+      const open = list.style.maxHeight !== '0px' && list.style.maxHeight !== '0';
+      closeDDs(dd);
+      const arrow = $('.fm-dd-arrow', dd);
+      if (open) {
+        list.style.maxHeight = '0';
+        dd.style.borderColor = '';
+        if (arrow) arrow.style.transform = '';
+      } else {
+        list.style.maxHeight = list.scrollHeight + 'px';
+        dd.style.borderColor = '#f59e0b';
+        if (arrow) arrow.style.transform = 'rotate(180deg)';
+      }
+    });
+  });
+
+  function updateFooter() {
+    const weapon = $('.fm-dd[data-dd="weapon"] .fm-dd-label', mock);
+    const scope = $('.fm-dd[data-dd="scope"] .fm-dd-label', mock);
+    const barrel = $('.fm-dd[data-dd="barrel"] .fm-dd-label', mock);
+    const foot = mock.querySelector('[style*="justify-content:space-between"][style*="padding:6px"]');
+    if (foot && weapon && barrel && scope) {
+      const parts = [weapon.textContent];
+      if (barrel.textContent !== 'None') parts.push(barrel.textContent.toLowerCase());
+      if (scope.textContent !== 'None') parts.push(scope.textContent.toLowerCase());
+      foot.lastElementChild.innerHTML = parts.join(' &middot; ');
+    }
+  }
+
+  $$('.fm-opt', mock).forEach(opt => {
+    opt.addEventListener('mouseenter', () => {
+      opt.style.background = '#1e1e24';
+    });
+    opt.addEventListener('mouseleave', () => {
+      opt.style.background = '';
+    });
+    opt.addEventListener('click', e => {
+      e.stopPropagation();
+      const list = opt.closest('.fm-dd-list');
+      if (!list) return;
+      const ddName = list.dataset.for;
+      const dd = $(`.fm-dd[data-dd="${ddName}"]`, mock);
+
+      $$('.fm-opt', list).forEach(o => {
+        o.classList.remove('fm-opt-active');
+        o.style.color = '#9898a0';
+      });
+      opt.classList.add('fm-opt-active');
+      opt.style.color = '#fff';
+
+      if (dd) {
+        const label = $('.fm-dd-label', dd);
+        if (label) label.textContent = opt.dataset.val;
+      }
+
+      if (ddName === 'weapon') {
+        const desc = $('.fm-dd-desc', mock);
+        if (desc) desc.textContent = opt.dataset.desc || '';
+      }
+
+      list.style.maxHeight = '0';
+      if (dd) { dd.style.borderColor = ''; }
+      const arrow = dd ? $('.fm-dd-arrow', dd) : null;
+      if (arrow) arrow.style.transform = '';
+
+      updateFooter();
+    });
+  });
+
+  const humBtns = mock.querySelectorAll('[style*="text-align:center"][style*="padding:5px"][style*="font-size:9px"]');
+  const humBar = mock.querySelector('[style*="width:72%"]');
+  const humVal = mock.querySelector('[style*="font-size:14px"][style*="font-weight:bold"][style*="color:#fff"]');
+  if (humBtns.length >= 3) {
+    const HUM_MAP = { '0%': 0, '50%': 50, '100%': 100 };
+    humBtns.forEach(btn => {
+      btn.style.cursor = 'pointer';
+      btn.addEventListener('click', () => {
+        const pct = HUM_MAP[btn.textContent.trim()];
+        if (pct == null) return;
+        humBtns.forEach(b => {
+          const active = b === btn;
+          b.style.color = active ? '#f59e0b' : '#48484e';
+          b.style.background = active ? '#1a1708' : '#0c0c0e';
+          b.style.borderColor = active ? '#f59e0b' : '#2a2a32';
+        });
+        if (humBar) humBar.style.width = pct + '%';
+        if (humVal) humVal.textContent = pct + '%';
+      });
+    });
+  }
+
+  const fireBtns = mock.querySelectorAll('[style*="text-align:center"][style*="padding:5px"][style*="font-size:9px"]');
+  const FIRE_MODES = ['full auto', 'burst', 'semi'];
+  const fireModeBtns = Array.from(fireBtns).filter(b => FIRE_MODES.includes(b.textContent.trim()));
+  fireModeBtns.forEach(btn => {
+    btn.style.cursor = 'pointer';
+    btn.addEventListener('click', () => {
+      fireModeBtns.forEach(b => {
+        const active = b === btn;
+        b.style.color = active ? '#f59e0b' : '#48484e';
+        b.style.background = active ? '#1a1708' : '#0c0c0e';
+        b.style.borderColor = active ? '#f59e0b' : '#2a2a32';
+      });
+    });
+  });
+
+  const sideIcons = mock.querySelectorAll('[style*="font-size:14px"][title]');
+  sideIcons.forEach(icon => {
+    icon.style.cursor = 'pointer';
+    icon.addEventListener('click', () => {
+      sideIcons.forEach(ic => { ic.style.color = '#48484e'; });
+      icon.style.color = '#f59e0b';
+    });
+  });
+})();
+
+/* ============ ONYX: interactive mockup ============ */
+(function onyxMock() {
+  const mock = $('.onyx-mock'); if (!mock) return;
+  let spoofed = true;
+
+  const btn = mock.querySelector('[style*="Spoof My PC"]') ||
+    Array.from(mock.querySelectorAll('div')).find(d => d.textContent.trim() === 'Spoof My PC');
+  if (!btn) return;
+
+  const statusDot = mock.querySelector('[style*="border-radius:50%"][style*="background:#34d399"]');
+  const statusText = mock.querySelector('[style*="color:#34d399"]');
+  const statusLabel = mock.querySelector('[style*="color:#48484e"][style*="font:8px"]');
+  const progBar = mock.querySelector('[style*="background:linear-gradient(90deg,#34d399"]');
+  const progText = Array.from(mock.querySelectorAll('div')).find(d =>
+    d.textContent.includes('identity sealed') || d.textContent.includes('ready to spoof'));
+  const values = mock.querySelectorAll('[style*="color:#34d399"][style*="font-size:9px"]');
+  const restoreBox = mock.querySelector('[style*="&#9744;"]') ||
+    Array.from(mock.querySelectorAll('div')).find(d => d.textContent.includes('Restore'));
+
+  function randHex(n) { let s = ''; for (let i = 0; i < n; i++) s += '0123456789abcdef'[(Math.random()*16)|0]; return s; }
+  function randSerial() { return 'WD-' + randHex(4).toUpperCase() + randHex(6).toUpperCase() + '...'; }
+  function randUUID() { return randHex(8) + '-' + randHex(4) + '-' + randHex(4) + '-...'; }
+  function randMAC() { const p = []; for (let i = 0; i < 6; i++) p.push(randHex(2).toUpperCase()); return p.join(':'); }
+  function randVol() { return randHex(4).toUpperCase() + '-' + randHex(4).toUpperCase(); }
+  function randHost() { return 'DESKTOP-' + randHex(7).toUpperCase(); }
+
+  btn.style.cursor = 'pointer';
+  btn.addEventListener('click', async () => {
+    if (btn._busy) return;
+    btn._busy = true;
+    btn.style.background = '#48484e';
+    btn.style.color = '#000';
+    btn.textContent = 'Generating...';
+
+    if (progBar) { progBar.style.width = '0%'; progBar.style.transition = 'width .6s ease'; }
+    await sleep(200);
+    if (progBar) progBar.style.width = '33%';
+    btn.textContent = 'Writing identifiers...';
+    await sleep(400);
+    if (progBar) progBar.style.width = '66%';
+    btn.textContent = 'Sealing...';
+
+    if (values.length >= 6) {
+      values[0].textContent = randUUID();
+      values[1].textContent = randHost();
+      values[2].textContent = randSerial();
+      values[3].textContent = randVol();
+      values[4].textContent = randMAC();
+      values[5].textContent = randUUID();
+    }
+
+    await sleep(400);
+    if (progBar) progBar.style.width = '100%';
+    spoofed = true;
+    btn.textContent = 'Spoof My PC';
+    btn.style.background = '#e8e8ec';
+    btn.style.color = '#0a0a0c';
+    if (statusText) statusText.textContent = 'SPOOFED';
+    if (statusDot) { statusDot.style.background = '#34d399'; statusDot.style.boxShadow = '0 0 6px #34d399'; }
+    if (progText) progText.textContent = 'identity sealed. reboot to apply.';
+    btn._busy = false;
+  });
+
+  if (restoreBox) {
+    restoreBox.style.cursor = 'pointer';
+    restoreBox.addEventListener('click', () => {
+      const checked = restoreBox.textContent.includes('☑');
+      restoreBox.innerHTML = `<span style="color:#48484e;margin-right:6px">${checked ? '&#9744;' : '&#9745;'}</span>Restore on power down`;
+    });
+  }
+})();
+
 /* ============ PRODUCTS: category tab filter ============ */
 (function prodFilter() {
   var tabs = document.querySelectorAll('.cat-tab');
