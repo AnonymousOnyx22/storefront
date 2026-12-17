@@ -211,6 +211,7 @@ section{padding:clamp(48px,8vh,88px) 0}
 .term-body{padding:16px;min-height:260px;font-size:14px;white-space:pre-wrap;word-break:break-word}
 .caret{display:inline-block;width:.6em;height:1.1em;background:var(--white);vertical-align:text-bottom;animation:blink 1s steps(1) infinite}
 @keyframes blink{50%{opacity:0}}
+@keyframes pulse-dot{0%,100%{opacity:1;box-shadow:0 0 6px #34d399}50%{opacity:.4;box-shadow:0 0 2px #34d399}}
 
 .copy{background:none;border:0;color:var(--dim);cursor:pointer;padding:2px 4px;margin-left:auto}
 .copy:hover{color:var(--white)}
