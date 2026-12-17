@@ -160,6 +160,7 @@
       loadPending();
       loadReminders();
       loadChangelog();
+      loadRevenue();
     });
   }
 
@@ -768,6 +769,7 @@
     loadKeys();
     loadTickets();
     loadPending();
+    loadRevenue();
     toast('refreshed');
   });
   $('#qExport').addEventListener('click', function () {
@@ -869,7 +871,7 @@
       if (state.tab === 'tickets') { loadTickets().then(function () { toast('refreshed'); }); }
       if (state.tab === 'activity') { loadActivity(); toast('refreshed'); }
       if (state.tab === 'resellers') { loadResellers().then(function () { toast('refreshed'); }); }
-      if (state.tab === 'dashboard') { loadKeys(); loadTickets(); loadPending(); loadReminders(); loadChangelog(); toast('refreshed'); }
+      if (state.tab === 'dashboard') { loadKeys(); loadTickets(); loadPending(); loadReminders(); loadChangelog(); loadRevenue(); toast('refreshed'); }
     }
   });
 
@@ -960,6 +962,67 @@
 
   $('#analyticsRefresh').addEventListener('click', loadAnalytics);
   $('#analyticsDays').addEventListener('change', loadAnalytics);
+
+  /* ==================== revenue analytics ==================== */
+  function loadRevenue() {
+    call('revenue-analytics', { days: 30 }).then(function (j) {
+      if (!j || !j.daily) return;
+      paintRevChart(j.daily, j.totals);
+      paintOrderChart(j.daily);
+      paintRevProduct(j.totals);
+    }).catch(function () {
+      $('#dashRevChart').innerHTML = '<span class="note">could not load</span>';
+    });
+  }
+
+  function paintRevChart(daily, totals) {
+    var el = $('#dashRevChart');
+    var vals = daily.map(function (d) { return d.revenue; });
+    var max = Math.max.apply(null, vals) || 1;
+    var barW = Math.max(2, Math.floor((el.clientWidth - 10) / vals.length) - 2);
+    el.innerHTML =
+      '<div style="font-size:11px;color:#999;margin-bottom:6px;">' + money(totals.revenue) + ' total</div>' +
+      '<div style="display:flex;align-items:flex-end;height:110px;gap:1px;">' +
+      daily.map(function (d, i) {
+        var h = Math.max(1, Math.round((d.revenue / max) * 100));
+        var label = d.date.slice(5) + ': ' + money(d.revenue);
+        return '<div title="' + label + '" style="flex:1;height:' + h + 'px;background:#35D06A;border-radius:1px;min-width:2px;"></div>';
+      }).join('') +
+      '</div>';
+  }
+
+  function paintOrderChart(daily) {
+    var el = $('#dashOrderChart');
+    var vals = daily.map(function (d) { return d.orders; });
+    var total = vals.reduce(function (a, b) { return a + b; }, 0);
+    var max = Math.max.apply(null, vals) || 1;
+    el.innerHTML =
+      '<div style="font-size:11px;color:#999;margin-bottom:6px;">' + total + ' orders total</div>' +
+      '<div style="display:flex;align-items:flex-end;height:110px;gap:1px;">' +
+      daily.map(function (d) {
+        var h = Math.max(1, Math.round((d.orders / max) * 100));
+        var label = d.date.slice(5) + ': ' + d.orders + ' order' + (d.orders !== 1 ? 's' : '');
+        return '<div title="' + label + '" style="flex:1;height:' + h + 'px;background:#5b8def;border-radius:1px;min-width:2px;"></div>';
+      }).join('') +
+      '</div>';
+  }
+
+  function paintRevProduct(totals) {
+    var el = $('#dashRevProduct');
+    var prods = Object.entries(totals.byProduct || {});
+    if (!prods.length) {
+      el.innerHTML = '<span class="note">no revenue data</span>';
+      return;
+    }
+    el.innerHTML = prods.map(function (e) {
+      var name = e[0];
+      var data = e[1];
+      return '<div style="display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid #1a1a1a;font-size:12px;">' +
+        '<span style="text-transform:uppercase;letter-spacing:.05em;color:#999;">' + esc(name) + '</span>' +
+        '<span><b style="color:#35D06A">' + money(data.rev) + '</b> <span style="color:#666;margin-left:6px;">' + data.count + ' order' + (data.count !== 1 ? 's' : '') + '</span></span>' +
+        '</div>';
+    }).join('');
+  }
 
   /* ==================== resume ==================== */
   try {

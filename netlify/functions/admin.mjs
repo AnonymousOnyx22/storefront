@@ -453,6 +453,41 @@ const handle = async event => {
       return json(200, { ok: true, entries });
     }
 
+    if (action === 'revenue-analytics') {
+      const rows = await listOrders();
+      const days = Math.min(Math.max(Number(body.days) || 30, 1), 90);
+      const now = Date.now();
+      const daily = [];
+      for (let i = days - 1; i >= 0; i--) {
+        const d = new Date(now - i * DAY).toISOString().slice(0, 10);
+        let rev = 0, count = 0;
+        const byProd = {};
+        for (const r of rows) {
+          const cd = new Date(r.created || 0).toISOString().slice(0, 10);
+          if (cd !== d) continue;
+          const amt = Number(r.spent || 0);
+          rev += amt;
+          count++;
+          const prod = (TIERS[r.tier] && TIERS[r.tier].product) || 'onyx';
+          if (!byProd[prod]) byProd[prod] = { rev: 0, count: 0 };
+          byProd[prod].rev += amt;
+          byProd[prod].count++;
+        }
+        daily.push({ date: d, revenue: rev, orders: count, byProduct: byProd });
+      }
+      const totals = { revenue: 0, orders: 0, byProduct: {} };
+      for (const d of daily) {
+        totals.revenue += d.revenue;
+        totals.orders += d.orders;
+        for (const [p, v] of Object.entries(d.byProduct)) {
+          if (!totals.byProduct[p]) totals.byProduct[p] = { rev: 0, count: 0 };
+          totals.byProduct[p].rev += v.rev;
+          totals.byProduct[p].count += v.count;
+        }
+      }
+      return json(200, { ok: true, daily, totals });
+    }
+
     if (action === 'send-reminders') {
       const s = store();
       const orders = await listOrders();
