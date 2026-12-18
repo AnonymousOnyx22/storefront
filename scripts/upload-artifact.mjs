@@ -1,19 +1,42 @@
 #!/usr/bin/env node
-// Upload a local artifact zip into Netlify Blobs so download.mjs can serve it.
-// Usage: node scripts/upload-artifact.mjs artifacts/slate-latest.zip
+// Upload a local build into Netlify Blobs so download.mjs can serve it.
 //
-// Requires NETLIFY_BLOBS_CONTEXT in the environment (set by `netlify dev`)
-// or run via: npx netlify dev:exec node scripts/upload-artifact.mjs <path>
+//   node scripts/upload-artifact.mjs [--product onyx|flint|basalt] <path>
+//   node scripts/upload-artifact.mjs --product flint dist/flint.zip
+//
+// needs the production site's blob credentials: NETLIFY_SITE_ID and
+// NETLIFY_AUTH_TOKEN (a personal access token), or a NETLIFY_BLOBS_CONTEXT
+// for the live site. a `netlify dev` / `dev:exec` context points at the local
+// sandbox, so the upload would never reach buyers: that is refused unless
+// --dev is passed on purpose.
 import { readFileSync } from 'node:fs';
+import { basename, extname } from 'node:path';
+import { createHash } from 'node:crypto';
 import { getStore } from '@netlify/blobs';
 
-const BLOB_KEY = 'artifact:latest';
+const BLOB_KEYS = {
+  onyx: 'artifact:latest',
+  flint: 'artifact:flint:latest',
+  basalt: 'artifact:basalt:latest',
+};
+const TYPES = { '.zip': 'application/zip', '.exe': 'application/vnd.microsoft.portable-executable', '.msi': 'application/x-msi' };
 
-const file = process.argv[2];
-if (!file) {
-  console.error('usage: node scripts/upload-artifact.mjs <path-to-zip>');
+const args = process.argv.slice(2);
+let product = 'onyx';
+let dev = false;
+let file = null;
+for (let i = 0; i < args.length; i++) {
+  const a = args[i];
+  if (a === '--product') product = String(args[++i] || '').toLowerCase();
+  else if (a.startsWith('--product=')) product = a.slice(10).toLowerCase();
+  else if (a === '--dev') dev = true;
+  else if (!a.startsWith('--')) file = a;
+}
+if (!file || !Object.hasOwn(BLOB_KEYS, product)) {
+  console.error('usage: node scripts/upload-artifact.mjs [--product onyx|flint|basalt] <path-to-build>');
   process.exit(1);
 }
+const BLOB_KEY = BLOB_KEYS[product];
 
 function blobContext() {
   const raw = process.env.NETLIFY_BLOBS_CONTEXT;
@@ -22,29 +45,41 @@ function blobContext() {
   catch { return null; }
 }
 
+const isLocal = u => /^https?:\/\/(localhost|127\.|0\.0\.0\.0|\[::1\])/i.test(String(u || ''));
 const ctx = blobContext();
+const devContext = process.env.NETLIFY_DEV === 'true' || process.env.CONTEXT === 'dev'
+  || (ctx && (isLocal(ctx.edgeURL) || isLocal(ctx.uncachedEdgeURL)));
+if (devContext && !dev) {
+  console.error('refusing: this is a local netlify dev context, so the upload would land in the dev sandbox, not the live site.');
+  console.error('run it outside `netlify dev` with NETLIFY_SITE_ID and NETLIFY_AUTH_TOKEN set, or pass --dev to upload to the sandbox on purpose.');
+  process.exit(1);
+}
 
 let s;
-if (ctx?.siteID) {
+const siteID = process.env.NETLIFY_SITE_ID || process.env.SITE_ID;
+const token = process.env.NETLIFY_AUTH_TOKEN || process.env.NETLIFY_TOKEN;
+if (siteID && token && !devContext) {
+  s = getStore({ name: 'slate', siteID, token });
+} else if (ctx?.siteID && ctx?.token) {
   s = getStore({ name: 'slate', siteID: ctx.siteID, token: ctx.token,
-      ...(ctx.edgeURL ? { edgeURL: ctx.edgeURL } : {}),
-      ...(ctx.uncachedEdgeURL ? { uncachedEdgeURL: ctx.uncachedEdgeURL } : {}) });
+    ...(ctx.edgeURL ? { edgeURL: ctx.edgeURL } : {}),
+    ...(ctx.uncachedEdgeURL ? { uncachedEdgeURL: ctx.uncachedEdgeURL } : {}) });
 } else {
-  // dev:exec doesn't always inject blob context; fall back to API token + site ID.
-  const siteID = process.env.NETLIFY_SITE_ID || process.env.SITE_ID;
-  const token = process.env.NETLIFY_AUTH_TOKEN || process.env.NETLIFY_TOKEN;
-  if (siteID && token) {
-    s = getStore({ name: 'slate', siteID, token });
-  } else {
-    console.error('No blob context found. Either:');
-    console.error('  1. Run via: npx netlify blobs:set slate "artifact:latest" --input <path>');
-    console.error('  2. Set NETLIFY_SITE_ID and NETLIFY_AUTH_TOKEN env vars');
-    process.exit(1);
-  }
+  console.error('no blob credentials. set NETLIFY_SITE_ID and NETLIFY_AUTH_TOKEN for the live site.');
+  process.exit(1);
 }
 
 const data = readFileSync(file);
-console.log(`uploading ${file} (${(data.length / 1024 / 1024).toFixed(1)} MB) as ${BLOB_KEY}...`);
+const sha256 = createHash('sha256').update(data).digest('hex');
+const metadata = {
+  filename: basename(file).replace(/[^\w.\-]/g, '_'),
+  contentType: TYPES[extname(file).toLowerCase()] || 'application/octet-stream',
+  size: data.length,
+  sha256,
+  product,
+  uploadedAt: new Date().toISOString(),
+};
+console.log(`uploading ${file} (${(data.length / 1024 / 1024).toFixed(1)} MB, sha256 ${sha256.slice(0, 12)}) as ${BLOB_KEY}...`);
 
-await s.set(BLOB_KEY, data, { consistency: 'strong' });
-console.log('done. download.mjs will now serve this artifact to verified buyers.');
+await s.set(BLOB_KEY, data, { metadata });
+console.log(`done. download.mjs now serves this ${product} build to verified buyers.`);

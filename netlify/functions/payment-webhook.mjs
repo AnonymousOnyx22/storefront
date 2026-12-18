@@ -1,14 +1,21 @@
 // POST /payment-webhook
 // one door for every processor (paypal, payop, nowpayments, cryptomus).
-// the provider is named by the `x-slate-provider` header, a ?p= query param,
-// or inferred from the body. each signature is checked with that provider's
-// own scheme before anything is issued.
+// the provider is named by the ?p= query param (every invoice sets it), the
+// `x-slate-provider` header, or inferred from the request. each signature is
+// checked with that provider's own scheme before anything is issued.
+//
+// exactly-once issuance: a delivery must hold the payment's claim, and before
+// any key record is written the planned records are saved as the payment's
+// issue intent (paidref:). a retry after a crash finds the intent and reuses
+// the same keys instead of minting new ones or stacking a renewal twice. the
+// pending order is dropped and the reference marked fulfilled only at the end.
 import {
-  TIERS, maskKey, json, getOrder, getOrderByKey, issueKey, sendKeyEmail, peekPending, dropPending, claimPayment, normEmail, notify, siteUrl,
-  alreadyFulfilled, markFulfilled, saveOrder, touch, deliverEmail, queueEmail,
-  store, limited, mdSafe,
+  TIERS, tierOf, maskKey, maskEmail, json, getOrder, getOrderByKey, planOrder, commitIssue,
+  readPending, dropPending, claimPayment, releaseClaim, readIntent, writeIntent,
+  normEmail, notify, siteUrl, alreadyFulfilled, markFulfilled, saveOrder, touch,
+  deliverEmail, queueEmail, store, limited, mdSafe, clientIp, serve,
 } from '../lib/core.mjs';
-import { providerById, available, PROVIDERS } from '../lib/payments.mjs';
+import { providerById, paypalCaptureOf } from '../lib/payments.mjs';
 import { removeRole } from '../lib/discord.mjs';
 import { redeemReferral } from './referral.mjs';
 
@@ -20,25 +27,26 @@ const PAID = {
   nowpayments: ['finished'],
   cryptomus: ['paid', 'paid_over'],
   payop: ['success', 'paid', '1', 1],
-  paypal: ['CHECKOUT.ORDER.APPROVED'],
+  // a capture that paypal held for review arrives later as CAPTURE.COMPLETED.
+  paypal: ['CHECKOUT.ORDER.APPROVED', 'PAYMENT.CAPTURE.COMPLETED'],
 };
 
 function inferProvider(headers, q, raw) {
-  const named = q.p || headers['x-slate-provider'];
+  const named = q.p || q.provider || headers['x-slate-provider'];
   if (named) return providerById(String(named).toLowerCase());
   if (headers['x-nowpayments-sig']) return providerById('nowpayments');
-  if (headers['signature']) return providerById('payop');
-  if (headers['sign']) return providerById('cryptomus');
   if (headers['paypal-transmission-id']) return providerById('paypal');
-  return available()[0] || null;
+  if (headers['signature']) return providerById('payop');
+  // cryptomus signs inside the body and sends no header.
+  try {
+    const b = JSON.parse(raw);
+    if (b && typeof b === 'object' && typeof b.sign === 'string') return providerById('cryptomus');
+  } catch (e) { /* not json */ }
+  return null;
 }
 
-
 function paid(providerId, body) {
-  if (providerId === 'paypal') {
-    const eventType = body.event_type || '';
-    return PAID.paypal.includes(eventType);
-  }
+  if (providerId === 'paypal') return PAID.paypal.includes(body.event_type || '');
   const status = body.payment_status || body.status;
   const ok = PAID[providerId] || ['paid', 'success', 'completed'];
   return ok.includes(status);
@@ -47,14 +55,20 @@ function paid(providerId, body) {
 function refOf(providerId, body) {
   if (providerId === 'payop') return body.order?.identifier || body.order?.id || body.identifier || null;
   if (providerId === 'paypal') {
-    const units = body.resource?.purchase_units || [];
-    return units[0]?.reference_id || null;
+    const r = body.resource || {};
+    if (body.event_type === 'PAYMENT.CAPTURE.COMPLETED') return r.custom_id || null;
+    const units = r.purchase_units || [];
+    return units[0]?.reference_id || units[0]?.custom_id || null;
   }
   return body.order_id || body.orderId || body.order?.id || body.uuid || null;
 }
 
+const productOfTier = id => tierOf(id)?.product || null;
+
 const handle = async event => {
   if (event.httpMethod !== 'POST') return json(405, { error: 'method_not_allowed' });
+  // anyone can post here; cap one address before any outbound verify call.
+  if (await limited(`webhook:ip:${clientIp(event)}`, 120, 60_000)) return json(429, { error: 'rate_limited' });
 
   const headers = event.headers || {};
   const q = event.queryStringParameters || {};
@@ -70,7 +84,9 @@ const handle = async event => {
   try { valid = Boolean(await provider.verify(raw, headers)); } catch (e) { verifyError = e; }
   if (verifyError) {
     console.error('slate webhook: verify network error from', provider.id, verifyError.message);
-    await notify('WEBHOOK ERROR: verify failed', [`provider: ${provider.id}`, `error: ${verifyError.message}`], 'error').catch(() => {});
+    if (!(await limited(`verifyerr:${provider.id}`, 1, 600_000))) {
+      await notify('WEBHOOK ERROR: verify failed', [`provider: ${provider.id}`, `error: ${mdSafe(verifyError.message)}`], 'error').catch(() => {});
+    }
     return json(500, { error: 'verify_failed' });
   }
   if (!valid) {
@@ -84,18 +100,22 @@ const handle = async event => {
 
   let body;
   try { body = JSON.parse(raw); } catch (e) { return json(400, { error: 'bad_json' }); }
+  if (!body || typeof body !== 'object') return json(400, { error: 'bad_json' });
 
   // money taken back: revoke the key it paid for.
   const clawback = clawbackOf(provider.id, body);
-  if (clawback) return handleClawback(provider.id, clawback, body);
+  if (clawback) return handleClawback(provider.id, clawback);
 
   // underpaid crypto: never issue, but tell the owner so it can be settled by hand.
-  if (provider.id === 'nowpayments' && (body.payment_status === 'partially_paid')) {
+  const underpaid = (provider.id === 'nowpayments' && body.payment_status === 'partially_paid')
+    || (provider.id === 'cryptomus' && body.status === 'wrong_amount');
+  if (underpaid) {
     const r = String(body.order_id || '');
     if (!(await limited(`partial:${r}`, 1, 86_400_000))) {
       await notify('UNDERPAID CRYPTO ORDER', [
+        `provider: ${provider.id}`,
         `order: ${mdSafe(r)}`,
-        `paid: ${mdSafe(body.actually_paid)} ${mdSafe(body.pay_currency || '')} of ${mdSafe(body.pay_amount)}`,
+        `paid: ${mdSafe(body.actually_paid ?? body.payment_amount ?? '?')} ${mdSafe(body.pay_currency || body.payer_currency || '')} of ${mdSafe(body.pay_amount ?? body.amount ?? '?')}`,
         'no key issued. refund the difference or ask the buyer to pay the rest.',
       ], 'error').catch(() => {});
     }
@@ -105,170 +125,263 @@ const handle = async event => {
   // always answer 200 to a verified callback the processor may retry, even if we ignore it
   if (!paid(provider.id, body)) return json(200, { ok: true, ignored: 'not_paid' });
 
+  let ref = refOf(provider.id, body);
+  if (!ref && provider.id === 'paypal' && body.event_type === 'PAYMENT.CAPTURE.COMPLETED') {
+    // a capture from an order made before custom_id was set: ask paypal.
+    const orderId = body.resource?.supplementary_data?.related_ids?.order_id;
+    if (orderId) {
+      try {
+        const order = await provider.getOrder(orderId);
+        ref = order.purchase_units?.[0]?.reference_id || null;
+      } catch (e) {
+        console.error('slate webhook: paypal order lookup failed', e && e.message);
+        return json(500, { error: 'lookup_failed' });
+      }
+    }
+  }
+  if (!ref) {
+    await notify('WEBHOOK WARNING: paid event with no order reference', [`provider: ${provider.id}`], 'error').catch(() => {});
+    return json(200, { ok: true, ignored: 'no_ref' });
+  }
+
   // a reference already fulfilled is a retry or a replay: answer 200 before
   // capturing or issuing anything. a delivery that loses the claim to a
   // parallel one gets 503 so the processor tries again after it finishes.
-  const ref = refOf(provider.id, body);
-  if (ref && await alreadyFulfilled(provider.id, ref)) {
-    return json(200, { ok: true, ignored: 'duplicate', ref });
-  }
-  if (ref && !(await claimPayment(provider.id, ref))) {
-    return json(503, { error: 'busy', ref });
-  }
+  if (await alreadyFulfilled(provider.id, ref)) return json(200, { ok: true, ignored: 'duplicate', ref });
+  if (!(await claimPayment(provider.id, ref))) return json(503, { error: 'busy', ref });
 
-  // paypal: capture the approved order before issuing the key
-  let captureEvidence = null;
-  if (provider.id === 'paypal' && body.resource?.id) {
-    try {
-      const capture = await provider.capture(body.resource.id);
-      if (capture.status !== 'COMPLETED') {
-        console.error('slate webhook: paypal capture not completed', capture.status);
-        await notify('WEBHOOK ERROR: PayPal capture incomplete', [`status: ${capture.status}`, `order: ${body.resource.id}`], 'error').catch(() => {});
-        return json(200, { ok: true, ignored: 'capture_incomplete', status: capture.status });
-      }
-      const cap = capture.purchase_units?.[0]?.payments?.captures?.[0];
-      captureEvidence = {
-        captureId: cap?.id || body.resource.id,
-        paypalOrderId: body.resource.id,
-        payerEmail: capture.payer?.email_address || null,
-        payerId: capture.payer?.payer_id || null,
-        amount: cap?.amount?.value || null,
-        currency: cap?.amount?.currency_code || null,
-        capturedAt: cap?.create_time || new Date().toISOString(),
-        webhookReceivedAt: new Date().toISOString(),
-        transmissionId: headers['paypal-transmission-id'] || null,
-      };
-    } catch (e) {
-      console.error('slate webhook: paypal capture failed', e && e.message);
-      await notify('WEBHOOK ERROR: PayPal capture failed', [`error: ${e && e.message}`, `order: ${body.resource?.id || 'unknown'}`], 'error').catch(() => {});
-      return json(500, { error: 'capture_failed' });
-    }
+  try {
+    return json(200, await fulfil(provider, ref, body, headers));
+  } catch (e) {
+    console.error('slate webhook: fulfil failed', provider.id, ref, e && e.stack);
+    await notify('WEBHOOK ERROR: order not finished, the processor will retry', [
+      `provider: ${provider.id}`, `ref: ${mdSafe(ref)}`, `error: ${mdSafe((e && e.message) || e)}`,
+    ], 'error').catch(() => {});
+    return json(500, { error: 'fulfil_failed' });
+  } finally {
+    await releaseClaim(provider.id, ref);
   }
+};
 
-  const pending = ref ? await peekPending(provider.id, ref) : null;
+async function fulfil(provider, ref, body, headers) {
+  // re-check under the claim: a parallel delivery may have just finished.
+  if (await alreadyFulfilled(provider.id, ref)) return { ok: true, ignored: 'duplicate', ref };
 
+  // store errors throw from here on, so the processor retries instead of
+  // the paid order being written off.
+  let intent = await readIntent(provider.id, ref);
+  if (intent && !Array.isArray(intent.accts)) {
+    // an index left by the older webhook, which wrote it after issuing.
+    await markFulfilled(provider.id, ref);
+    return { ok: true, ignored: 'duplicate', ref };
+  }
+  const pending = (intent && intent.pending) || await readPending(provider.id, ref);
   const email = normEmail(pending?.email);
   const tier = pending?.tier;
-
   if (!email || !TIERS[tier]) {
     console.error('slate webhook: no pending order for', provider.id, ref);
-    await notify('WEBHOOK WARNING: unknown order', [`provider: ${provider.id}`, `ref: ${ref || 'none'}`], 'error').catch(() => {});
-    return json(200, { ok: true, ignored: 'unknown_order', ref });
+    await notify('WEBHOOK WARNING: unknown order', [`provider: ${provider.id}`, `ref: ${mdSafe(ref)}`], 'error').catch(() => {});
+    return { ok: true, ignored: 'unknown_order', ref };
   }
 
-  // bundle handling: issue multiple keys for combo tiers
-  const tierDef = TIERS[tier];
-  const isBundle = tierDef && tierDef.bundle;
-  const issuedAccounts = [];
-
-  if (isBundle) {
-    for (const subTier of tierDef.bundle) {
-      const acct = await issueKey(email, subTier, null);
-      issuedAccounts.push(acct);
+  // an upgrade changes the exact key it was bought for, and only that key.
+  let target = null;
+  if (!intent && pending.upgrade) {
+    target = pending.key ? await getOrderByKey(pending.key) : null;
+    if (!target || normEmail(target.email) !== email || target.revoked || productOfTier(target.tier) !== productOfTier(tier)) {
+      await notify('UPGRADE NOT APPLIED', [
+        `provider: ${provider.id}`, `ref: ${mdSafe(ref)}`, `buyer: ${maskEmail(email)}`,
+        `key: ${maskKey(pending.key)}`,
+        'the key is gone, revoked or for another product. nothing was issued; refund or fix by hand.',
+      ], 'error').catch(() => {});
+      return { ok: true, ignored: 'upgrade_key_missing', ref };
     }
-  } else {
-    // an upgrade changes the exact key it was bought for.
-    let existing = null;
-    if (pending?.upgrade && pending?.key) {
-      const byKey = await getOrderByKey(pending.key);
-      if (byKey && normEmail(byKey.email) === email) existing = byKey;
-    }
-    if (!existing) existing = await getOrder(email);
-    const acct = await issueKey(email, tier, existing, { upgrade: Boolean(pending?.upgrade) });
-    issuedAccounts.push(acct);
   }
 
-  const primaryAcct = issuedAccounts[0];
-
-  // evidence logging: store payment proof and delivery timestamps for dispute defense
-  const evidence = {
+  const expected = Number(pending.price ?? pending.priceDiff);
+  let evidence = intent ? intent.evidence : {
     provider: provider.id,
     ref,
     paidAt: new Date().toISOString(),
-    ...(captureEvidence || {}),
+    ...(Number.isFinite(expected) ? { price: expected } : {}),
+    ...(pending.tos ? { tosAcceptedAt: pending.tos.at, tosUa: pending.tos.ua || null, tosIpHash: pending.tos.ipHash || null } : {}),
   };
-  primaryAcct.evidence = Array.isArray(primaryAcct.evidence) ? primaryAcct.evidence : [];
-  primaryAcct.evidence.unshift(evidence);
-  primaryAcct.evidence = primaryAcct.evidence.slice(0, 10);
 
-  // stamp before the side effects so a retry after a lost response is a no-op.
-  await markFulfilled(provider.id, ref);
-  await dropPending(provider.id, ref);
-  try {
-    await store().setJSON(`paidref:${provider.id}:${ref}`, { keys: issuedAccounts.map(a => a.key), email });
-  } catch (e) { console.error('slate: payment index failed', e && e.message); }
-  if (captureEvidence?.captureId) {
-    try {
-      await store().setJSON(`cap:${captureEvidence.captureId}`, { keys: issuedAccounts.map(a => a.key), email });
-    } catch (e) { console.error('slate: capture index failed', e && e.message); }
+  // paypal: take the money before issuing. a retry after a crash finds the
+  // order already captured and carries on.
+  if (provider.id === 'paypal' && !intent) {
+    const res = body.resource || {};
+    let order = null;
+    let cap;
+    let orderId;
+    if (body.event_type === 'CHECKOUT.ORDER.APPROVED') {
+      orderId = res.id;
+      if (pending.paypalOrderId && orderId !== pending.paypalOrderId) {
+        await notify('WEBHOOK WARNING: paypal order does not match checkout', [`ref: ${mdSafe(ref)}`, `order: ${mdSafe(orderId)}`, 'nothing captured or issued.'], 'error').catch(() => {});
+        return { ok: true, ignored: 'order_mismatch', ref };
+      }
+      order = await provider.capture(orderId);
+      if (order.failed) {
+        await notify('WEBHOOK WARNING: PayPal capture refused', [`status: ${mdSafe(order.status)}`, `order: ${mdSafe(orderId)}`, 'no money taken, no key issued.'], 'error').catch(() => {});
+        return { ok: true, ignored: 'capture_failed', status: order.status };
+      }
+      cap = paypalCaptureOf(order);
+    } else {
+      cap = res;
+      orderId = res.supplementary_data?.related_ids?.order_id || pending.paypalOrderId || null;
+      if (pending.paypalOrderId && orderId && orderId !== pending.paypalOrderId) {
+        await notify('WEBHOOK WARNING: paypal capture does not match checkout', [`ref: ${mdSafe(ref)}`, `order: ${mdSafe(orderId)}`], 'error').catch(() => {});
+        return { ok: true, ignored: 'order_mismatch', ref };
+      }
+    }
+    const capStatus = cap?.status;
+    if (capStatus !== 'COMPLETED') {
+      // PENDING: paypal is holding the money (review, echeck). the key goes
+      // out on PAYMENT.CAPTURE.COMPLETED; the pending order stays for it.
+      await notify(capStatus === 'PENDING' ? 'PayPal payment held, key waits for it to clear' : 'WEBHOOK ERROR: PayPal capture incomplete', [
+        `status: ${mdSafe(capStatus || order?.status || 'unknown')}`, `order: ${mdSafe(orderId || 'unknown')}`, `ref: ${mdSafe(ref)}`,
+      ], 'error').catch(() => {});
+      return { ok: true, ignored: capStatus === 'PENDING' ? 'capture_pending' : 'capture_incomplete', status: capStatus || order?.status || null };
+    }
+    const got = Number(cap.amount?.value);
+    const currency = cap.amount?.currency_code || null;
+    if (Number.isFinite(expected) && expected > 0 && (currency !== 'USD' || !(got + 0.005 >= expected))) {
+      await notify('PAYPAL AMOUNT MISMATCH', [
+        `ref: ${mdSafe(ref)}`, `paid: ${mdSafe(cap.amount?.value)} ${mdSafe(currency || '')}`, `expected: ${expected} USD`,
+        'money was captured but no key was issued. refund it or confirm by hand.',
+      ], 'error').catch(() => {});
+      return { ok: true, ignored: 'amount_mismatch', ref };
+    }
+    evidence = {
+      ...evidence,
+      captureId: cap.id || null,
+      paypalOrderId: orderId || null,
+      payerEmail: order?.payer?.email_address || null,
+      payerId: order?.payer?.payer_id || null,
+      amount: cap.amount?.value || null,
+      currency,
+      capturedAt: cap.create_time || new Date().toISOString(),
+      webhookReceivedAt: new Date().toISOString(),
+      transmissionId: headers['paypal-transmission-id'] || null,
+    };
   }
 
-  let allEmailed = true;
-  for (const acct of issuedAccounts) {
-    const job = pending?.gift && pending?.senderEmail ? { kind: 'gift', senderEmail: pending.senderEmail }
-      : pending?.upgrade && pending?.fromTier ? { kind: 'upgrade', fromTier: pending.fromTier }
-      : { kind: 'key' };
-    const sent = await deliverEmail(acct, job);
-    if (!sent.emailed) {
+  // plan once, save the plan, then write it. a retry reuses the plan.
+  if (!intent) {
+    const existing = pending.upgrade ? target : await getOrder(email);
+    const accts = await planOrder(email, tier, existing, {
+      upgrade: Boolean(pending.upgrade),
+      renew: true,
+      paid: Number.isFinite(expected) && expected > 0 ? expected : undefined,
+    });
+    for (const a of accts) {
+      a.evidence = [{ ...evidence }, ...(Array.isArray(a.evidence) ? a.evidence : [])].slice(0, 10);
+    }
+    intent = {
+      v: 2, email, tier, ref, provider: provider.id,
+      keys: accts.map(a => a.key), accts, pending, evidence,
+      committed: false, at: Date.now(),
+    };
+    await writeIntent(provider.id, ref, intent);
+  }
+
+  let accts;
+  if (!intent.committed) {
+    for (const a of intent.accts) await commitIssue(a);
+    intent.committed = true;
+    intent.committedAt = Date.now();
+    await writeIntent(provider.id, ref, intent);
+    accts = intent.accts;
+  } else {
+    // already written by an earlier attempt: work from the live records so a
+    // change made since (a bind, a reset) is not rolled back.
+    accts = await Promise.all(intent.accts.map(async a => (await getOrderByKey(a.key)) || a));
+  }
+
+  if (intent.evidence?.captureId) {
+    await store().setJSON(`cap:${intent.evidence.captureId}`, { keys: intent.keys, email, ref, provider: provider.id });
+  }
+
+  const job = pending.gift && pending.senderEmail ? { kind: 'gift', senderEmail: pending.senderEmail }
+    : pending.upgrade && pending.fromTier ? { kind: 'upgrade', fromTier: pending.fromTier }
+    : { kind: 'key' };
+  let allEmailed = intent.emailed !== undefined ? Boolean(intent.emailed) : true;
+  if (intent.emailed === undefined) {
+    for (const acct of accts) {
+      const sent = await deliverEmail(acct, job);
+      if (sent.emailed) continue;
       allEmailed = false;
-      console.error('slate: key email failed', sent.reason, acct.email);
+      console.error('slate: key email failed', sent.reason, maskEmail(acct.email));
       const queued = await queueEmail(acct, job, sent.reason);
       // a queued email retries by itself; only tell the owner now if it could not be queued
       if (!queued) {
-        await notify('KEY EMAIL FAILED', [`buyer: ${acct.email}`, `key: ${maskKey(acct.key)}`, `reason: ${sent.reason || 'unknown'}`, 'not queued for retry'], 'error').catch(() => {});
+        await notify('KEY EMAIL FAILED', [`buyer: ${maskEmail(acct.email)}`, `key: ${maskKey(acct.key)}`, `reason: ${mdSafe(sent.reason || 'unknown')}`, 'not queued for retry'], 'error').catch(() => {});
       }
     }
+    intent.emailed = allEmailed;
+    try { await writeIntent(provider.id, ref, intent); } catch (e) { /* worst case a retry mails the key again */ }
   }
 
-  // finalize evidence with delivery proof
-  evidence.keyDeliveredAt = new Date().toISOString();
-  evidence.emailSent = allEmailed;
-  evidence.downloadUrl = `${siteUrl()}/.netlify/functions/download?key=${encodeURIComponent(primaryAcct.key)}`;
-  await saveOrder(primaryAcct);
+  // delivery proof on every key this payment paid for, for dispute defence.
+  const deliveredAt = new Date().toISOString();
+  for (const acct of accts) {
+    const ev = (acct.evidence || []).find(e => e && e.ref === ref && e.provider === provider.id);
+    if (!ev) continue;
+    ev.keyDeliveredAt = ev.keyDeliveredAt || deliveredAt;
+    ev.emailSent = allEmailed;
+    ev.downloadUrl = `${siteUrl()}/.netlify/functions/download?key=${encodeURIComponent(acct.key)}`;
+    await saveOrder(acct);
+  }
+
+  // referral: reward the referrer once, if a code was used at checkout.
+  if (pending.referralCode && !intent.referralDone) {
+    try { await redeemReferral(pending.referralCode, email); } catch (e) { console.error('slate: referral redeem error', e && e.message); }
+    intent.referralDone = true;
+    try { await writeIntent(provider.id, ref, intent); } catch (e) { /* the marker below still closes the order */ }
+  }
+
+  await markFulfilled(provider.id, ref);
+  await dropPending(provider.id, ref);
 
   /* the buyer role is no longer handed out by searching the server for the
      name typed at checkout: discord's search matches name prefixes, so it gave
      the role to whoever matched first. buyers get it from the verify button in
      discord, which ties the key to the account that clicks it. */
-  const discordTag = pending?.discord || '';
-
-  // referral: reward the referrer if a code was used at checkout
-  if (pending?.referralCode) {
-    await redeemReferral(pending.referralCode, email).catch(e =>
-      console.error('slate: referral redeem error', e && e.message)
-    );
-  }
-
-  const keyList = issuedAccounts.map(a => `${maskKey(a.key)} (${TIERS[a.tier]?.product || 'onyx'})`).join('\n');
-  await notify(isBundle ? 'BUNDLE SALE' : 'SALE', [], 'sale', [
+  const discordTag = pending.discord || '';
+  const tierDef = TIERS[tier];
+  const keyList = accts.map(a => `${maskKey(a.key)} (${TIERS[a.tier]?.product || 'onyx'})`).join('\n');
+  await notify(tierDef.bundle ? 'BUNDLE SALE' : pending.upgrade ? 'UPGRADE' : 'SALE', [], 'sale', [
     { name: 'key(s)', value: keyList },
-    { name: 'tier', value: TIERS[tier].label },
-    { name: 'price', value: `$${TIERS[tier].price}` },
-    { name: 'buyer', value: primaryAcct.email },
+    { name: 'tier', value: tierDef.label },
+    { name: 'price', value: `$${Number.isFinite(expected) && expected > 0 ? expected : tierDef.price}` },
+    { name: 'buyer', value: maskEmail(email) },
+    ...(pending.gift && pending.senderEmail ? [{ name: 'gift from', value: maskEmail(pending.senderEmail) }] : []),
     { name: 'provider', value: provider.id },
-    { name: 'email', value: allEmailed ? 'delivered' : 'PARTIAL OR FAILED' },
+    { name: 'email', value: allEmailed ? 'delivered' : 'PARTIAL OR FAILED (queued for retry)' },
     ...(discordTag ? [{ name: 'discord', value: `${mdSafe(discordTag)} (gets the role via the verify button)` }] : []),
     { name: 'admin', value: `[open console](${siteUrl()}/admin)`, inline: false },
   ]).catch(() => {});
 
-  return json(200, { ok: true, issued: true, provider: provider.id, emailed: allEmailed, keys: issuedAccounts.length });
-};
+  return { ok: true, issued: true, provider: provider.id, emailed: allEmailed, keys: accts.length };
+}
 
 /* ---------- refunds, reversals, chargebacks ----------
    paypal sends these once the webhook is subscribed to PAYMENT.CAPTURE.REFUNDED,
    PAYMENT.CAPTURE.REVERSED and CUSTOMER.DISPUTE.CREATED. nowpayments sends
-   payment_status "refunded". the key that money paid for is revoked and the
-   owner is told; a dispute only flags (the owner may win it), a refund or
-   reversal revokes. */
+   payment_status "refunded", cryptomus status "refund_paid". the keys that
+   money paid for are revoked and the owner is told; a dispute only flags
+   (the owner may win it), and so does a partial refund. a revoked key stays
+   dead: a later purchase mints a fresh key instead of reviving it. */
 function clawbackOf(providerId, body) {
   if (providerId === 'paypal') {
     const t = body.event_type || '';
     const r = body.resource || {};
-    if (t === 'PAYMENT.CAPTURE.REVERSED') return { kind: 'reversal', captureId: r.id, revoke: true };
+    if (t === 'PAYMENT.CAPTURE.REVERSED') return { kind: 'reversal', captureId: r.id, orderRef: r.custom_id || null, revoke: true };
     if (t === 'PAYMENT.CAPTURE.REFUNDED') {
       const up = (r.links || []).find(l => l.rel === 'up');
       const captureId = up?.href ? up.href.split('/').pop() : null;
-      return { kind: 'refund', captureId, revoke: true };
+      const total = r.seller_payable_breakdown?.total_refunded_amount?.value ?? r.amount?.value;
+      return { kind: 'refund', captureId, orderRef: r.custom_id || null, refunded: total == null ? null : Number(total), revoke: true };
     }
     if (t === 'CUSTOMER.DISPUTE.CREATED') {
       const tx = (r.disputed_transactions || [])[0] || {};
@@ -279,43 +392,62 @@ function clawbackOf(providerId, body) {
   if (providerId === 'nowpayments' && body.payment_status === 'refunded') {
     return { kind: 'refund', orderRef: String(body.order_id || ''), revoke: true };
   }
+  if (providerId === 'cryptomus' && body.status === 'refund_paid') {
+    return { kind: 'refund', orderRef: String(body.order_id || ''), revoke: true };
+  }
   return null;
 }
 
-async function handleClawback(providerId, c, body) {
+async function handleClawback(providerId, c) {
   let keys = [];
   try {
     if (c.captureId) {
-      const idx = await store().get(`cap:${c.captureId}`, { type: 'json' });
-      keys = idx?.keys || [];
-    } else if (c.orderRef) {
-      const idx = await store().get(`paidref:${providerId}:${c.orderRef}`, { type: 'json' });
+      const idx = await store().get(`cap:${c.captureId}`, { type: 'json', consistency: 'strong' });
       keys = idx?.keys || [];
     }
-  } catch (e) { /* fall through to the owner alert */ }
+    if (!keys.length && c.orderRef) {
+      const idx = await store().get(`paidref:${providerId}:${c.orderRef}`, { type: 'json', consistency: 'strong' });
+      keys = idx?.keys || [];
+    }
+  } catch (e) {
+    // a store error must not be acked: the processor retries.
+    return json(500, { error: 'store_unavailable' });
+  }
 
   const done = [];
+  let partial = false;
   for (const key of keys) {
     const acct = await getOrderByKey(key);
     if (!acct) continue;
-    if (c.revoke && !acct.revoked) {
-      acct.revoked = true;
-      acct.revokedAt = Date.now();
-      touch(acct, 'revoked', `${providerId} ${c.kind}`);
-      await saveOrder(acct);
-      const roleId = process.env.DISCORD_VERIFIED_ROLE_ID || '';
-      if (acct.discordId && roleId) removeRole(acct.discordId, roleId).catch(() => {});
+    let revoke = c.revoke;
+    if (revoke && c.kind === 'refund' && c.refunded != null && c.captureId) {
+      // a partial refund (goodwill credit) flags the key instead of killing it.
+      const ev = (acct.evidence || []).find(e => e && e.captureId === c.captureId);
+      const paidAmt = Number(ev?.amount);
+      if (Number.isFinite(paidAmt) && c.refunded + 0.005 < paidAmt) { revoke = false; partial = true; }
+    }
+    if (revoke) {
+      if (!acct.revoked) {
+        acct.revoked = true;
+        acct.revokedAt = Date.now();
+        acct.revokedReason = c.kind;
+        touch(acct, 'revoked', `${providerId} ${c.kind}`);
+        await saveOrder(acct);
+        const roleId = process.env.DISCORD_VERIFIED_ROLE_ID || '';
+        if (acct.discordId && roleId) await removeRole(acct.discordId, roleId).catch(() => {});
+      }
     } else {
-      touch(acct, 'flagged', `${providerId} ${c.kind} opened`);
+      touch(acct, 'flagged', `${providerId} ${partial ? 'partial refund' : `${c.kind} opened`}`);
       await saveOrder(acct);
     }
     done.push(maskKey(key));
   }
 
-  await notify(`PAYMENT ${c.kind.toUpperCase()}`, [
+  const verb = c.revoke && !partial ? 'revoked' : 'flagged';
+  await notify(`PAYMENT ${c.kind.toUpperCase()}${partial ? ' (PARTIAL)' : ''}`, [
     `provider: ${providerId}`,
     done.length
-      ? `${c.revoke ? 'revoked' : 'flagged'}: ${done.join(', ')}`
+      ? `${verb}: ${done.join(', ')}`
       : `no matching key found automatically (ref ${mdSafe(c.captureId || c.orderRef || 'none')}). check the admin console.`,
     c.kind === 'dispute' ? 'answer the dispute with the evidence saved on the order.' : '',
   ], 'error').catch(() => {});
@@ -324,5 +456,4 @@ async function handleClawback(providerId, c, body) {
 }
 
 // v1 handler shim loses the blob context; serve() runs it as a v2 function.
-import { serve } from '../lib/core.mjs';
 export default serve(handle);

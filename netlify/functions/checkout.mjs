@@ -1,16 +1,35 @@
-// POST /checkout { tier, email, provider? }
+// POST /checkout { tier, email, provider?, discord?, referral?, tos? }
 // GET  /checkout                      -> which processors are live and what they take
 //
 // the processor is picked by env, not by code. wire any one of paypal,
 // payop (cards + local rails), nowpayments or cryptomus (crypto),
 // and checkout starts using it.
+import { createHash } from 'node:crypto';
 import {
-  sellableTier, json, readBody, isEmail, normEmail, getOrder, issueKey,
+  sellableTier, json, readBody, badJson, isEmail, normEmail, issueOrder,
   sendKeyEmail, originOf, limited, putPending, rlHeaders, clientIp,
 } from '../lib/core.mjs';
 import { available, chooseProvider, methodList } from '../lib/payments.mjs';
 
 const PURCHASES_DISABLED = false;
+
+/* the free demo key path only ever runs on a local `netlify dev`. CONTEXT is
+   set to dev there; production, previews, branch deploys or a missing
+   CONTEXT all refuse, so a stray SLATE_DEMO=1 can never hand out keys. */
+export const demoAllowed = (env = process.env) =>
+  env.SLATE_DEMO === '1' && (env.CONTEXT === 'dev' || env.CONTEXT === 'local');
+
+/* proof for a dispute that the buyer ticked the terms box: when, from what
+   browser, and a hash of the address (not the address itself). */
+export function tosRecord(event, body) {
+  if (body.tos !== true && body.tosAccepted !== true) return null;
+  const h = event.headers || {};
+  return {
+    at: Date.now(),
+    ua: String(h['user-agent'] || '').slice(0, 200),
+    ipHash: createHash('sha256').update(`slate-tos:${clientIp(event)}`).digest('hex').slice(0, 16),
+  };
+}
 
 const handle = async event => {
   if (PURCHASES_DISABLED) {
@@ -25,6 +44,7 @@ const handle = async event => {
     });
   }
   if (event.httpMethod !== 'POST') return json(405, { error: 'method_not_allowed' });
+  if (badJson(event)) return json(400, { error: 'bad_json' });
 
   const body = readBody(event);
   const tier = body.tier;
@@ -33,11 +53,18 @@ const handle = async event => {
   const discordRaw = String(body.discord || '').trim().toLowerCase().replace(/^@/, '');
   const discord = /^[a-z0-9._]{2,32}$/.test(discordRaw) ? discordRaw : '';
 
+  // server-side on-sale list: retired tiers, and flint and bundles unless
+  // FLINT_ON_SALE=1, are refused whatever the page sends.
   const tierDef = sellableTier(tier);
   if (!tierDef) return json(400, { error: 'bad_tier' });
   if (!isEmail(email)) return json(400, { error: 'invalid_email' });
-  if (await limited(`checkout:${email}`)) return json(429, { error: 'rate_limited' }, rlHeaders(12, 0, 60));
-  if (await limited(`checkout:ip:${clientIp(event)}`, 20, 600_000)) return json(429, { error: 'rate_limited' }, rlHeaders(20, 0, 600));
+  const ip = clientIp(event);
+  if (await limited(`checkout:ip:${ip}`, 20, 600_000)) return json(429, { error: 'rate_limited' }, rlHeaders(20, 0, 600));
+  if (await limited(`checkout:${email}:${ip}`)) return json(429, { error: 'rate_limited' }, rlHeaders(12, 0, 60));
+  // every checkout makes an invoice that may mail the address: cap one
+  // address across all callers too, but loosely, so it cannot be used to
+  // lock a real buyer out for long.
+  if (await limited(`checkout:${email}`, 30, 600_000)) return json(429, { error: 'rate_limited' }, rlHeaders(30, 0, 600));
 
   const provider = chooseProvider(body.provider);
 
@@ -47,12 +74,14 @@ const handle = async event => {
       const basePrice = tierDef.price;
       const price = isCrypto ? Math.round(basePrice * 0.95 * 100) / 100 : basePrice;
       const session = await provider.create({ tier, email, origin: originOf(event), price });
-      const pending = { email, tier };
+      const pending = { email, tier, price };
       if (discord) pending.discord = discord;
       if (isCrypto) pending.cryptoDiscount = true;
       const refCode = String(body.referral || '').trim().toUpperCase();
       if (/^[A-Z0-9]{4,16}$/.test(refCode)) pending.referralCode = refCode;
       if (session.paypalOrderId) pending.paypalOrderId = session.paypalOrderId;
+      const tos = tosRecord(event, body);
+      if (tos) pending.tos = tos;
       await putPending(provider.id, session.id, pending);
 
       return json(200, { ok: true, url: session.url, provider: provider.id, ref: session.id, price });
@@ -62,19 +91,16 @@ const handle = async event => {
     }
   }
 
-  // nothing wired up: refuse, unless this is a non-production test deploy
-  const isDemo = process.env.SLATE_DEMO === '1'
-    && process.env.CONTEXT !== 'production';
-  if (!isDemo) return json(503, { error: 'no_payment' });
+  // nothing wired up: refuse, unless this is a local dev run with demo on
+  if (!demoAllowed()) return json(503, { error: 'no_payment' });
 
-  const existing = await getOrder(email);
-  const acct = await issueKey(email, tier, existing);
-  const sent = await sendKeyEmail(acct);
+  const accts = await issueOrder(email, tier, null, { renew: true });
+  const sent = await sendKeyEmail(accts[0]);
   return json(200, {
     ok: true,
     demo: true,
     emailed: sent.emailed,
-    key: sent.emailed ? undefined : acct.key,
+    key: sent.emailed ? undefined : accts[0].key,
   });
 };
 

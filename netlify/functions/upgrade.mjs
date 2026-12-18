@@ -1,9 +1,11 @@
-// POST /upgrade { email, key, targetTier }
+// POST /upgrade { email, key, targetTier } (toTier is accepted too, it is
+// what the key page sends)
 // key upgrade path: pay the difference to move to a higher tier.
 // returns the price difference and a checkout URL if a provider is available.
+// the pending order names the exact key, and the webhook upgrades only that key.
 import {
-  TIERS, tierOf, json, readBody, isEmail, normEmail, normKey, isKey,
-  getOrder, getOrderByKey, isRevoked, isActive, limited, putPending, originOf, safeEq,
+  TIERS, sellableTier, json, readBody, badJson, isEmail, normEmail, normKey, isKey,
+  getOrder, getOrderByKey, isRevoked, isActive, limited, putPending, originOf, safeEq, clientIp,
 } from '../lib/core.mjs';
 import { chooseProvider } from '../lib/payments.mjs';
 
@@ -21,15 +23,18 @@ const handle = async event => {
     return json(200, { ok: true, upgrades: UPGRADE_MAP });
   }
   if (event.httpMethod !== 'POST') return json(405, { error: 'method_not_allowed' });
+  if (badJson(event)) return json(400, { error: 'bad_json' });
 
   const body = readBody(event);
   const email = normEmail(body.email);
   const key = normKey(body.key);
-  const target = body.targetTier;
+  const target = typeof body.targetTier === 'string' ? body.targetTier : body.toTier;
 
   if (!isEmail(email)) return json(400, { error: 'invalid_email' });
   if (!isKey(key)) return json(400, { error: 'invalid_key' });
-  if (await limited(`upgrade:${email}`, 10)) return json(429, { error: 'rate_limited' });
+  const ip = clientIp(event);
+  if (await limited(`upgrade:ip:${ip}`, 30, 600_000)) return json(429, { error: 'rate_limited' });
+  if (await limited(`upgrade:${email}:${ip}`, 10)) return json(429, { error: 'rate_limited' });
 
   let acct = await getOrder(email);
   if (!acct || !safeEq(acct.key, key)) {
@@ -38,12 +43,12 @@ const handle = async event => {
     else return json(401, { error: 'no_order' });
   }
   if (isRevoked(acct)) return json(403, { error: 'revoked' });
+  // an ended key buys a new one; an upgrade only moves a live key up.
   if (!isActive(acct)) return json(403, { error: 'key_expired' });
 
   const current = TIERS[acct.tier];
-  const targetDef = tierOf(target);
+  const targetDef = sellableTier(target);
   if (!current || !targetDef) return json(400, { error: 'bad_tier' });
-  if (targetDef.retired) return json(400, { error: 'tier_retired' });
 
   const allowed = UPGRADE_MAP[acct.tier];
   if (!allowed || !allowed.includes(target)) return json(400, { error: 'invalid_upgrade' });
@@ -57,14 +62,17 @@ const handle = async event => {
   let session;
   try {
     session = await provider.create({ tier: target, email, origin: originOf(event), price: diff });
-    await putPending(provider.id, session.id, {
+    const pending = {
       email,
       key: acct.key,
       tier: target,
       upgrade: true,
       fromTier: acct.tier,
       priceDiff: diff,
-    });
+      price: diff,
+    };
+    if (session.paypalOrderId) pending.paypalOrderId = session.paypalOrderId;
+    await putPending(provider.id, session.id, pending);
   } catch (e) {
     console.error('slate upgrade:', provider.id, e && e.message);
     return json(503, { error: 'payment_failed', provider: provider.id });

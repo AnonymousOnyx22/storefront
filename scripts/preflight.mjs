@@ -15,6 +15,7 @@
 import { readFileSync, existsSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { PROVIDER_ENV } from '../netlify/lib/provider-env.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const STOREFRONT = resolve(HERE, '..');
@@ -65,39 +66,31 @@ const PLACEHOLDER = /your-domain|example\.com|changeme|xxx/i;
 const masked = v => (v.length <= 8 ? '*'.repeat(v.length) : `${v.slice(0, 3)}…${v.slice(-2)} (${v.length})`);
 
 // ---- payments: at least one complete provider --------------------------
-const PROVIDERS = [
-  {
-    id: 'paypal',
-    label: 'PayPal REST',
-    vars: ['PAYPAL_CLIENT_ID', 'PAYPAL_SECRET', 'PAYPAL_WEBHOOK_ID'],
-  },
-  {
-    id: 'nowpayments',
-    label: 'crypto, no approval, no chargebacks',
-    vars: ['NOWPAYMENTS_API_KEY', 'NOWPAYMENTS_IPN_SECRET'],
-  },
-  {
-    id: 'cryptomus',
-    label: 'crypto, backup',
-    vars: ['CRYPTOMUS_MERCHANT', 'CRYPTOMUS_KEY'],
-  },
-  {
-    id: 'payop',
-    label: 'cards + local rails (needs approval)',
-    vars: ['PAYOP_PUBLIC_KEY', 'PAYOP_SECRET'],
-  },
-];
+// the var lists are the same ones checkout uses (netlify/lib/provider-env.mjs),
+// so a provider is OK here exactly when checkout will hand buyers to it.
+const LABELS = {
+  paypal: 'PayPal REST',
+  nowpayments: 'crypto, no approval, no chargebacks',
+  cryptomus: 'crypto, backup',
+  payop: 'cards + local rails (needs approval)',
+};
+const PROVIDERS = Object.entries(PROVIDER_ENV).map(([id, vars]) => ({ id, vars, label: LABELS[id] || id }));
 
 const live = PROVIDERS.filter(p => p.vars.every(has));
 for (const p of PROVIDERS) {
   const missing = p.vars.filter(v => !has(v));
-  // one live provider is all a sale needs, so the individual rows are
-  // informational. only the aggregate below is a blocker.
   if (!missing.length) add('payments', p.id, 'OK', p.label);
+  // half set up usually means the owner thinks it is live while checkout
+  // skips it (or, for paypal, buyers would pay and never get a key).
+  else if (missing.length < p.vars.length) add('payments', p.id, 'PARTIAL', `missing ${missing.join(', ')}: checkout skips this provider`);
   else add('payments', p.id, 'off', `missing ${missing.join(', ')}`);
 }
 add('payments', 'any provider live', live.length ? 'OK' : 'MISSING',
-  live.length ? live.map(p => p.id).join(', ') : 'checkout will return no_provider');
+  live.length ? `${live.map(p => p.id).join(', ')} (checkout uses ${live[0].id} first)` : 'checkout will return no_payment');
+if (live.some(p => p.id === 'paypal')) {
+  add('payments', 'PAYPAL_SANDBOX', get('PAYPAL_SANDBOX') === '1' ? 'DANGER' : 'OK',
+    get('PAYPAL_SANDBOX') === '1' ? 'sandbox: no real money is taken' : 'live api');
+}
 
 // ---- email: key delivery ----------------------------------------------
 add('email', 'RESEND_API_KEY', has('RESEND_API_KEY') ? 'OK' : 'MISSING',
@@ -108,8 +101,10 @@ add('email', 'SLATE_FROM', from && !PLACEHOLDER.test(from) ? 'OK' : 'MISSING',
 
 // ---- delivery: the gated download -------------------------------------
 const dl = get('SLATE_DOWNLOAD_URL');
-add('delivery', 'SLATE_DOWNLOAD_URL', dl ? 'OK' : 'OK',
-  dl ? dl : 'serving from Netlify Blobs (artifact:latest)');
+const dlOk = !dl || (/^https:\/\//.test(dl) && !PLACEHOLDER.test(dl));
+add('delivery', 'SLATE_DOWNLOAD_URL', dlOk ? 'OK' : 'MISSING',
+  !dl ? 'serving from Netlify Blobs (upload with scripts/upload-artifact.mjs)'
+    : dlOk ? dl : 'not an https url, or still a placeholder');
 
 const site = get('SLATE_SITE_URL');
 add('delivery', 'SLATE_SITE_URL',
@@ -124,11 +119,14 @@ add('console', 'ADMIN_TOKEN',
 // TOTP removed: admin console uses token-only auth
 
 // ---- optional ----------------------------------------------------------
-const hooks = ['DISCORD_WEBHOOK_SALES', 'DISCORD_WEBHOOK_TICKETS'].filter(has);
+// DISCORD_WEBHOOK_URL is the public announcements hook: private alerts never
+// fall back to it, so it does not count as a feed here.
+const hooks = ['DISCORD_WEBHOOK_SALES', 'DISCORD_WEBHOOK_ERRORS', 'DISCORD_WEBHOOK_TICKETS'].filter(has);
 add('optional', 'discord feeds',
-  hooks.length ? 'OK' : has('DISCORD_WEBHOOK_URL') ? 'OK' : 'off',
+  hooks.length ? 'OK' : 'off',
   hooks.length ? hooks.map(h => h.replace('DISCORD_WEBHOOK_', '').toLowerCase()).join(' + ')
-    : has('DISCORD_WEBHOOK_URL') ? 'single webhook, both feeds' : 'no notifications, the console is the only signal');
+    : has('DISCORD_WEBHOOK_URL') ? 'only the public announcements hook is set; sales and error alerts are off'
+      : 'no notifications, the console is the only signal');
 
 // ---- safety ------------------------------------------------------------
 add('safety', 'SLATE_DEMO', get('SLATE_DEMO') === '1' ? 'DANGER' : 'OK',
@@ -160,26 +158,44 @@ await probe('nowpayments', async () => {
   return 'api key accepted';
 });
 
+const sendDomain = (from.match(/@([^>\s]+)/) || [])[1] || 'useslate.net';
+
 await probe('resend', async () => {
   if (!has('RESEND_API_KEY')) throw new Error('no key');
-  // send a validation request; Resend returns 422 for missing fields, 401 for bad key
-  const r = await fetch('https://api.resend.com/emails', {
-    method: 'POST',
-    headers: {
-      authorization: `Bearer ${get('RESEND_API_KEY')}`,
-      'content-type': 'application/json',
-    },
-    body: JSON.stringify({ from: 'test@test.invalid', to: 'test@test.invalid', subject: 'x' }),
+  // read-only: list the account's domains and check the sender's is verified.
+  // (a send-only key cannot list domains; that is reported, not failed.)
+  const r = await fetch('https://api.resend.com/domains', {
+    headers: { authorization: `Bearer ${get('RESEND_API_KEY')}` },
     ...timeout(8000),
   });
-  if (r.status === 401 || r.status === 403) throw new Error('api key rejected');
-  // 422 = validation error, meaning the key itself is good
-  if (r.status === 422 || r.status === 400) return 'api key accepted';
+  if (r.status === 401) throw new Error('api key rejected');
+  if (r.status === 403) return 'key accepted (send-only, domain not checked)';
   if (!r.ok) throw new Error(`status ${r.status}`);
-  return 'api key accepted';
+  const j = await r.json();
+  const d = (j.data || []).find(x => String(x.name).toLowerCase() === sendDomain.toLowerCase());
+  if (!d) throw new Error(`${sendDomain} is not added in resend`);
+  if (d.status !== 'verified') throw new Error(`${sendDomain} is ${d.status} in resend, not verified`);
+  return `${sendDomain} verified`;
 });
 
-const hook = get('DISCORD_WEBHOOK_SALES') || get('DISCORD_WEBHOOK_TICKETS') || get('DISCORD_WEBHOOK_URL');
+await probe('paypal', async () => {
+  if (!live.some(p => p.id === 'paypal')) return 'not configured';
+  const base = get('PAYPAL_SANDBOX') === '1' ? 'https://api-m.sandbox.paypal.com' : 'https://api-m.paypal.com';
+  const r = await fetch(`${base}/v1/oauth2/token`, {
+    method: 'POST',
+    headers: {
+      authorization: `Basic ${Buffer.from(`${get('PAYPAL_CLIENT_ID')}:${get('PAYPAL_SECRET')}`).toString('base64')}`,
+      'content-type': 'application/x-www-form-urlencoded',
+    },
+    body: 'grant_type=client_credentials',
+    ...timeout(8000),
+  });
+  if (r.status === 401) throw new Error('client id or secret rejected');
+  if (!r.ok) throw new Error(`status ${r.status}`);
+  return 'credentials accepted';
+});
+
+const hook = get('DISCORD_WEBHOOK_SALES') || get('DISCORD_WEBHOOK_ERRORS') || get('DISCORD_WEBHOOK_TICKETS');
 if (hook) {
   await probe('discord webhook', async () => {
     const r = await fetch(hook, timeout(8000));
@@ -203,17 +219,18 @@ await probe('download', async () => {
 // ---- dns: email deliverability -----------------------------------------
 import { resolve as dnsResolve } from 'node:dns/promises';
 
+// resend sends from the send.<domain> return path, so its SPF lives there.
 await probe('spf record', async () => {
-  const domain = (from.match(/@([^>]+)/) || [])[1] || 'useslate.net';
+  const domain = `send.${sendDomain}`;
   const records = await dnsResolve(domain, 'TXT');
-  const spf = records.flat().find(r => r.startsWith('v=spf1'));
-  if (!spf) throw new Error(`no SPF record on ${domain} -- add: v=spf1 include:send.resend.com ~all`);
-  if (!spf.includes('resend')) throw new Error(`SPF exists but does not include resend: ${spf}`);
+  const spf = records.map(r => r.join('')).find(r => r.startsWith('v=spf1'));
+  if (!spf) throw new Error(`no SPF record on ${domain} -- add the one resend shows for the domain`);
+  if (!spf.includes('amazonses') && !spf.includes('resend')) throw new Error(`SPF on ${domain} does not include resend's sender: ${spf}`);
   return spf.slice(0, 80);
 });
 
 await probe('dmarc record', async () => {
-  const domain = (from.match(/@([^>]+)/) || [])[1] || 'useslate.net';
+  const domain = sendDomain;
   const records = await dnsResolve(`_dmarc.${domain}`, 'TXT');
   const dmarc = records.flat().find(r => r.startsWith('v=DMARC1'));
   if (!dmarc) throw new Error(`no DMARC record on _dmarc.${domain} -- add: v=DMARC1; p=quarantine`);
@@ -221,22 +238,22 @@ await probe('dmarc record', async () => {
 });
 
 await probe('dkim record', async () => {
-  const domain = (from.match(/@([^>]+)/) || [])[1] || 'useslate.net';
+  const domain = sendDomain;
   const records = await dnsResolve(`resend._domainkey.${domain}`, 'TXT');
-  const dkim = records.flat().find(r => r.includes('p='));
+  const dkim = records.map(r => r.join('')).find(r => r.includes('p='));
   if (!dkim) throw new Error(`no DKIM record for resend on ${domain}`);
   return 'resend DKIM key present';
 });
 
 // --------------------------------------------------------------- report
 
-const CRITICAL = new Set(['MISSING', 'WEAK', 'DANGER']);
+const CRITICAL = new Set(['MISSING', 'WEAK', 'DANGER', 'PARTIAL']);
 const bad = rows.filter(r => CRITICAL.has(r.state));
 
 if (JSON_OUT) {
   console.log(JSON.stringify({ sources, rows, live: liveResults, ok: !bad.length }, null, 2));
 } else {
-  const C = { OK: '\x1b[32m', off: '\x1b[90m', MISSING: '\x1b[31m', WEAK: '\x1b[33m', DANGER: '\x1b[35m', reset: '\x1b[0m', dim: '\x1b[90m' };
+  const C = { OK: '\x1b[32m', off: '\x1b[90m', MISSING: '\x1b[31m', WEAK: '\x1b[33m', PARTIAL: '\x1b[33m', DANGER: '\x1b[35m', reset: '\x1b[0m', dim: '\x1b[90m' };
   console.log('');
   console.log('  slate preflight' + (LIVE ? '  (live)' : ''));
   console.log('  ' + '─'.repeat(66));

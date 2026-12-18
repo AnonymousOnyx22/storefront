@@ -10,7 +10,8 @@
 // the point of the registry is that swapping processors is an env change, not a
 // code change. no sdk, no npm install, plain fetch.
 import { createHmac, createHash, timingSafeEqual, randomBytes } from 'node:crypto';
-import { TIERS, tierOf } from './core.mjs';
+import { tierOf } from './core.mjs';
+import { providerReady } from './provider-env.mjs';
 // every outside call gets a 15 second limit, so a hung provider cannot stall a function.
 const fetch = (url, opts = {}) => globalThis.fetch(url, { signal: AbortSignal.timeout(15000), ...opts });
 
@@ -66,7 +67,7 @@ const nowpayments = {
   methods: ['btc', 'eth', 'usdt', 'usdc', 'ltc', 'xmr', 'trx'],
   // both required: without the ipn secret the webhook can never verify a
   // callback, so an invoice could be created and paid but never fulfilled.
-  configured: () => Boolean(process.env.NOWPAYMENTS_API_KEY && process.env.NOWPAYMENTS_IPN_SECRET),
+  configured: () => providerReady('nowpayments'),
   async create({ tier, email, origin, price }) {
     const t = tierOf(tier);
     if (!t) throw new Error('bad_tier');
@@ -76,7 +77,7 @@ const nowpayments = {
       price_currency: 'usd',
       order_id: order,
       order_description: `${t.product ? t.product[0].toUpperCase() + t.product.slice(1) : 'Onyx'} ${t.label}`,
-      ipn_callback_url: `${origin}/.netlify/functions/payment-webhook`,
+      ipn_callback_url: `${origin}/.netlify/functions/payment-webhook?p=nowpayments`,
       success_url: `${origin}/checkout.html?paid=1`,
       cancel_url: `${origin}/checkout.html?cancel=1`,
       customer_email: email,
@@ -107,7 +108,7 @@ const payop = {
   id: 'payop',
   label: 'card or local',
   methods: ['visa', 'mastercard', 'paypal', 'crypto'],
-  configured: () => Boolean(process.env.PAYOP_PUBLIC_KEY && process.env.PAYOP_SECRET),
+  configured: () => providerReady('payop'),
   async create({ tier, email, origin, price }) {
     const t = tierOf(tier);
     if (!t) throw new Error('bad_tier');
@@ -119,7 +120,7 @@ const payop = {
       language: 'en',
       resultUrl: `${origin}/checkout.html?paid=1`,
       failUrl: `${origin}/checkout.html?cancel=1`,
-      serverCallbackUrl: `${origin}/.netlify/functions/payment-webhook`,
+      serverCallbackUrl: `${origin}/.netlify/functions/payment-webhook?p=payop`,
     }), { 'content-type': 'application/json' });
     const url = data && data.data && (data.data.redirectUrl || data.data.url);
     if (!url) throw new Error('payop: no invoice url');
@@ -140,7 +141,7 @@ const cryptomus = {
   id: 'cryptomus',
   label: 'crypto',
   methods: ['btc', 'eth', 'usdt', 'trx', 'ltc'],
-  configured: () => Boolean(process.env.CRYPTOMUS_MERCHANT && process.env.CRYPTOMUS_KEY),
+  configured: () => providerReady('cryptomus'),
   async create({ tier, email, origin, price }) {
     const t = tierOf(tier);
     if (!t) throw new Error('bad_tier');
@@ -150,7 +151,8 @@ const cryptomus = {
       currency: 'USD',
       order_id: order,
       url_return: `${origin}/checkout.html?paid=1`,
-      url_callback: `${origin}/.netlify/functions/payment-webhook`,
+      // cryptomus sends no signature header, so the callback names itself.
+      url_callback: `${origin}/.netlify/functions/payment-webhook?p=cryptomus`,
     });
     const sign = createHash('md5')
       .update(Buffer.from(body, 'utf8').toString('base64') + process.env.CRYPTOMUS_KEY)
@@ -165,49 +167,68 @@ const cryptomus = {
     return { url, id: order };
   },
   // cryptomus webhooks put the signature inside the json body as "sign":
-  // md5(base64(body without sign, with php-style escaped slashes) + key).
-  // a "sign" header (older style) is still accepted.
+  // md5(base64(json of the body without sign) + key), where the json is what
+  // php's json_encode makes: slashes escaped as \/ and, by default, non-ascii
+  // as \uXXXX. both unicode forms are tried, since either needs the key.
   verify(rawBody, headers) {
     const key = process.env.CRYPTOMUS_KEY;
     if (!key) return false;
-    const md5 = s => createHash('md5').update(Buffer.from(s, 'utf8').toString('base64') + key).digest('hex');
-    if (headers['sign']) return hexEq(md5(rawBody), headers['sign']);
     let obj;
     try { obj = JSON.parse(rawBody); } catch { return false; }
-    if (!obj || typeof obj !== 'object' || !obj.sign) return false;
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj) || typeof obj.sign !== 'string') return false;
     const { sign, ...rest } = obj;
-    return hexEq(md5(JSON.stringify(rest).replace(/\//g, '\\/')), sign);
+    const md5 = s => createHash('md5').update(Buffer.from(s, 'utf8').toString('base64') + key).digest('hex');
+    const php = JSON.stringify(rest).replace(/\//g, '\\/');
+    const ascii = php.replace(/[\u0080-\uffff]/g, c => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+    return hexEq(md5(php), sign) || (ascii !== php && hexEq(md5(ascii), sign));
   },
 };
 
 /* ------------------------------------------------------------------ paypal
    PayPal REST API (v2 Orders). buyer lands on paypal's hosted checkout,
    pays, paypal sends CHECKOUT.ORDER.APPROVED webhook, we capture and
-   issue. three env vars: PAYPAL_CLIENT_ID, PAYPAL_SECRET, PAYPAL_WEBHOOK_ID. */
+   issue. three env vars: PAYPAL_CLIENT_ID, PAYPAL_SECRET, PAYPAL_WEBHOOK_ID.
+   subscribe the webhook to CHECKOUT.ORDER.APPROVED, PAYMENT.CAPTURE.COMPLETED
+   (a capture that was held for review), PAYMENT.CAPTURE.REFUNDED,
+   PAYMENT.CAPTURE.REVERSED and CUSTOMER.DISPUTE.CREATED. */
+function paypalBase() {
+  return process.env.PAYPAL_SANDBOX === '1'
+    ? 'https://api-m.sandbox.paypal.com'
+    : 'https://api-m.paypal.com';
+}
+
+// the token is cached per api host and client id, so flipping sandbox or
+// rotating credentials never reuses a token from the other account.
 let _paypalToken = null;
 let _paypalTokenExp = 0;
+let _paypalTokenFor = '';
 
 async function paypalAuth() {
-  if (_paypalToken && Date.now() < _paypalTokenExp) return _paypalToken;
-  const sandbox = process.env.PAYPAL_SANDBOX === '1';
-  const base = sandbox ? 'https://api-m.sandbox.paypal.com' : 'https://api-m.paypal.com';
+  const base = paypalBase();
+  const who = `${base}|${process.env.PAYPAL_CLIENT_ID || ''}`;
+  if (_paypalToken && _paypalTokenFor === who && Date.now() < _paypalTokenExp) return _paypalToken;
   const creds = Buffer.from(`${process.env.PAYPAL_CLIENT_ID}:${process.env.PAYPAL_SECRET}`).toString('base64');
   const r = await fetch(`${base}/v1/oauth2/token`, {
     method: 'POST',
     headers: { authorization: `Basic ${creds}`, 'content-type': 'application/x-www-form-urlencoded' },
     body: 'grant_type=client_credentials',
   });
-  const data = await r.json();
-  if (!data.access_token) throw new Error('paypal auth failed');
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok || !data.access_token) throw new Error(`paypal auth failed: ${r.status}`);
+  const life = Number(data.expires_in);
   _paypalToken = data.access_token;
-  _paypalTokenExp = Date.now() + (data.expires_in - 60) * 1000;
+  _paypalTokenFor = who;
+  _paypalTokenExp = Date.now() + (Number.isFinite(life) && life > 120 ? life - 60 : 300) * 1000;
   return _paypalToken;
 }
 
-function paypalBase() {
-  return process.env.PAYPAL_SANDBOX === '1'
-    ? 'https://api-m.sandbox.paypal.com'
-    : 'https://api-m.paypal.com';
+/* a capture counts only when paypal says the money itself moved: the
+   order's first capture is COMPLETED, not just the order. */
+export function paypalCaptureOf(order) {
+  const cap = order && order.purchase_units && order.purchase_units[0]
+    && order.purchase_units[0].payments && order.purchase_units[0].payments.captures
+    && order.purchase_units[0].payments.captures[0];
+  return cap || null;
 }
 
 const paypal = {
@@ -216,7 +237,7 @@ const paypal = {
   methods: ['paypal'],
   // the webhook id is required too: without it verify() refuses every
   // callback, so buyers would pay and never get a key.
-  configured: () => Boolean(process.env.PAYPAL_CLIENT_ID && process.env.PAYPAL_SECRET && process.env.PAYPAL_WEBHOOK_ID),
+  configured: () => providerReady('paypal'),
   async create({ tier, email, origin, price }) {
     const t = tierOf(tier);
     if (!t) throw new Error('bad_tier');
@@ -227,6 +248,9 @@ const paypal = {
       intent: 'CAPTURE',
       purchase_units: [{
         reference_id: order,
+        // custom_id rides along on the capture, so capture and refund events
+        // can be tied back to the order without another api call.
+        custom_id: order,
         description: `${t.product ? t.product[0].toUpperCase() + t.product.slice(1) : 'Onyx'} ${t.label}`,
         amount: { currency_code: 'USD', value: finalPrice.toFixed(2) },
       }],
@@ -248,29 +272,46 @@ const paypal = {
     if (!approve?.href) throw new Error('paypal: no approval url');
     return { url: approve.href, id: order, paypalOrderId: data.id };
   },
+  /* paypal checks its own signature. the event goes back byte for byte (not
+     re-serialised), because a re-encoded number or escape can fail the check. */
   async verify(rawBody, headers) {
     const webhookId = process.env.PAYPAL_WEBHOOK_ID;
     if (!webhookId) return false;
+    if (!headers['paypal-transmission-id'] || !headers['paypal-transmission-sig']) return false;
+    try { JSON.parse(rawBody); } catch (e) { return false; }
     const token = await paypalAuth();
+    const head = JSON.stringify({
+      auth_algo: headers['paypal-auth-algo'] || '',
+      cert_url: headers['paypal-cert-url'] || '',
+      transmission_id: headers['paypal-transmission-id'] || '',
+      transmission_sig: headers['paypal-transmission-sig'] || '',
+      transmission_time: headers['paypal-transmission-time'] || '',
+      webhook_id: webhookId,
+    });
     const r = await fetch(`${paypalBase()}/v1/notifications/verify-webhook-signature`, {
       method: 'POST',
       headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-      body: JSON.stringify({
-        auth_algo: headers['paypal-auth-algo'] || '',
-        cert_url: headers['paypal-cert-url'] || '',
-        transmission_id: headers['paypal-transmission-id'] || '',
-        transmission_sig: headers['paypal-transmission-sig'] || '',
-        transmission_time: headers['paypal-transmission-time'] || '',
-        webhook_id: webhookId,
-        webhook_event: JSON.parse(rawBody),
-      }),
+      body: `${head.slice(0, -1)},"webhook_event":${rawBody}}`,
     });
-    const result = await r.json();
+    if (!r.ok) throw new Error(`paypal verify ${r.status}`);
+    const result = await r.json().catch(() => ({}));
     return result.verification_status === 'SUCCESS';
   },
-  // the request id makes a repeated capture return the first result instead
-  // of failing. an order that was already captured (a retry after a crash)
-  // is read back so the webhook can still finish the sale.
+  async getOrder(paypalOrderId) {
+    const token = await paypalAuth();
+    const r = await fetch(`${paypalBase()}/v2/checkout/orders/${encodeURIComponent(paypalOrderId)}`, {
+      headers: { authorization: `Bearer ${token}` },
+    });
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(`paypal order ${r.status}`);
+    return data;
+  },
+  /* capture an approved order. the request id makes a repeat return the
+     first result; an order that was already captured (a retry after a
+     crash, 422 ORDER_ALREADY_CAPTURED) is read back and counts as captured.
+     returns the order, with status from the order and the money in
+     paypalCaptureOf(order). any other failure throws, so the webhook answers
+     5xx and paypal retries. */
   async capture(paypalOrderId) {
     const token = await paypalAuth();
     const id = encodeURIComponent(paypalOrderId);
@@ -281,20 +322,19 @@ const paypal = {
         'content-type': 'application/json',
         'paypal-request-id': `slate-capture-${paypalOrderId}`,
       },
-      signal: AbortSignal.timeout(15000),
     });
     const data = await r.json().catch(() => ({}));
     if (r.ok) return data;
-    const already = (data.details || []).some(d => d.issue === 'ORDER_ALREADY_CAPTURED');
-    if (already) {
-      const g = await fetch(`${paypalBase()}/v2/checkout/orders/${id}`, {
-        headers: { authorization: `Bearer ${token}` },
-        signal: AbortSignal.timeout(15000),
-      });
-      const order = await g.json().catch(() => ({}));
-      if (g.ok) return order;
+    const already = r.status === 422 && (data.details || []).some(d => d.issue === 'ORDER_ALREADY_CAPTURED');
+    if (already) return this.getOrder(paypalOrderId);
+    const issue = (data.details || []).map(d => d.issue).filter(Boolean).join(',');
+    // a 4xx (declined card, order not approved) will not fix itself on a
+    // retry: hand it back as a failed status. 5xx and 429 throw so paypal
+    // tries again.
+    if (r.status >= 400 && r.status < 500 && r.status !== 429) {
+      return { status: issue || data.name || `http_${r.status}`, failed: true };
     }
-    return { status: data.name || `http_${r.status}` };
+    throw new Error(`paypal capture ${r.status} ${data.name || ''} ${issue}`.trim());
   },
 };
 

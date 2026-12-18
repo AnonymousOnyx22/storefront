@@ -8,8 +8,8 @@
 // engineer. anything stronger needs a server-issued challenge, which is not
 // worth the support load at this price.
 import {
-  json, readBody, normKey, isKey, getOrderByKey, saveOrder, expiresAt,
-  isRevoked, touch, limited, normHwid, normMachineName, TIERS, rlHeaders,
+  json, readBody, badJson, normKey, isKey, getOrderByKey, saveOrder, expiresAt,
+  isRevoked, touch, limited, normHwid, normMachineName, TIERS, rlHeaders, clientIp,
 } from '../lib/core.mjs';
 
 const clean = (v, n) => String(v || '').replace(/[^\w .:\-]/g, '').trim().slice(0, n);
@@ -17,8 +17,9 @@ const clean = (v, n) => String(v || '').replace(/[^\w .:\-]/g, '').trim().slice(
 const handle = async event => {
   if (event.httpMethod !== 'POST') return json(405, { error: 'method_not_allowed' });
 
-  const ip = (event.headers || {})['x-nf-client-connection-ip'] || 'unknown';
+  const ip = clientIp(event);
   if (await limited(`activate:ip:${ip}`, 60, 300_000)) return json(429, { error: 'rate_limited' }, rlHeaders(60, 0, 300));
+  if (badJson(event)) return json(400, { error: 'bad_json' });
 
   const body = readBody(event);
   const key = normKey(body.key);

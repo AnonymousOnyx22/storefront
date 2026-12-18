@@ -1,9 +1,10 @@
 // POST /signin { email, key } -> account
 // the key is the password. no sessions, no cookies, nothing to steal server side.
-import { json, readBody, isEmail, normEmail, normKey, isKey, getOrder, getOrderByKey, publicAccount, isRevoked, limited, safeEq, clientIp } from '../lib/core.mjs';
+import { json, readBody, badJson, isEmail, normEmail, normKey, isKey, getOrder, getOrderByKey, publicAccount, isRevoked, limited, safeEq, clientIp } from '../lib/core.mjs';
 
 const handle = async event => {
   if (event.httpMethod !== 'POST') return json(405, { error: 'method_not_allowed' });
+  if (badJson(event)) return json(400, { error: 'bad_json' });
 
   const body = readBody(event);
   const email = normEmail(body.email);
@@ -11,8 +12,12 @@ const handle = async event => {
 
   if (!isEmail(email)) return json(400, { error: 'invalid_email' });
   if (!isKey(key)) return json(400, { error: 'invalid_key' });
-  if (await limited(`signin:${email}`)) return json(429, { error: 'rate_limited' });
-  if (await limited(`signin:ip:${clientIp(event)}`, 30, 600_000)) return json(429, { error: 'rate_limited' });
+  // keyed on the caller's address as well as the email: a limit on the email
+  // alone let anyone lock a buyer out of their own key page. a key has 80
+  // bits, so guessing is not what these limits are for.
+  const ip = clientIp(event);
+  if (await limited(`signin:ip:${ip}`, 30, 600_000)) return json(429, { error: 'rate_limited' });
+  if (await limited(`signin:${email}:${ip}`)) return json(429, { error: 'rate_limited' });
 
   let acct = await getOrder(email);
   if (!acct || !safeEq(acct.key, key)) {

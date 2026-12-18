@@ -84,13 +84,30 @@ const tooLarge = () => new Response(JSON.stringify({ error: 'too_large' }), {
   headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
 });
 
+/* read the body but stop at the cap, so a chunked upload with no
+   content-length cannot make the function buffer megabytes first. */
+async function readCapped(request) {
+  if (!request.body) return '';
+  const reader = request.body.getReader();
+  const chunks = [];
+  let n = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    n += value.byteLength;
+    if (n > MAX_BODY) { reader.cancel().catch(() => {}); return null; }
+    chunks.push(Buffer.from(value));
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
+
 export const serve = handler => async (request, context) => {
   const url = new URL(request.url);
   const method = request.method.toUpperCase();
   const declared = Number(request.headers.get('content-length') || 0);
   if (declared > MAX_BODY) return tooLarge();
-  const body = method === 'GET' || method === 'HEAD' ? '' : await request.text();
-  if (body.length > MAX_BODY) return tooLarge();
+  const body = method === 'GET' || method === 'HEAD' ? '' : await readCapped(request);
+  if (body === null) return tooLarge();
   const event = {
     httpMethod: method,
     path: url.pathname,
@@ -138,11 +155,19 @@ export function json(statusCode, body, extra = {}) {
   };
 }
 
-export function readBody(event) {
-  if (!event.body) return {};
+/* a request body as a plain object. junk, or json that is not an object
+   (null, 1, "x", []), comes back as {} so a handler never reads a property
+   off null. badJson() tells a handler to answer 400 instead. */
+function parseBody(event) {
+  if (!event || !event.body) return { ok: true, body: {} };
   const raw = event.isBase64Encoded ? Buffer.from(event.body, 'base64').toString('utf8') : event.body;
-  try { return JSON.parse(raw); } catch (e) { return {}; }
+  let v;
+  try { v = JSON.parse(raw); } catch (e) { return { ok: false, body: {} }; }
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return { ok: false, body: {} };
+  return { ok: true, body: v };
 }
+export function readBody(event) { return parseBody(event).body; }
+export const badJson = event => !parseBody(event).ok;
 
 /* strict on purpose: emails become blob keys and show up in the admin panel,
    discord and outgoing mail, so anything outside plain address characters is
@@ -175,16 +200,22 @@ export const sellableTier = id => { const t = tierOf(id); return onSale(t) ? t :
    fake a link, heading or bold alert line. */
 export const mdSafe = v => String(v == null ? '' : v).replace(/([\\`*_~|>\[\]()#])/g, '\\$1');
 export const maskKey = k => { const s = String(k || ''); return s.length > 4 ? `SLT-****-****-****-${s.slice(-4)}` : '****'; };
+/* first letter and the domain only, for discord and logs. */
+export const maskEmail = e => {
+  const s = String(e || '');
+  const at = s.lastIndexOf('@');
+  return at < 1 ? '***' : `${s[0]}***${s.slice(at)}`;
+};
 export const normEmail = s => String(s || '').trim().toLowerCase();
 export const normKey = s => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/^SLT/, '').slice(0, 16)
   .replace(/(.{4})(?=.)/g, '$1-').replace(/^/, 'SLT-');
 export const isKey = s => /^SLT(-\w{4}){4}$/.test(s);
-/* one canonical machine fingerprint for every path that stores one. the CLI
-   (activate.mjs) and the web simulate-activation (account.mjs) must agree
-   byte-for-byte or a bound account can never match the machine that binds it. */
+/* one canonical machine fingerprint for every path that stores or compares
+   one (activate.mjs, admin tools), so a bound key always matches the
+   machine that bound it. */
 export const normHwid = s => String(s || '').replace(/[^\w .:\-]/g, '').trim().toLowerCase().slice(0, 64);
 /* the machine display name travels the same way as the fingerprint: same
-   charset, same length cap, on both the CLI and the web path. */
+   charset, same length cap. */
 export const normMachineName = s => String(s || '').replace(/[^\w .:\-]/g, '').trim().slice(0, 32);
 
 function newKey() {
@@ -211,14 +242,19 @@ export const downloadUrl = key =>
 
 /* ---------- optional out-of-band notifications ----------
    one webhook per feed, all optional, no bot and no gateway:
-     DISCORD_WEBHOOK_SALES    #sales    a key was issued
-     DISCORD_WEBHOOK_TICKETS  #tickets  a buyer opened a ticket
-   DISCORD_WEBHOOK_URL is the fallback for both, so one webhook still works. */
+     DISCORD_WEBHOOK_SALES      #sales     a key was issued
+     DISCORD_WEBHOOK_TICKETS    #tickets   a buyer opened a ticket
+     DISCORD_WEBHOOK_ERRORS     #errors    failures, refunds, disputes
+     DISCORD_WEBHOOK_CHANGELOG  public     release notes
+   DISCORD_WEBHOOK_URL is the public announcements hook, so it is only ever a
+   fallback for release notes. private feeds fall back to each other, never
+   to a public channel. */
 export const webhookFor = level => {
-  if (level === 'sale') return process.env.DISCORD_WEBHOOK_SALES || process.env.DISCORD_WEBHOOK_URL || '';
-  if (level === 'release') return process.env.DISCORD_WEBHOOK_CHANGELOG || process.env.DISCORD_WEBHOOK_URL || '';
-  if (level === 'error') return process.env.DISCORD_WEBHOOK_ERRORS || process.env.DISCORD_WEBHOOK_URL || '';
-  return process.env.DISCORD_WEBHOOK_TICKETS || process.env.DISCORD_WEBHOOK_URL || '';
+  const e = process.env;
+  if (level === 'release') return e.DISCORD_WEBHOOK_CHANGELOG || e.DISCORD_WEBHOOK_URL || '';
+  if (level === 'sale') return e.DISCORD_WEBHOOK_SALES || e.DISCORD_WEBHOOK_ERRORS || '';
+  if (level === 'error') return e.DISCORD_WEBHOOK_ERRORS || e.DISCORD_WEBHOOK_SALES || e.DISCORD_WEBHOOK_TICKETS || '';
+  return e.DISCORD_WEBHOOK_TICKETS || e.DISCORD_WEBHOOK_ERRORS || '';
 };
 
 export async function notify(title, lines = [], level = 'info', fields = []) {
@@ -282,29 +318,62 @@ export async function takePending(provider, ref) {
    after the key is issued and the reference is marked fulfilled, so a crash
    halfway leaves the order in place for the processor's retry. */
 export async function peekPending(provider, ref) {
-  try { return await store().get(payId(provider, ref), { type: 'json', consistency: 'strong' }); }
+  try { return await readPending(provider, ref); }
   catch (e) { return null; }
+}
+/* same read, but a store error throws, so the webhook answers 5xx and the
+   processor retries instead of the order being written off as unknown. */
+export async function readPending(provider, ref) {
+  return store().get(payId(provider, ref), { type: 'json', consistency: 'strong' });
 }
 export async function dropPending(provider, ref) {
   try { await store().delete(payId(provider, ref)); } catch (e) { /* the fulfilled marker already blocks a replay */ }
 }
 
-/* one webhook at a time per payment. blobs has no compare-and-set here, so
-   this writes a random token, waits, and reads it back: two deliveries that
-   land together cannot both see their own token. a claim older than two
-   minutes is treated as abandoned. if the store itself fails, it lets the
-   delivery through: a rare duplicate key is better than a lost sale. */
+/* one webhook at a time per payment. the write is conditional (onlyIfNew, or
+   onlyIfMatch on the etag of an abandoned claim) where the blobs client
+   supports it; older clients ignore those options, so the token is also read
+   back after a short wait: two deliveries that land together cannot both see
+   their own token. a claim older than two minutes is treated as abandoned.
+   a store error refuses the claim: the processor retries, and the issue
+   intent (see payment-webhook) keeps a retry from minting a second key. */
+const CLAIM_TTL = 120_000;
 export async function claimPayment(provider, ref) {
   const id = `claim:${provider}:${ref}`;
   const token = randomBytes(12).toString('hex');
+  const s = store();
   try {
-    const cur = await store().get(id, { type: 'json', consistency: 'strong' });
-    if (cur && Date.now() - cur.at < 120_000) return false;
-    await store().setJSON(id, { token, at: Date.now() });
+    let cur = null;
+    let etag;
+    if (typeof s.getWithMetadata === 'function') {
+      const r = await s.getWithMetadata(id, { type: 'json', consistency: 'strong' });
+      if (r) { cur = r.data; etag = r.etag; }
+    } else {
+      cur = await s.get(id, { type: 'json', consistency: 'strong' });
+    }
+    if (cur && Date.now() - Number(cur.at || 0) < CLAIM_TTL) return false;
+    const cond = cur ? (etag ? { onlyIfMatch: etag } : {}) : { onlyIfNew: true };
+    const w = await s.setJSON(id, { token, at: Date.now() }, { consistency: 'strong', ...cond });
+    if (w && w.modified === false) return false;
     await new Promise(r => setTimeout(r, 300));
-    const back = await store().get(id, { type: 'json', consistency: 'strong' });
-    return !back || back.token === token;
-  } catch (e) { return true; }
+    const back = await s.get(id, { type: 'json', consistency: 'strong' });
+    return Boolean(back && back.token === token);
+  } catch (e) { return false; }
+}
+export async function releaseClaim(provider, ref) {
+  try { await store().delete(`claim:${provider}:${ref}`); } catch (e) { /* it times out on its own */ }
+}
+
+/* the issue intent: what a payment is going to issue (or issued), written
+   before any key record, so a retry after a crash reuses the same keys
+   instead of minting new ones or stacking a renewal twice. it doubles as the
+   refund index (keys) that the clawback path reads. */
+export const intentId = (provider, ref) => `paidref:${provider}:${ref}`;
+export async function readIntent(provider, ref) {
+  return store().get(intentId(provider, ref), { type: 'json', consistency: 'strong' });
+}
+export async function writeIntent(provider, ref, intent) {
+  await store().setJSON(intentId(provider, ref), intent, { consistency: 'strong' });
 }
 
 export const fulfilledId = (provider, ref) => `fulfilled:${provider}:${ref}`;
@@ -335,13 +404,15 @@ export async function getOrderByKey(key) {
     const s = store();
     const specific = await s.get(orderKeyId(key), { type: 'json', consistency: 'strong' }).catch(() => null);
     if (specific) return specific;
+    // older keys have no per-key record: the email record counts only if it
+    // is this same key, never another key the address holds now.
     const email = await s.get(keyId(key), { type: 'text', consistency: 'strong' });
     if (!email) return null;
-    return await getOrder(email);
+    const rec = await getOrder(email);
+    return rec && rec.key === key ? rec : null;
   } catch (e) { return null; }
 }
 
-/* create a fresh order, or reactivate the existing key slot on a re-buy */
 /* is this account still usable today: not revoked and not past its end. */
 export function isActive(acct) {
   if (!acct || acct.revoked || !TIERS[acct.tier]) return false;
@@ -349,83 +420,182 @@ export function isActive(acct) {
   return exp == null || exp > Date.now();
 }
 
-export async function issueKey(email, tier, existing = null, opts = {}) {
-  const t = TIERS[tier];
+const productOf = acct => { const t = acct && tierOf(acct.tier); return (t && t.product) || null; };
+const daysOf = t => (t.days == null ? Infinity : t.days);
+const cents = n => Math.round(Number(n) * 100) / 100;
+const strong = { consistency: 'strong' };
+
+/* every key record an email holds. keys:{email} is the index; the email
+   record is folded in so keys from before the index still count. */
+export async function keysFor(email) {
+  email = normEmail(email);
+  const s = store();
+  let list = [];
+  try { list = (await s.get(`keys:${email}`, { type: 'json', ...strong })) || []; } catch (e) { list = []; }
+  const cur = await getOrder(email);
+  if (cur && cur.key && !list.includes(cur.key)) list = [cur.key, ...list];
+  const recs = await Promise.all(list.map(k =>
+    s.get(orderKeyId(k), { type: 'json', ...strong }).catch(() => null)));
+  return recs
+    .map((a, i) => a || (cur && cur.key === list[i] ? cur : null))
+    .filter(a => a && a.key && normEmail(a.email) === email);
+}
+
+/* the key a purchase of this product renews: the buyer's live key for it
+   (the one that runs longest), else their newest unrevoked one. */
+async function renewTarget(email, product) {
+  const mine = (await keysFor(email)).filter(a => productOf(a) === product && !a.revoked);
+  if (!mine.length) return null;
+  const live = mine.filter(isActive);
+  const end = a => { const e = expiresAt(a); return e == null ? Number.MAX_SAFE_INTEGER : e; };
+  return (live.length ? live : mine).sort((a, b) => end(b) - end(a))[0];
+}
+
+/* work out the record a purchase produces, without writing anything.
+   - a key belongs to one product: a purchase for another product renews the
+     buyer's key for that product (found through keys:{email}) or mints one.
+   - a renewal adds to the time left and never lowers the tier.
+   - a permanent key is never cut down to a timed one.
+   - a revoked key is never brought back by a purchase: a refunded or
+     charged-back key stays dead and the buyer gets a fresh key.
+   - an upgrade starts now but never ends sooner than the key already would.
+   existing null means a fresh key unless opts.renew asks for the lookup.
+   opts.paid is what was actually charged (crypto discount, upgrade diff). */
+export async function planIssue(email, tier, existing = null, opts = {}) {
+  const t = tierOf(tier);
   if (!t || t.retired) throw new Error('bad_tier');
+  // a bundle is several keys: use planOrder/issueOrder for it.
+  if (t.bundle) throw new Error('bundle_tier');
+  email = normEmail(email);
   const now = Date.now();
-  // a key belongs to one product. buying a different product gets its own
-  // key, so an onyx licence is never overwritten by a flint purchase.
-  if (existing && (!TIERS[existing.tier] || TIERS[existing.tier].product !== t.product)) existing = null;
-  let acct;
-  if (existing) {
-    const old = TIERS[existing.tier];
-    const active = isActive(existing);
-    const note = `${t.label} · $${t.price}`;
-    if (active && old.days == null && t.days != null) {
-      // already permanent: never downgrade to a timed key. the payment is
-      // logged so a refund can be given from the admin console.
-      acct = {
-        ...existing,
-        spent: Number(existing.spent || 0) + t.price,
-        orders: Number(existing.orders || 0) + 1,
-      };
-      touch(acct, 'repurchase', `${note} (already permanent, kept)`);
-    } else {
-      // renewals add to the time left instead of restarting the clock.
-      const oldExp = expiresAt(existing);
-      // an upgrade pays only the price difference, so it starts now.
-      const base = !opts.upgrade && active && oldExp != null && t.days != null ? Math.max(now, oldExp) : now;
-      acct = {
-        ...existing,
-        tier,
-        started: base,
-        resets: t.resets === Infinity ? null : Math.max(t.resets, existing.resets ?? 0),
-        machine: existing.machine || null,
-        revoked: false,
-        revokedAt: null,
-        spent: Number(existing.spent || 0) + t.price,
-        orders: Number(existing.orders || 0) + 1,
-      };
-      touch(acct, 'repurchase', note);
-    }
-  } else {
-    acct = {
+  const paid = opts.paid == null || !Number.isFinite(Number(opts.paid)) ? t.price : cents(opts.paid);
+  if (existing && normEmail(existing.email) !== email) existing = null;
+  if (opts.upgrade && existing && (existing.revoked || productOf(existing) !== t.product)) throw new Error('upgrade_mismatch');
+  if (existing && (existing.revoked || productOf(existing) !== t.product)) existing = await renewTarget(email, t.product);
+  else if (!existing && opts.renew) existing = await renewTarget(email, t.product);
+
+  const note = `${t.label} · $${paid}`;
+  if (!existing) {
+    return {
       email,
       key: newKey(),
       tier,
-      started: Date.now(),
+      started: now,
       resets: t.resets === Infinity ? null : t.resets,
       machine: null,
-      created: Date.now(),
+      created: now,
       revoked: false,
-      spent: t.price,
+      spent: paid,
       orders: 1,
-      history: [{ at: Date.now(), what: 'purchase', note: `${t.label} · $${t.price}` }],
+      paidAt: now,
+      history: [{ at: now, what: 'purchase', note }],
     };
   }
+
+  const old = TIERS[existing.tier];
+  const active = isActive(existing);
+  const acct = {
+    ...existing,
+    machine: existing.machine || null,
+    spent: cents(Number(existing.spent || 0) + paid),
+    orders: Number(existing.orders || 0) + 1,
+    paidAt: now,
+  };
+  if (active && old.days == null) {
+    // already permanent: kept. the payment is logged so it can be refunded.
+    return touch(acct, opts.upgrade ? 'upgrade' : 'repurchase', `${note} (already permanent, kept)`);
+  }
+  let keep = tier;
+  if (t.days == null) {
+    acct.started = now;
+  } else {
+    const oldExp = active ? expiresAt(existing) : null;
+    let end;
+    if (opts.upgrade) {
+      end = Math.max(now + t.days * DAY, oldExp || 0);
+    } else {
+      end = Math.max(now, oldExp || 0) + t.days * DAY;
+      if (active && !old.retired && daysOf(old) > t.days) keep = existing.tier;
+    }
+    acct.started = end - TIERS[keep].days * DAY;
+  }
+  const kt = TIERS[keep];
+  acct.tier = keep;
+  acct.resets = kt.resets === Infinity ? null : Math.max(kt.resets, existing.resets ?? 0);
+  return touch(acct, opts.upgrade ? 'upgrade' : 'repurchase', keep === tier ? note : `${note} (added to ${kt.label})`);
+}
+
+/* write a planned record. the email record only moves to this key when it
+   points nowhere, at this key, at a key that is no longer usable, or at an
+   older key for the same product; every key stays reachable by key and
+   keys:{email} lists them all. same input, same writes, so a retry is safe. */
+export async function commitIssue(acct) {
   const s = store();
-  // the email record points at one key. a new key for another product only
-  // takes it over when the current one is no longer usable; every key stays
-  // reachable by key, and keys:{email} lists them all.
+  const email = acct.email;
   const current = await getOrder(email);
   const takeOver = !current || current.key === acct.key || !isActive(current)
-    || (TIERS[current.tier] && TIERS[current.tier].product === t.product);
-  if (takeOver) await s.setJSON(orderId(email), acct, { consistency: 'strong' });
-  await s.set(keyId(acct.key), email, { consistency: 'strong' });
-  await s.setJSON(orderKeyId(acct.key), acct, { consistency: 'strong' });
+    || productOf(current) === productOf(acct);
+  if (takeOver) await s.setJSON(orderId(email), acct, strong);
+  await s.set(keyId(acct.key), email, strong);
+  await s.setJSON(orderKeyId(acct.key), acct, strong);
   try {
-    const list = (await s.get(`keys:${email}`, { type: 'json', consistency: 'strong' })) || [];
-    if (!list.includes(acct.key)) await s.setJSON(`keys:${email}`, [...list, acct.key].slice(-50));
+    const list = (await s.get(`keys:${email}`, { type: 'json', ...strong })) || [];
+    if (!list.includes(acct.key)) await s.setJSON(`keys:${email}`, [...list, acct.key].slice(-50), strong);
   } catch (e) { /* the list is a convenience index; the key records are the truth */ }
   return acct;
 }
 
+export async function issueKey(email, tier, existing = null, opts = {}) {
+  return commitIssue(await planIssue(email, tier, existing, opts));
+}
+
+/* a purchase as a list of records: a bundle is one record per product, each
+   renewing the buyer's key for that product or minting one. the price paid
+   is split by list price so revenue adds up. */
+export async function planOrder(email, tier, existing = null, opts = {}) {
+  const t = tierOf(tier);
+  if (!t || t.retired) throw new Error('bad_tier');
+  if (!t.bundle) return [await planIssue(email, tier, existing, opts)];
+  const subs = t.bundle.map(id => TIERS[id]);
+  const sum = subs.reduce((a, x) => a + x.price, 0);
+  const paid = opts.paid == null || !Number.isFinite(Number(opts.paid)) ? t.price : Number(opts.paid);
+  const out = [];
+  for (let i = 0; i < subs.length; i++) {
+    out.push(await planIssue(email, t.bundle[i], existing, { ...opts, upgrade: false, renew: true, paid: cents(paid * subs[i].price / sum) }));
+  }
+  return out;
+}
+
+export async function issueOrder(email, tier, existing = null, opts = {}) {
+  const out = [];
+  for (const acct of await planOrder(email, tier, existing, opts)) out.push(await commitIssue(acct));
+  return out;
+}
+
+/* save a changed record. the email record is only rewritten when it already
+   points at this key, points nowhere, or points at a dead key while this one
+   is live, so editing a second key never flips which key the email shows. */
 export async function saveOrder(acct) {
   const s = store();
-  await s.setJSON(orderId(acct.email), acct, { consistency: 'strong' });
-  await s.set(keyId(acct.key), acct.email, { consistency: 'strong' });
-  await s.setJSON(orderKeyId(acct.key), acct, { consistency: 'strong' });
+  const current = await getOrder(acct.email);
+  if (!current || current.key === acct.key || (!isActive(current) && isActive(acct))) {
+    await s.setJSON(orderId(acct.email), acct, strong);
+  }
+  await s.set(keyId(acct.key), acct.email, strong);
+  await s.setJSON(orderKeyId(acct.key), acct, strong);
   return acct;
+}
+
+/* should an expiry reminder go out for this key. a key whose paid stretch
+   is two days or less (a 1-day key) would get "expires tomorrow" within hours
+   of buying it, so those are skipped. the stretch runs from the last
+   payment (paidAt) or, for older records, from created or started. */
+export function remindable(acct) {
+  if (!acct || acct.revoked) return false;
+  const exp = expiresAt(acct);
+  if (exp == null) return false;
+  const from = Number(acct.paidAt || acct.created || acct.started || 0);
+  return exp - from > 2 * DAY;
 }
 
 export function expiresAt(acct) {
@@ -464,12 +634,25 @@ export async function listOrders() {
   const s = store();
   const seen = new Set();
   const out = [];
+  // reads run a few at a time instead of one after another, so a big store
+  // does not run the function out of time.
+  async function readAll(keys) {
+    const res = new Array(keys.length);
+    let next = 0;
+    const worker = async () => {
+      while (next < keys.length) {
+        const i = next++;
+        res[i] = await s.get(keys[i], { type: 'json' }).catch(() => null);
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(8, keys.length) }, worker));
+    return res;
+  }
   async function scan(prefix) {
     let cursor;
     for (let guard = 0; guard < 40; guard++) {
       const page = await s.list({ prefix, cursor });
-      for (const b of page.blobs || []) {
-        const acct = await s.get(b.key, { type: 'json' });
+      for (const acct of await readAll((page.blobs || []).map(b => b.key))) {
         if (acct && acct.key && !seen.has(acct.key)) {
           seen.add(acct.key);
           out.push(acct);
@@ -479,8 +662,10 @@ export async function listOrders() {
       cursor = page.cursor;
     }
   }
-  await scan('order:');
+  // per-key records first: they are the truth, the email record can be an
+  // older copy of the same key.
   await scan('order-k:');
+  await scan('order:');
   return out.sort((a, b) => (b.created || 0) - (a.created || 0));
 }
 
@@ -580,7 +765,7 @@ export const refOf = email => createHash('sha256').update(String(email)).digest(
 export const csvCell = v => {
   let s = v == null ? '' : String(v);
   if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
-  return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 };
 export const toCsv = (rows, cols) =>
   [cols.join(','), ...rows.map(r => cols.map(c => csvCell(r[c])).join(','))].join('\n');
@@ -971,7 +1156,7 @@ export async function limited(key, max = 12, windowMs = 60_000) {
   const now = Date.now();
   let rec = null;
   try {
-    rec = await store().get(id, { type: 'json' });
+    rec = await store().get(id, { type: 'json', consistency: 'strong' });
   } catch (e) {
     return false;
   }

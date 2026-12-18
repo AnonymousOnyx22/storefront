@@ -1,6 +1,6 @@
 // GET /verify?key=SLT-XXXX-XXXX-XXXX-XXXX
 // read only. the CLI calls this on activation and on a periodic re-check.
-import { json, normKey, isKey, getOrderByKey, expiresAt, isRevoked, limited } from '../lib/core.mjs';
+import { json, normKey, isKey, getOrderByKey, expiresAt, isRevoked, limited, clientIp } from '../lib/core.mjs';
 
 const handle = async event => {
   if (event.httpMethod !== 'GET') return json(405, { error: 'method_not_allowed' });
@@ -8,6 +8,7 @@ const handle = async event => {
   const q = event.queryStringParameters || {};
   const key = normKey(q.key);
   if (!isKey(key)) return json(400, { error: 'invalid_key' });
+  if (await limited(`verify:ip:${clientIp(event)}`, 120, 300_000)) return json(429, { error: 'rate_limited' });
   if (await limited(`verify:${key}`, 60)) return json(429, { error: 'rate_limited' });
 
   const acct = await getOrderByKey(key);

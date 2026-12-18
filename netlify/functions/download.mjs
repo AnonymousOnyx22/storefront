@@ -4,11 +4,13 @@
 // saying why.
 //
 // SLATE_DOWNLOAD_URL is kept for backward compat: if set and it points to
-// an external host (S3, R2, etc.), the function 302s there. if unset or
-// same-origin, the function reads the "artifact" blob and streams it.
+// an external host (S3, R2, etc.), the function 302s there ({key} and
+// {product} are filled in). if unset or same-origin, the function streams
+// the product's artifact blob, which never passes through a buffered
+// response (those cap near 6 MB).
 import { normKey, isKey, getOrderByKey, expiresAt, isRevoked, limited, store, TIERS, clientIp } from '../lib/core.mjs';
 
-const BLOB_KEYS = {
+export const BLOB_KEYS = {
   onyx:  'artifact:latest',
   flint: 'artifact:flint:latest',
   basalt: 'artifact:basalt:latest',
@@ -26,6 +28,8 @@ const page = (code, title, body) => ({
     'cache-control': 'no-store',
     'x-robots-tag': 'noindex',
     'referrer-policy': 'no-referrer',
+    'x-content-type-options': 'nosniff',
+    'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'",
   },
   body: `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Slate - ${title}</title>
@@ -58,8 +62,16 @@ function isExternal(url) {
   }
 }
 
+// a filename from upload metadata, kept to plain characters for the header.
+const safeName = (v, fallback) => {
+  const s = String(v || '').replace(/[^\w.\-]/g, '').slice(0, 80);
+  return /\.[a-z0-9]{2,4}$/i.test(s) ? s : fallback;
+};
+const safeType = v => (/^[\w.+\-]+\/[\w.+\-]+$/.test(String(v || '')) ? String(v) : 'application/zip');
+
 const handle = async event => {
-  if (event.httpMethod !== 'GET' && event.httpMethod !== 'HEAD') {
+  const head = event.httpMethod === 'HEAD';
+  if (event.httpMethod !== 'GET' && !head) {
     return page(405, 'method not allowed', 'this link only works as a normal browser link.');
   }
 
@@ -69,7 +81,8 @@ const handle = async event => {
     return page(429, 'too many attempts', 'wait a few minutes and open the link from your email again.');
   }
   if (!isKey(key)) return page(400, 'that link is incomplete', 'the key in the link is not valid. copy the whole link from your order email.');
-  if (await limited(`download:${key}`, 20, 3_600_000)) {
+  // mail scanners check links with HEAD; that must not spend the buyer's quota.
+  if (!head && await limited(`download:${key}`, 20, 3_600_000)) {
     return page(429, 'too many attempts', 'wait a few minutes and open the link from your email again.');
   }
 
@@ -83,13 +96,16 @@ const handle = async event => {
     return page(403, 'this key has expired', `the ${tierName} key ended on ${new Date(exp).toISOString().slice(0, 10)}. buy a new one to get a fresh link.`);
   }
 
+  const tierDef = TIERS[acct.tier];
+  const product = (tierDef && tierDef.product) || 'onyx';
+
   // external download URL (S3, R2, etc.): redirect there with per-key link
   const target = process.env.SLATE_DOWNLOAD_URL;
   if (isExternal(target)) {
     return {
       statusCode: 302,
       headers: {
-        location: String(target).replace('{key}', encodeURIComponent(key)),
+        location: String(target).replace('{key}', encodeURIComponent(key)).replace('{product}', encodeURIComponent(product)),
         'cache-control': 'no-store',
         'x-robots-tag': 'noindex',
         'referrer-policy': 'no-referrer',
@@ -98,29 +114,28 @@ const handle = async event => {
     };
   }
 
-  // resolve product from tier
-  const tierDef = TIERS[acct.tier];
-  const product = (tierDef && tierDef.product) || 'onyx';
   const blobKey = BLOB_KEYS[product] || BLOB_KEYS.onyx;
-  const filename = FILENAMES[product] || FILENAMES.onyx;
-
-  // same-origin or no URL: stream from blob storage. a buffered function
-  // response tops out near 6 MB once base64 encoded, and the zip is bigger,
-  // so the blob is piped straight through as a stream instead.
   try {
-    const stream = await store().get(blobKey, { type: 'stream' });
-    if (!stream) return page(503, 'download not ready', 'no artifact has been uploaded yet. open a ticket and we will send it directly.');
+    const s = store();
+    // metadata first: a HEAD never reads the file, and a missing artifact is
+    // reported without opening a stream.
+    const meta = typeof s.getMetadata === 'function' ? await s.getMetadata(blobKey) : null;
+    if (typeof s.getMetadata === 'function' && !meta) {
+      return page(503, 'download not ready', 'no artifact has been uploaded yet. open a ticket and we will send it directly.');
+    }
+    const md = (meta && meta.metadata) || {};
     const headers = {
-      'content-type': 'application/zip',
-      'content-disposition': `attachment; filename="${filename}"`,
+      'content-type': safeType(md.contentType),
+      'content-disposition': `attachment; filename="${safeName(md.filename, FILENAMES[product] || FILENAMES.onyx)}"`,
       'cache-control': 'no-store',
       'x-robots-tag': 'noindex',
       'referrer-policy': 'no-referrer',
+      'x-content-type-options': 'nosniff',
     };
-    if (event.httpMethod === 'HEAD') {
-      if (stream.cancel) stream.cancel().catch(() => {});
-      return new Response(null, { status: 200, headers });
-    }
+    if (Number.isFinite(Number(md.size)) && Number(md.size) > 0) headers['content-length'] = String(Number(md.size));
+    if (head) return new Response(null, { status: 200, headers });
+    const stream = await s.get(blobKey, { type: 'stream' });
+    if (!stream) return page(503, 'download not ready', 'no artifact has been uploaded yet. open a ticket and we will send it directly.');
     return new Response(stream, { status: 200, headers });
   } catch (e) {
     console.error('download: blob read failed', e && e.message);
