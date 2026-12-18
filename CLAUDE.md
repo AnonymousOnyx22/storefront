@@ -32,7 +32,7 @@ Payment flow: `checkout.mjs` creates an invoice with the first configured provid
 
 Admin console: `admin/index.html` (noindex, unlinked) calls `admin.mjs` with `x-admin-token`. If `ADMIN_TOTP_SECRET` is set, unlock also needs a 6 digit code and returns a 12 hour `x-admin-session`.
 
-Scheduled functions: `scheduled-uptime` (every 15 min, feeds the status page), `scheduled-discord` (daily role and ticket cleanup), `scheduled-cleanup` (daily pruning), `scheduled-mailq` (every 30 min, retries failed key emails up to 6 times, then alerts), `scheduled-backup`, `scheduled-reminders`.
+Scheduled functions: `scheduled-uptime` (every 15 min, feeds the status page), `scheduled-discord` (daily role and ticket cleanup), `scheduled-cleanup` (daily pruning), `scheduled-mailq` (every 30 min, retries failed key emails up to 6 times, then alerts), `scheduled-weekly` (Monday 8 AM Toronto summary to Discord), `scheduled-backup`, `scheduled-reminders`.
 
 Root files that are not pages (`bot/`, `scripts/`, `netlify/`, `CLAUDE.md`, `package.json` and so on) are blocked by 404 rules in `netlify.toml`, because the site publishes the repo root.
 

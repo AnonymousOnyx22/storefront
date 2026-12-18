@@ -253,3 +253,12 @@ test('failed key emails retry, then alert once after the last try', async () => 
   }
   assert.equal(await core.store().get(`mailq:${acct.key}`), null);
 });
+
+test('weekly summary counts the week of sales', async () => {
+  const { weeklySummary } = await import('../netlify/functions/scheduled-weekly.mjs');
+  await core.issueKey('weekly@example.com', 'week', null);
+  const out = await weeklySummary();
+  assert.ok(out.sum.sales >= 1);
+  assert.ok(out.sum.gross > 0);
+  assert.ok(out.lines.length >= 4);
+});
