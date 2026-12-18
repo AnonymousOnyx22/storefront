@@ -85,3 +85,15 @@ export function validate(mode, status, body) {
   if (mode === 'html') return status === 200 && String(body).includes('<html');
   return status < 500;
 }
+
+/* the http health answer. a watcher stopped on a fatal close code (bad token,
+   intent refused) is left out: a restart cannot fix it and it was alerted
+   once already, while counting it made render restart the whole service
+   every minute, taking the good watchers down and alerting on every boot. */
+export function healthOf(instances, started, now = Date.now()) {
+  const grace = now - started < 3 * 60 * 1000;
+  const stale = w => !w.lastCheckAt || now - w.lastCheckAt > 12 * 60 * 1000;
+  const running = instances.filter(w => !w.fatal);
+  const ok = running.every(w => grace || (w.gatewayUp && !stale(w)));
+  return { ok, stopped: instances.length - running.length };
+}

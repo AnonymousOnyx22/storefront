@@ -394,6 +394,27 @@ function handleVerifyStart() {
   });
 }
 
+/* the order record is read, changed and written whole, so two accounts that
+   submit one unbound key together would both pass the "not bound yet" check
+   and both get the role. a separate claim blob, written only if new and read
+   back after a moment (as claimPayment does), picks exactly one of them.
+   answers the discord id that owns the key, or null on store trouble. */
+const bindId = key => `dbind:${key}`;
+export async function claimBind(key, userId, settle = 300) {
+  const s = store();
+  const strong = { type: 'json', consistency: 'strong' };
+  try {
+    const cur = await s.get(bindId(key), strong);
+    if (cur && cur.id) return String(cur.id);
+    const w = await s.setJSON(bindId(key), { id: userId, at: Date.now() }, { consistency: 'strong', onlyIfNew: true });
+    if (!(w && w.modified === false)) await new Promise(r => setTimeout(r, settle));
+    const back = await s.get(bindId(key), strong);
+    return back && back.id ? String(back.id) : null;
+  } catch (e) {
+    return null;
+  }
+}
+
 async function handleVerifySubmit(interaction) {
   const user = interaction.member?.user || interaction.user;
   if (!user) return ephemeral('Could not identify you.');
@@ -418,6 +439,10 @@ async function handleVerifySubmit(interaction) {
 
   // bind on first use, before the role, so two accounts cannot race for one key
   if (!order.discordId) {
+    const owner = await claimBind(key, user.id);
+    if (owner !== user.id) {
+      return ephemeral(owner ? 'This key is already bound to another Discord account.' : 'Could not verify right now. Try again in a minute.');
+    }
     order.discordId = user.id;
     touch(order, 'discord_bind', `bound to discord id ${user.id}`);
     await saveOrder(order);

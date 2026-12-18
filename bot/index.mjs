@@ -30,7 +30,7 @@
 import { WebSocket } from 'ws';
 import { createServer } from 'node:http';
 import {
-  intentsFor, FATAL_CLOSE, DISALLOWED_INTENTS, backoffMs, gatewayUrl, md, forGuild, parseWatchers, validate,
+  intentsFor, FATAL_CLOSE, DISALLOWED_INTENTS, backoffMs, gatewayUrl, md, forGuild, parseWatchers, validate, healthOf,
 } from './helpers.mjs';
 
 const GUILD = process.env.DISCORD_GUILD_ID;
@@ -460,12 +460,11 @@ if (extUrl) {
 // -- http health endpoint --
 const PORT = process.env.PORT || 3000;
 /* answers 503 when a bot has lost discord or stopped checking, so render and
-   uptimerobot see a dead bot as down instead of a happy 200. only up or down
-   is shown: no urls or bot names on a public page. */
+   uptimerobot see a dead bot as down instead of a happy 200. a watcher stopped
+   on a fatal code only shows in the stopped count (see healthOf). no urls or
+   bot names on a public page. */
 createServer((req, res) => {
-  const grace = Date.now() - STARTED < 3 * 60 * 1000;
-  const stale = w => !w.lastCheckAt || Date.now() - w.lastCheckAt > 12 * 60 * 1000;
-  const healthy = instances.every(w => !w.fatal && (grace || (w.gatewayUp && !stale(w))));
-  res.writeHead(healthy ? 200 : 503, { 'content-type': 'application/json' });
-  res.end(JSON.stringify({ ok: healthy }));
+  const h = healthOf(instances, STARTED);
+  res.writeHead(h.ok ? 200 : 503, { 'content-type': 'application/json' });
+  res.end(JSON.stringify(h));
 }).listen(PORT, () => console.log(`[bot] http health on :${PORT}`));

@@ -7,23 +7,33 @@
 //  3. drops ticket cooldown markers older than a day.
 // a discord category holds at most 50 channels, so without the cleanup the
 // closed category fills and closing tickets starts failing.
-import { store, listOrders, expiresAt, isRevoked, saveOrder, touch, notify } from '../lib/core.mjs';
+import { store, listOrders, getOrderByKey, expiresAt, isRevoked, saveOrder, touch, notify } from '../lib/core.mjs';
 import { removeRole, deleteChannel } from '../lib/discord.mjs';
 
 export const config = { schedule: '30 9 * * *' };
 
 const DAY = 864e5;
 
+const deadAt = (acct, now) => {
+  const exp = expiresAt(acct);
+  return isRevoked(acct) || (exp != null && now > exp);
+};
+
 async function sweepRoles() {
   const roleId = process.env.DISCORD_VERIFIED_ROLE_ID || '';
   if (!roleId || !process.env.DISCORD_BOT_TOKEN) return { removed: 0, skipped: 'not configured' };
   const now = Date.now();
-  let removed = 0, failed = 0;
-  for (const acct of await listOrders()) {
-    if (!acct.discordId || acct.discordRoleRemoved) continue;
-    const exp = expiresAt(acct);
-    const dead = isRevoked(acct) || (exp != null && now > exp);
-    if (!dead) continue;
+  let removed = 0, failed = 0, kept = 0;
+  const all = await listOrders();
+  // one discord account can hold several keys: a live one keeps the role
+  const live = new Set(all.filter(a => a.discordId && !deadAt(a, now)).map(a => String(a.discordId)));
+  for (const listed of all) {
+    if (!listed.discordId || listed.discordRoleRemoved || !deadAt(listed, now)) continue;
+    // the listing reads are not strong: a key renewed a moment ago must not be
+    // overwritten with the stale copy, so read it again before changing it
+    const acct = (await getOrderByKey(listed.key)) || listed;
+    if (!acct.discordId || acct.discordRoleRemoved || !deadAt(acct, now)) continue;
+    if (live.has(String(acct.discordId))) { kept++; continue; }
     if (await removeRole(acct.discordId, roleId)) {
       acct.discordRoleRemoved = now;
       touch(acct, 'discord_role_removed', isRevoked(acct) ? 'revoked' : 'expired');
@@ -33,7 +43,7 @@ async function sweepRoles() {
       failed++;
     }
   }
-  return { removed, failed };
+  return { removed, failed, kept };
 }
 
 async function cleanTickets() {
