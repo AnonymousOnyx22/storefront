@@ -1,6 +1,6 @@
 # Slate leftovers (Dec 18, 2026)
 
-Everything here is either something only you can do (your accounts, your money, your server settings), or something I held back on purpose with the reason given. All code fixes are on the `claude/audit-fixes` branch of `AnonymousOnyx22/storefront`, 14 commits, 25 automated tests, CI green. Nothing is on `master` or live yet.
+Everything here is either something only you can do (your accounts, your money, your server settings), or something I held back on purpose with the reason given. All code fixes are on the `claude/audit-fixes` branch of `AnonymousOnyx22/storefront`, 25 automated tests, CI green. Nothing is on `master` or live yet.
 
 ## 1. Before you merge (do these first, in this order)
 

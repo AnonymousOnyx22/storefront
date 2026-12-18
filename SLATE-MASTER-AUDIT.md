@@ -9,7 +9,7 @@
 
 ## Status after the Dec 18 fix pass
 
-All code fixes are on branch `claude/audit-fixes` in `AnonymousOnyx22/storefront` (14 commits, 25 automated tests, GitHub Actions green). Nothing is on `master` or live until it's merged. Items below carry one tag each: **FIXED**, **CHECKED** (looked, not a bug), **KEPT** (left on purpose, reason given), **PARTLY**, **LEFT** (not done, reason in `LEFTOVERS.md`) or **YOURS** (needs your accounts, money or settings). `LEFTOVERS.md` sits next to this file with the exact steps.
+All code fixes are on branch `claude/audit-fixes` in `AnonymousOnyx22/storefront` (25 automated tests, GitHub Actions green). Nothing is on `master` or live until it's merged. Items below carry one tag each: **FIXED**, **CHECKED** (looked, not a bug), **KEPT** (left on purpose, reason given), **PARTLY**, **LEFT** (not done, reason in `LEFTOVERS.md`) or **YOURS** (needs your accounts, money or settings). `LEFTOVERS.md` sits next to this file with the exact steps.
 
 Added beyond the list: key email retry queue, Monday summary in Discord, 15 minute service checks with real uptime bars, daily cleanup, admin system card, reseller panel sign out, versioned asset links, bot reconnect backoff.
 
