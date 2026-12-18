@@ -3,15 +3,15 @@
 // no email is sent anywhere: nothing about this path needs a domain, a DNS
 // record or a provider account, which is the point.
 import { randomBytes } from 'node:crypto';
-import { json, readBody, isEmail, normEmail, normKey, isKey, store, limited, notify, siteUrl, maskKey, mdSafe } from '../lib/core.mjs';
+import { json, readBody, isEmail, normEmail, normKey, isKey, store, limited, notify, siteUrl, maskKey, mdSafe, getOrderByKey, canonEmail, serve } from '../lib/core.mjs';
+import { ipTag } from '../lib/public.mjs';
 
 export const ticketId = () => randomBytes(4).toString('hex').toUpperCase();
 
 const handle = async event => {
   if (event.httpMethod !== 'POST') return json(405, { error: 'method_not_allowed' });
 
-  const ip = (event.headers || {})['x-nf-client-connection-ip'] || 'unknown';
-  if (await limited(`ticket:ip:${ip}`, 6, 300_000)) return json(429, { error: 'rate_limited' });
+  if (await limited(`ticket:ip:${ipTag(event)}`, 6, 300_000)) return json(429, { error: 'rate_limited' });
 
   const body = readBody(event);
   const email = normEmail(body.email);
@@ -25,11 +25,20 @@ const handle = async event => {
   if (key && !isKey(key)) return json(400, { error: 'invalid_key' });
   if (await limited(`ticket:${email}`, 4, 600_000)) return json(429, { error: 'rate_limited' });
 
+  /* anyone can type any key, so staff see whether it belongs to this email
+     before trusting a claim about it. */
+  let keyOwned = null;
+  if (key) {
+    const order = await getOrderByKey(key).catch(() => null);
+    keyOwned = Boolean(order && order.email && canonEmail(order.email) === canonEmail(email));
+  }
+
   const id = ticketId();
   const rec = {
     id,
     email,
     key: key || null,
+    keyOwned,
     subject,
     body: text,
     at: Date.now(),
@@ -47,7 +56,7 @@ const handle = async event => {
      buyer their submission, so this is fire and forget. */
   await notify(`TICKET #${id.slice(-6)}`, [mdSafe(subject)], 'warn', [
     { name: 'from', value: email },
-    ...(rec.key ? [{ name: 'key', value: maskKey(rec.key) }] : []),
+    ...(rec.key ? [{ name: 'key', value: `${maskKey(rec.key)} (${keyOwned ? 'matches this email' : 'NOT this email'})` }] : []),
     { name: 'message', value: mdSafe(text.slice(0, 800)), inline: false },
     { name: 'admin', value: `[open console](${siteUrl()}/admin)`, inline: false },
   ]).catch(() => {});
@@ -56,5 +65,4 @@ const handle = async event => {
 };
 
 // v1 handler shim loses the blob context; serve() runs it as a v2 function.
-import { serve } from '../lib/core.mjs';
 export default serve(handle);

@@ -1,7 +1,8 @@
 // POST /hit { page }
 // privacy-respecting analytics: counts page views without storing IPs or fingerprints.
 // stores daily totals per page. no cookies, no tracking, no PII.
-import { json, readBody, store, limited } from '../lib/core.mjs';
+import { json, readBody, store, limited, serve } from '../lib/core.mjs';
+import { ipTag } from '../lib/public.mjs';
 
 const ALLOWED_PAGES = [
   '/', '/index', '/flint', '/checkout', '/login', '/help', '/guide',
@@ -12,11 +13,10 @@ const ALLOWED_PAGES = [
 const handle = async event => {
   if (event.httpMethod !== 'POST') return json(405, { error: 'method_not_allowed' });
 
-  const ip = (event.headers || {})['x-nf-client-connection-ip'] || 'unknown';
-  if (await limited(`hit:${ip}`, 60, 60_000)) return json(429, { error: 'rate_limited' });
+  if (await limited(`hit:${ipTag(event)}`, 60, 60_000)) return json(429, { error: 'rate_limited' });
 
   const body = readBody(event);
-  const page = String(body.page || '/').replace(/\.html$/, '').replace(/\/$/, '') || '/';
+  const page = String(body.page || '/').slice(0, 64).replace(/\.html$/, '').replace(/\/$/, '') || '/';
 
   if (!ALLOWED_PAGES.includes(page)) return json(200, { ok: true });
 
@@ -26,10 +26,9 @@ const handle = async event => {
 
   let count = 0;
   try { const v = await s.get(key, { type: 'text' }); count = Number(v) || 0; } catch {}
-  await s.set(key, String(count + 1));
+  try { await s.set(key, String(count + 1)); } catch (e) { /* a lost page view is not worth a 500 */ }
 
   return json(200, { ok: true });
 };
 
-import { serve } from '../lib/core.mjs';
 export default serve(handle);

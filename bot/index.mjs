@@ -18,57 +18,79 @@
 //
 // legacy single-bot env vars still work if WATCHERS is not set:
 //   DISCORD_BOT_TOKEN, CHECK_URL, CHECK_NAME, CHECK_MODE
+//
+//   HEALTH_SECRET             same value as on netlify; the site counts the bot alive only with it
+//   LOG_MEMBERS               joins and leaves are logged when the server members intent is on in
+//                             the developer portal. set LOG_MEMBERS=0 to never ask for it. if the
+//                             portal refuses it, the bot drops it, says so once, and keeps running.
+//
+// run one service with all watchers in WATCHERS. never run two copies of this
+// bot with the same token: each copy opens its own gateway session.
 
 import { WebSocket } from 'ws';
 import { createServer } from 'node:http';
+import {
+  intentsFor, FATAL_CLOSE, DISALLOWED_INTENTS, backoffMs, gatewayUrl, md, forGuild, parseWatchers, validate,
+} from './helpers.mjs';
 
 const GUILD = process.env.DISCORD_GUILD_ID;
 const STATUS_CHANNEL = process.env.DISCORD_STATUS_CHANNEL;
 const LOG_CHANNEL = process.env.DISCORD_LOG_CHANNEL;
 // outage alerts belong in #errors, not buried among sales
-const ALERT_WEBHOOK = process.env.DISCORD_WEBHOOK_ERRORS || process.env.ALERT_WEBHOOK || process.env.DISCORD_WEBHOOK_URL;
+const ALERT_WEBHOOK = process.env.DISCORD_WEBHOOK_ERRORS || process.env.ALERT_WEBHOOK || '';
 const STARTED = Date.now();
 const CHECK_INTERVAL = 5 * 60 * 1000;
 const KEEPALIVE_INTERVAL = 4 * 60 * 1000;
 
-function parseWatchers() {
-  if (process.env.WATCHERS) {
-    try { return JSON.parse(process.env.WATCHERS); } catch (e) {
-      console.error('bad WATCHERS JSON:', e.message);
-      process.exit(1);
-    }
-  }
-  const token = process.env.DISCORD_BOT_TOKEN;
-  if (!token) { console.error('WATCHERS or DISCORD_BOT_TOKEN required'); process.exit(1); }
-  return [{
-    name: process.env.CHECK_NAME || 'onyx',
-    url: process.env.CHECK_URL || process.env.SLATE_SITE_URL || 'https://useslate.net',
-    token,
-    mode: process.env.CHECK_MODE || 'html',
-    label: process.env.CHECK_LABEL || 'live',
-  }];
-}
+// a crash in one handler must not kill every watcher. a rejection is logged and
+// the bot keeps going; a thrown exception leaves the process in an unknown
+// state, so it exits and render restarts it.
+process.on('unhandledRejection', e => console.error('[bot] unhandled rejection:', (e && e.stack) || e));
+process.on('uncaughtException', e => {
+  console.error('[bot] uncaught exception, exiting for a clean restart:', (e && e.stack) || e);
+  process.exit(1);
+});
 
-const watchers = parseWatchers();
+const parsed = parseWatchers(process.env);
+for (const err of parsed.errors) console.error(`[bot] ${err}`);
+if (!parsed.watchers.length) { console.error('[bot] no usable watcher, stopping'); process.exit(1); }
+const watchers = parsed.watchers;
 console.log(`[bot] ${watchers.length} watcher(s): ${watchers.map(w => w.name).join(', ')}`);
+
+// every outside call gets a time limit and never throws
+const send = async (url, opts, ms = 10000) => {
+  try { return await fetch(url, { ...opts, signal: AbortSignal.timeout(ms) }); } catch (e) {
+    console.error(`[bot] ${opts && opts.method || 'GET'} ${String(url).replace(/\/api\/webhooks\/.*/, '/api/webhooks/...')}: ${e && e.message}`);
+    return null;
+  }
+};
+
+const alert = (embed) => {
+  if (!ALERT_WEBHOOK) return Promise.resolve(null);
+  return send(ALERT_WEBHOOK, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ embeds: [embed], allowed_mentions: { parse: [] } }),
+  });
+};
 
 // -- discord REST (shared, uses per-call token) --
 const discordApi = async (token, method, path, body, _retries = 0) => {
   const opts = { method, headers: { authorization: `Bot ${token}`, 'content-type': 'application/json' } };
   if (body) opts.body = JSON.stringify(body);
-  const r = await fetch(`https://discord.com/api/v10${path}`, opts);
+  const r = await send(`https://discord.com/api/v10${path}`, opts, 15000);
+  if (!r) return null;
   if (r.status === 429 && _retries < 3) {
-    const retry = (await r.json().catch(() => ({}))).retry_after || 2;
-    await new Promise(res => setTimeout(res, retry * 1000 + 500));
+    const retry = Number((await r.json().catch(() => ({}))).retry_after) || 2;
+    await new Promise(res => setTimeout(res, Math.min(retry, 60) * 1000 + 500));
     return discordApi(token, method, path, body, _retries + 1);
   }
   if (r.status === 204) return null;
+  const text = await r.text().catch(() => '');
   if (!r.ok) {
-    const text = await r.text();
     console.error(`${method} ${path} ${r.status}: ${text.slice(0, 200)}`);
     return null;
   }
-  const text = await r.text();
   try { return text ? JSON.parse(text) : null; } catch { return null; }
 };
 
@@ -83,21 +105,11 @@ const log = async (title, description, color = 0x8c8c8c, fields = []) => {
       fields,
       timestamp: new Date().toISOString(),
     }],
+    allowed_mentions: { parse: [] },
   });
 };
 
 // -- health check --
-const validate = (mode, status, body) => {
-  if (mode === 'api') {
-    if (status === 400) {
-      try { return !!JSON.parse(body).error; } catch { return false; }
-    }
-    return status < 500;
-  }
-  if (mode === 'html') return status === 200 && body.includes('<html');
-  return status < 500;
-};
-
 const runCheck = async (url, mode) => {
   const t = Date.now();
   try {
@@ -113,7 +125,7 @@ const runCheck = async (url, mode) => {
     const passed = validate(mode, r.status, body);
     return { ok: passed, ms, detail: passed ? `${r.status}` : `${r.status} (bad body)` };
   } catch (err) {
-    return { ok: false, ms: Date.now() - t, detail: err.code || err.message || 'timeout' };
+    return { ok: false, ms: Date.now() - t, detail: (err && (err.code || err.message)) || 'timeout' };
   }
 };
 
@@ -127,16 +139,31 @@ class Watcher {
     this.label = config.label || 'live';
     this.ws = null;
     this.heartbeatInterval = null;
+    this.heartbeatStart = null;
+    this.reconnectTimer = null;
+    this.acked = true;
     this.seq = null;
     this.sessionId = null;
     this.resumeUrl = null;
     this.lastStatus = null;
     this.botUser = null;
+    this.failures = 0;
+    // only the first watcher logs server events, so only it asks for members
+    this.members = false;
+  }
+
+  get open() { return Boolean(this.ws && this.ws.readyState === WebSocket.OPEN); }
+
+  sendJson(payload) {
+    if (!this.open) return false;
+    try { this.ws.send(JSON.stringify(payload)); return true; } catch (e) {
+      console.error(`[${this.name}] send failed:`, e && e.message);
+      return false;
+    }
   }
 
   sendPresence(up) {
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
-    this.ws.send(JSON.stringify({
+    this.sendJson({
       op: 3,
       d: {
         since: null,
@@ -147,7 +174,7 @@ class Watcher {
         status: up ? 'online' : 'dnd',
         afk: false,
       },
-    }));
+    });
   }
 
   async postStatusUpdate(up, result) {
@@ -156,63 +183,69 @@ class Watcher {
       color: up ? 0x2ecc71 : 0xe74c3c,
       description: up
         ? `${this.name} is back online (${result.ms}ms)`
-        : `${this.name} is unreachable: ${result.detail}`,
+        : `${this.name} is unreachable: ${md(result.detail)}`,
       footer: { text: this.url },
       timestamp: new Date().toISOString(),
     };
 
     if (STATUS_CHANNEL) {
-      await discordApi(this.token, 'POST', `/channels/${STATUS_CHANNEL}/messages`, { embeds: [embed] });
+      await discordApi(this.token, 'POST', `/channels/${STATUS_CHANNEL}/messages`, { embeds: [embed], allowed_mentions: { parse: [] } });
     }
-
-    if (ALERT_WEBHOOK) {
-      try {
-        await fetch(ALERT_WEBHOOK, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ embeds: [embed], allowed_mentions: { parse: [] } }),
-        });
-      } catch {}
-    }
+    await alert(embed);
   }
 
   async checkAndUpdate() {
-    const result = await runCheck(this.url, this.mode);
-    this.lastCheckAt = Date.now();
-    this.sendPresence(result.ok);
+    try {
+      const result = await runCheck(this.url, this.mode);
+      this.lastCheckAt = Date.now();
+      this.sendPresence(result.ok);
 
-    if (this.lastStatus !== null && this.lastStatus !== result.ok) {
-      await this.postStatusUpdate(result.ok, result);
-    }
-    this.lastStatus = result.ok;
-    console.log(`[${this.name}] ${result.ok ? 'UP' : 'DOWN'} ${result.ms}ms`);
+      if (this.lastStatus !== null && this.lastStatus !== result.ok) {
+        await this.postStatusUpdate(result.ok, result);
+      }
+      this.lastStatus = result.ok;
+      console.log(`[${this.name}] ${result.ok ? 'UP' : 'DOWN'} ${result.ms}ms`);
 
-    if (this === watchers[0]?._instance) {
-      const origin = new URL(this.url).origin;
-      // heartbeat: the site counts the bot as alive only with HEALTH_SECRET.
-      fetch(`${origin}/.netlify/functions/health`, {
-        headers: { 'user-agent': 'slate-bot/1.0', ...(process.env.HEALTH_SECRET ? { 'x-health-secret': process.env.HEALTH_SECRET } : {}) },
-        signal: AbortSignal.timeout(8000),
-      }).catch(() => {});
+      if (this === instances[0] && process.env.HEALTH_SECRET) {
+        // heartbeat: the site counts the bot as alive only with HEALTH_SECRET.
+        const origin = new URL(this.url).origin;
+        await send(`${origin}/.netlify/functions/health`, {
+          headers: { 'user-agent': 'slate-bot/1.0', 'x-health-secret': process.env.HEALTH_SECRET },
+        }, 8000);
+      }
+    } catch (e) {
+      console.error(`[${this.name}] check failed:`, e && e.message);
     }
   }
 
+  /* a heartbeat with no ack since the last one means a zombie connection:
+     drop it and reconnect (resuming), as discord asks. */
   heartbeat() {
-    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-      this.ws.send(JSON.stringify({ op: 1, d: this.seq }));
+    if (!this.open) return;
+    if (!this.acked) {
+      console.error(`[${this.name}] no heartbeat ack, reconnecting`);
+      try { this.ws.terminate(); } catch {}
+      return;
     }
+    this.acked = false;
+    this.sendJson({ op: 1, d: this.seq });
+  }
+
+  stopHeartbeat() {
+    if (this.heartbeatStart) clearTimeout(this.heartbeatStart);
+    if (this.heartbeatInterval) clearInterval(this.heartbeatInterval);
+    this.heartbeatStart = null;
+    this.heartbeatInterval = null;
   }
 
   identify() {
-    this.ws.send(JSON.stringify({
+    this.sendJson({
       op: 2,
       d: {
         token: this.token,
-        // guilds, moderation (bans), guild messages, automod execution.
-        // server members (1 << 1) is privileged: it must be switched on in the
-        // developer portal first or discord refuses the connection, so it is
-        // only requested when LOG_MEMBERS=1.
-        intents: (1 << 0) | (1 << 2) | (1 << 9) | (1 << 21) | (process.env.LOG_MEMBERS === '1' ? (1 << 1) : 0),
+        // guilds, moderation (bans), guild messages, automod execution, and
+        // server members (privileged) for the watcher that logs joins.
+        intents: intentsFor(this.members),
         properties: { os: 'linux', browser: 'slate-bot', device: 'slate-bot' },
         presence: {
           activities: [{ name: `${this.name}: checking...`, type: 3 }],
@@ -220,139 +253,156 @@ class Watcher {
           afk: false,
         },
       },
-    }));
+    });
+  }
+
+  resume() {
+    this.sendJson({ op: 6, d: { token: this.token, session_id: this.sessionId, seq: this.seq } });
+  }
+
+  scheduleReconnect(wait, resume) {
+    if (this.reconnectTimer) return;
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      this.connect(resume && this.resumeUrl ? gatewayUrl(this.resumeUrl) : null);
+    }, wait);
+  }
+
+  async onMessage(raw) {
+    let msg;
+    try { msg = JSON.parse(raw); } catch { return; }
+    if (!msg || typeof msg !== 'object') return;
+    if (msg.s) this.seq = msg.s;
+
+    switch (msg.op) {
+      case 10: {
+        const interval = Number(msg.d && msg.d.heartbeat_interval) || 41250;
+        this.stopHeartbeat();
+        this.acked = true;
+        // the first beat waits a random part of the interval, as discord asks
+        this.heartbeatStart = setTimeout(() => {
+          this.heartbeat();
+          this.heartbeatInterval = setInterval(() => this.heartbeat(), interval);
+        }, Math.floor(interval * Math.random()));
+        if (this.sessionId && this.resumeUrl) this.resume();
+        else this.identify();
+        break;
+      }
+      case 11: this.acked = true; break;
+      case 1: this.sendJson({ op: 1, d: this.seq }); break;
+      // reconnect: a non-1000 code keeps the session resumable
+      case 7: try { this.ws.close(4900); } catch {} break;
+      case 9: {
+        // invalid session: d says whether it can still be resumed
+        if (!msg.d) { this.sessionId = null; this.resumeUrl = null; this.seq = null; }
+        await new Promise(r => setTimeout(r, 1000 + Math.floor(Math.random() * 4000)));
+        if (this.sessionId) this.resume();
+        else this.identify();
+        break;
+      }
+      case 0: {
+        const t = msg.t;
+        const d = msg.d || {};
+        if (t === 'READY') {
+          this.sessionId = d.session_id;
+          this.resumeUrl = d.resume_gateway_url;
+          this.botUser = d.user;
+          this.gatewayUp = true;
+          this.failures = 0;
+          console.log(`[${this.name}] connected as ${d.user && d.user.username}`);
+          await this.checkAndUpdate();
+        }
+        if (t === 'RESUMED') {
+          this.gatewayUp = true;
+          this.failures = 0;
+          console.log(`[${this.name}] resumed`);
+        }
+        // only the first watcher handles server events (audit log), and only for our server
+        if (this === instances[0] && forGuild(d, GUILD)) {
+          const handler = EVENTS[t];
+          if (handler) await handler(d);
+        }
+        break;
+      }
+    }
   }
 
   connect(url) {
-    const gateway = url || 'wss://gateway.discord.gg/?v=10&encoding=json';
+    const gateway = url || gatewayUrl();
     console.log(`[${this.name}] connecting...`);
-    this.ws = new WebSocket(gateway);
+    let ws;
+    try { ws = new WebSocket(gateway); } catch (e) {
+      console.error(`[${this.name}] could not open the gateway:`, e && e.message);
+      this.failures += 1;
+      this.scheduleReconnect(backoffMs(this.failures), false);
+      return;
+    }
+    this.ws = ws;
 
-    this.ws.on('message', async (raw) => {
-      let msg;
-      try { msg = JSON.parse(raw); } catch { return; }
-      if (msg.s) this.seq = msg.s;
-
-      switch (msg.op) {
-        case 10: {
-          this.failures = 0;
-          const interval = msg.d.heartbeat_interval;
-          if (this.heartbeatInterval) clearInterval(this.heartbeatInterval);
-          this.heartbeatInterval = setInterval(() => this.heartbeat(), interval);
-          this.heartbeat();
-          if (this.sessionId && this.resumeUrl) {
-            this.ws.send(JSON.stringify({ op: 6, d: { token: this.token, session_id: this.sessionId, seq: this.seq } }));
-          } else {
-            this.identify();
-          }
-          break;
-        }
-        case 11: break;
-        case 7: this.ws.close(); break;
-        case 9:
-          this.sessionId = null;
-          await new Promise(r => setTimeout(r, 3000));
-          this.identify();
-          break;
-        case 0: {
-          const t = msg.t;
-          const d = msg.d;
-          if (t === 'READY') {
-            this.sessionId = d.session_id;
-            this.resumeUrl = d.resume_gateway_url;
-            this.botUser = d.user;
-            this.gatewayUp = true;
-            console.log(`[${this.name}] connected as ${d.user.username}`);
-            await this.checkAndUpdate();
-          }
-          // only the first watcher handles server events (audit log)
-          if (this === watchers[0]?._instance) {
-            if (t === 'GUILD_MEMBER_ADD') await handleMemberAdd(d).catch(e => console.error('log error:', e.message));
-            if (t === 'GUILD_MEMBER_REMOVE') await handleMemberRemove(d).catch(e => console.error('log error:', e.message));
-            if (t === 'GUILD_BAN_ADD') await handleBanAdd(d).catch(e => console.error('log error:', e.message));
-            if (t === 'GUILD_BAN_REMOVE') await handleBanRemove(d).catch(e => console.error('log error:', e.message));
-            if (t === 'MESSAGE_DELETE') await handleMessageDelete(d).catch(e => console.error('log error:', e.message));
-            if (t === 'AUTO_MODERATION_ACTION_EXECUTION') await handleAutoModExecution(d).catch(e => console.error('log error:', e.message));
-          }
-          break;
-        }
-      }
+    ws.on('message', raw => {
+      this.onMessage(raw).catch(e => console.error(`[${this.name}] event error:`, e && e.message));
     });
 
-    this.ws.on('close', (code) => {
-      if (this.heartbeatInterval) clearInterval(this.heartbeatInterval);
+    ws.on('close', (code) => {
+      if (this.ws !== ws) return;
+      this.stopHeartbeat();
       this.gatewayUp = false;
-      const fatal = [4004, 4010, 4011, 4012, 4013, 4014].includes(code);
-      if (fatal) {
-        console.error(`[${this.name}] fatal close code ${code}, not reconnecting`);
-        this.fatal = code;
-        if (ALERT_WEBHOOK) {
-          fetch(ALERT_WEBHOOK, {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({
-              allowed_mentions: { parse: [] },
-              embeds: [{ title: `${this.name} bot stopped`, description: `discord closed the connection with code ${code} (4004 bad token, 4014 intent not enabled). fix it and restart the service.`, color: 0xff0000 }],
-            }),
-          }).catch(() => {});
-        }
+      // the portal has the members intent off: carry on without it, say so once
+      if (code === DISALLOWED_INTENTS && this.members) {
+        this.members = false;
+        console.error(`[${this.name}] server members intent is off in the developer portal; joins and leaves will not be logged`);
+        alert({ title: `${this.name} bot: member logging off`, description: 'discord refused the server members intent (4014). switch on "server members intent" in the developer portal, then restart the service, to log joins and leaves.', color: 0xffa500 });
+        this.sessionId = null; this.resumeUrl = null;
+        this.scheduleReconnect(5000, false);
         return;
       }
-      const resumable = code !== 4007 && code !== 4009 && this.sessionId;
-      if (!resumable) { this.sessionId = null; this.resumeUrl = null; }
+      if (FATAL_CLOSE.includes(code)) {
+        console.error(`[${this.name}] fatal close code ${code}, not reconnecting`);
+        this.fatal = code;
+        alert({ title: `${this.name} bot stopped`, description: `discord closed the connection with code ${code} (4004 bad token, 4014 intent not enabled). fix it and restart the service.`, color: 0xff0000 });
+        return;
+      }
+      const resumable = code !== 4007 && code !== 4009 && Boolean(this.sessionId);
+      if (!resumable) { this.sessionId = null; this.resumeUrl = null; this.seq = null; }
       // wait longer after each failed attempt: 5s, 10s, 20s... up to 5 minutes
-      this.failures = (this.failures || 0) + 1;
-      const wait = Math.min(300000, 5000 * 2 ** (this.failures - 1));
-      console.log(`[${this.name}] disconnected (${code}), reconnecting in ${wait / 1000}s...`);
-      setTimeout(() => this.connect(resumable ? this.resumeUrl : null), wait);
+      this.failures += 1;
+      const wait = backoffMs(this.failures);
+      console.log(`[${this.name}] disconnected (${code}), reconnecting in ${Math.round(wait / 1000)}s...`);
+      this.scheduleReconnect(wait, resumable);
     });
 
-    this.ws.on('error', (err) => {
-      console.error(`[${this.name}] ws error:`, err.message);
+    ws.on('error', (err) => {
+      console.error(`[${this.name}] ws error:`, err && err.message);
     });
   }
 }
 
 // -- event handlers (audit log, run by first watcher only) --
 const handleMemberAdd = async (d) => {
-  const tag = d.user?.username || 'unknown';
+  const tag = md(d.user?.username || 'unknown');
   const id = d.user?.id || '?';
-  const created = d.user?.id ? new Date(Number(BigInt(d.user.id) >> 22n) + 1420070400000) : null;
-  const age = created ? Math.floor((Date.now() - created.getTime()) / 86400000) : null;
+  let age = null;
+  try { age = Math.floor((Date.now() - (Number(BigInt(id) >> 22n) + 1420070400000)) / 86400000); } catch {}
   const fields = [];
   if (age !== null) fields.push({ name: 'account age', value: `${age} days`, inline: true });
-  fields.push({ name: 'id', value: id, inline: true });
+  fields.push({ name: 'id', value: String(id), inline: true });
   await log('Member Joined', `**${tag}** (<@${id}>)`, 0x2ecc71, fields);
 };
 
-const handleMemberRemove = async (d) => {
-  const tag = d.user?.username || 'unknown';
+const memberEvent = (title, color) => async (d) => {
+  const tag = md(d.user?.username || 'unknown');
   const id = d.user?.id || '?';
-  await log('Member Left', `**${tag}** (<@${id}>)`, 0xe74c3c, [
-    { name: 'id', value: id, inline: true },
-  ]);
-};
-
-const handleBanAdd = async (d) => {
-  const tag = d.user?.username || 'unknown';
-  const id = d.user?.id || '?';
-  await log('Member Banned', `**${tag}** (<@${id}>)`, 0xe74c3c, [
-    { name: 'id', value: id, inline: true },
-  ]);
-};
-
-const handleBanRemove = async (d) => {
-  const tag = d.user?.username || 'unknown';
-  const id = d.user?.id || '?';
-  await log('Member Unbanned', `**${tag}** (<@${id}>)`, 0x2ecc71, [
-    { name: 'id', value: id, inline: true },
+  await log(title, `**${tag}** (<@${id}>)`, color, [
+    { name: 'id', value: String(id), inline: true },
   ]);
 };
 
 const handleMessageDelete = async (d) => {
   const channelId = d.channel_id;
+  // deletions in the log channel itself are not logged again
+  if (!channelId || channelId === LOG_CHANNEL) return;
   const fields = [{ name: 'channel', value: `<#${channelId}>`, inline: true }];
-  if (d.id) fields.push({ name: 'message id', value: d.id, inline: true });
+  if (d.id) fields.push({ name: 'message id', value: String(d.id), inline: true });
   await log('Message Deleted', `A message was deleted in <#${channelId}>.`, 0xffa500, fields);
 };
 
@@ -360,31 +410,40 @@ const handleAutoModExecution = async (d) => {
   const user = d.user_id ? `<@${d.user_id}>` : 'unknown';
   const rule = d.rule_trigger_type;
   const action = d.action?.type;
-  const content = (d.content || '').slice(0, 200);
-  const matched = d.matched_keyword || d.matched_content || '';
+  const content = String(d.content || '').slice(0, 200);
+  const matched = String(d.matched_keyword || d.matched_content || '');
 
-  const triggerNames = { 1: 'keyword', 3: 'spam', 4: 'keyword preset', 5: 'mention spam' };
-  const actionNames = { 1: 'block message', 2: 'alert', 3: 'timeout' };
+  const triggerNames = { 1: 'keyword', 3: 'spam', 4: 'keyword preset', 5: 'mention spam', 6: 'member profile' };
+  const actionNames = { 1: 'block message', 2: 'alert', 3: 'timeout', 4: 'block interaction' };
 
   const fields = [
     { name: 'user', value: user, inline: true },
     { name: 'trigger', value: triggerNames[rule] || `type ${rule}`, inline: true },
     { name: 'action', value: actionNames[action] || `type ${action}`, inline: true },
   ];
-  if (matched) fields.push({ name: 'matched', value: `\`${matched.slice(0, 100)}\`` });
-  if (content) fields.push({ name: 'content', value: content.slice(0, 200) });
+  if (matched) fields.push({ name: 'matched', value: md(matched.slice(0, 100)) });
+  if (content) fields.push({ name: 'content', value: md(content) });
   if (d.channel_id) fields.push({ name: 'channel', value: `<#${d.channel_id}>`, inline: true });
 
   await log('AutoMod Action', `AutoMod triggered on ${user}.`, 0xffa500, fields);
 };
 
+const EVENTS = {
+  GUILD_MEMBER_ADD: handleMemberAdd,
+  GUILD_MEMBER_REMOVE: memberEvent('Member Left', 0xe74c3c),
+  GUILD_BAN_ADD: memberEvent('Member Banned', 0xe74c3c),
+  GUILD_BAN_REMOVE: memberEvent('Member Unbanned', 0x2ecc71),
+  MESSAGE_DELETE: handleMessageDelete,
+  AUTO_MODERATION_ACTION_EXECUTION: handleAutoModExecution,
+};
+
 // -- start all watchers --
 const instances = watchers.map((config, i) => {
   const w = new Watcher(config);
-  config._instance = w;
+  if (i === 0 && LOG_CHANNEL) w.members = process.env.LOG_MEMBERS !== '0';
   // stagger connections so we don't hit discord's identify rate limit
   setTimeout(() => w.connect(), i * 6000);
-  setInterval(() => w.checkAndUpdate(), CHECK_INTERVAL);
+  setInterval(() => { w.checkAndUpdate().catch(() => {}); }, CHECK_INTERVAL);
   return w;
 });
 
@@ -393,9 +452,7 @@ const extUrl = process.env.RENDER_EXTERNAL_URL || process.env.RAILWAY_PUBLIC_DOM
 if (extUrl) {
   const pingUrl = extUrl.startsWith('http') ? extUrl : `https://${extUrl}`;
   console.log(`[bot] keep-alive pinging ${pingUrl} every ${KEEPALIVE_INTERVAL / 1000}s`);
-  setInterval(async () => {
-    try { await fetch(pingUrl, { signal: AbortSignal.timeout(10000) }); } catch {}
-  }, KEEPALIVE_INTERVAL);
+  setInterval(() => { send(pingUrl, {}, 10000).catch(() => {}); }, KEEPALIVE_INTERVAL);
 } else {
   console.log('[bot] no external URL set, skipping self-ping keep-alive');
 }

@@ -1,0 +1,87 @@
+// pure helpers for the status bot, kept apart from the gateway code so they
+// can be tested without the ws package or a discord connection.
+
+// gateway intents
+export const INTENTS = {
+  GUILDS: 1 << 0,
+  GUILD_MEMBERS: 1 << 1, // privileged: switch on "server members intent" in the developer portal
+  GUILD_MODERATION: 1 << 2,
+  GUILD_MESSAGES: 1 << 9,
+  AUTO_MODERATION_EXECUTION: 1 << 21,
+};
+
+/* joins and leaves need GUILD_MEMBERS, bans GUILD_MODERATION, deletes
+   GUILD_MESSAGES and automod actions AUTO_MODERATION_EXECUTION. */
+export function intentsFor(members) {
+  return INTENTS.GUILDS | INTENTS.GUILD_MODERATION | INTENTS.GUILD_MESSAGES
+    | INTENTS.AUTO_MODERATION_EXECUTION | (members ? INTENTS.GUILD_MEMBERS : 0);
+}
+
+// close codes after which reconnecting with the same settings cannot work
+export const FATAL_CLOSE = [4004, 4010, 4011, 4012, 4013, 4014];
+export const DISALLOWED_INTENTS = 4014;
+
+// 5s, 10s, 20s ... up to 5 minutes, with up to 20% jitter so watchers spread out
+export function backoffMs(failures, rand = Math.random) {
+  const base = Math.min(300_000, 5000 * 2 ** Math.max(0, failures - 1));
+  return Math.round(base * (1 + 0.2 * rand()));
+}
+
+// the resume url from READY lacks the version and encoding, so add them
+export function gatewayUrl(base) {
+  const u = String(base || 'wss://gateway.discord.gg').replace(/\/?(\?.*)?$/, '');
+  return `${u}/?v=10&encoding=json`;
+}
+
+// usernames go into embed markdown; escape it so a name cannot format the log
+export const md = v => String(v == null ? '' : v).replace(/([\\`*_~|>\[\]()#@])/g, '\\$1');
+
+// events from any other server the bot sits in are ignored
+export const forGuild = (d, guild) => !guild || !d || !d.guild_id || d.guild_id === guild;
+
+/* reads WATCHERS (or the legacy single-bot vars) into a list. entries without
+   a token or a valid url are dropped, and a token used twice runs once: two
+   gateway sessions on one token flap the presence and double every log. */
+export function parseWatchers(env) {
+  const errors = [];
+  let raw;
+  if (env.WATCHERS) {
+    try { raw = JSON.parse(env.WATCHERS); } catch (e) { return { watchers: [], errors: [`bad WATCHERS JSON: ${e.message}`] }; }
+    if (!Array.isArray(raw)) return { watchers: [], errors: ['WATCHERS must be a JSON array'] };
+  } else if (env.DISCORD_BOT_TOKEN) {
+    raw = [{
+      name: env.CHECK_NAME || 'onyx',
+      url: env.CHECK_URL || env.SLATE_SITE_URL || 'https://useslate.net',
+      token: env.DISCORD_BOT_TOKEN,
+      mode: env.CHECK_MODE || 'html',
+      label: env.CHECK_LABEL || 'live',
+    }];
+  } else {
+    return { watchers: [], errors: ['WATCHERS or DISCORD_BOT_TOKEN required'] };
+  }
+  const seen = new Set();
+  const watchers = [];
+  raw.forEach((w, i) => {
+    const name = String((w && w.name) || `watcher${i + 1}`);
+    if (!w || typeof w.token !== 'string' || !w.token) { errors.push(`${name}: no token, skipped`); return; }
+    let ok = false;
+    try { ok = /^https?:$/.test(new URL(w.url).protocol); } catch {}
+    if (!ok) { errors.push(`${name}: bad url, skipped`); return; }
+    if (seen.has(w.token)) { errors.push(`${name}: same token as another watcher, skipped`); return; }
+    seen.add(w.token);
+    watchers.push({ name, url: w.url, token: w.token, mode: w.mode || 'html', label: w.label || 'live' });
+  });
+  return { watchers, errors };
+}
+
+// is a site check a pass
+export function validate(mode, status, body) {
+  if (mode === 'api') {
+    if (status === 400) {
+      try { return !!JSON.parse(body).error; } catch { return false; }
+    }
+    return status < 500;
+  }
+  if (mode === 'html') return status === 200 && String(body).includes('<html');
+  return status < 500;
+}

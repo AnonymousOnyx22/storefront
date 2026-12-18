@@ -6,6 +6,8 @@
 //
 // optional: pass --delete-ops to delete the channel named "ops" (keeps the OPS category).
 
+import { makeApi } from './discord-setup-api.mjs';
+
 const TOKEN = process.env.DISCORD_BOT_TOKEN;
 const GUILD = process.env.DISCORD_GUILD_ID;
 const TICKET_CHANNEL = process.env.DISCORD_TICKET_CHANNEL;
@@ -13,19 +15,7 @@ const VERIFY_CHANNEL = process.env.DISCORD_VERIFY_CHANNEL;
 
 if (!TOKEN || !GUILD) { console.error('need DISCORD_BOT_TOKEN + DISCORD_GUILD_ID'); process.exit(1); }
 
-const api = async (method, path, body) => {
-  const opts = { method, headers: { authorization: `Bot ${TOKEN}`, 'content-type': 'application/json' } };
-  if (body) opts.body = JSON.stringify(body);
-  const r = await fetch(`https://discord.com/api/v10${path}`, opts);
-  if (r.status === 429) {
-    const d = await r.json().catch(() => ({}));
-    await new Promise(res => setTimeout(res, ((d.retry_after || 2) * 1000) + 500));
-    return api(method, path, body);
-  }
-  const text = await r.text();
-  if (!r.ok) { console.error(`${method} ${path} ${r.status}: ${text.slice(0, 300)}`); return null; }
-  return text ? JSON.parse(text) : null;
-};
+const api = makeApi(TOKEN);
 
 const args = process.argv.slice(2);
 

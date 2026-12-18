@@ -8,6 +8,8 @@
 //   DISCORD_STAFF_ROLE_ID    staff can see the support channel
 //   DISCORD_BASALT_ROLE_ID   basalt buyer role (gets access to gated channels)
 
+import { makeApi, ensureCategory } from './discord-setup-api.mjs';
+
 const TOKEN = process.env.DISCORD_BOT_TOKEN;
 const GUILD = process.env.DISCORD_GUILD_ID;
 const STAFF = process.env.DISCORD_STAFF_ROLE_ID;
@@ -15,30 +17,15 @@ const BASALT_ROLE = process.env.DISCORD_BASALT_ROLE_ID;
 
 if (!TOKEN || !GUILD) { console.error('need DISCORD_BOT_TOKEN + DISCORD_GUILD_ID'); process.exit(1); }
 
-const api = async (method, path, body) => {
-  const opts = { method, headers: { authorization: `Bot ${TOKEN}`, 'content-type': 'application/json' } };
-  if (body) opts.body = JSON.stringify(body);
-  const r = await fetch(`https://discord.com/api/v10${path}`, opts);
-  if (r.status === 429) {
-    const d = await r.json().catch(() => ({}));
-    await new Promise(res => setTimeout(res, ((d.retry_after || 2) * 1000) + 500));
-    return api(method, path, body);
-  }
-  if (r.status === 204) return null;
-  const text = await r.text();
-  if (!r.ok) { console.error(`${method} ${path} ${r.status}: ${text.slice(0, 300)}`); return null; }
-  return text ? JSON.parse(text) : null;
-};
+const api = makeApi(TOKEN);
 
 (async () => {
   // create BASALT category
   console.log('creating BASALT category...');
-  const category = await api('POST', `/guilds/${GUILD}/channels`, {
-    name: 'BASALT',
-    type: 4, // category
-  });
-  if (!category) { console.error('failed to create category'); process.exit(1); }
-  console.log(`  category: ${category.id}`);
+  const cat = await ensureCategory(api, GUILD, 'BASALT');
+  if (!cat) { console.error('failed to find or create the category'); process.exit(1); }
+  const category = cat.category;
+  console.log(`  category: ${category.id}${cat.reused ? ' (already there, reused)' : ''}`);
 
   const catId = category.id;
 
@@ -52,6 +39,7 @@ const api = async (method, path, body) => {
 
   // type 5 = announcement/news channel, type 0 = text
   for (const ch of channels) {
+    if (cat.has(ch.name)) { console.log(`#${ch.name} already exists, skipped`); continue; }
     console.log(`creating #${ch.name}...`);
     const payload = {
       name: ch.name,

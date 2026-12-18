@@ -8,13 +8,14 @@
 //
 // guild id comes from DISCORD_GUILD, so pointing the badge at a different
 // server is an env change, not a deploy of new code.
-import { serve, json, limited, store } from '../lib/core.mjs';
+import { serve, json, store } from '../lib/core.mjs';
+import { ipTag, memLimited, ORDER_COUNT_KEY } from '../lib/public.mjs';
 
 const GUILD = (process.env.DISCORD_GUILD_ID || process.env.DISCORD_GUILD || '1511613081954947102').trim();
 const TTL = 60_000;
 
 let cached = { at: 0, online: null };
-const ORDERS_TTL = 600_000;
+const ORDERS_TTL = 300_000;
 let ordersCache = { at: 0, n: null };
 
 async function pull() {
@@ -45,12 +46,25 @@ async function pull() {
   return online;
 }
 
-export default serve(async event => {
+// the saved count, kept in memory for a few minutes. never lists orders here.
+async function orderCount() {
+  const now = Date.now();
+  if (ordersCache.at && now - ordersCache.at < ORDERS_TTL) return ordersCache.n;
+  let n = ordersCache.n;
+  try {
+    const saved = await store().get(ORDER_COUNT_KEY, { type: 'json' });
+    if (saved && Number.isFinite(saved.n)) n = saved.n;
+  } catch (e) { /* keep the last figure */ }
+  ordersCache = { n, at: now };
+  return n;
+}
+
+export const handle = async event => {
   if (event.httpMethod !== 'GET' && event.httpMethod !== 'HEAD') {
     return json(405, { error: 'method' });
   }
-  const ip = (event.headers || {})['x-nf-client-connection-ip'] || 'unknown';
-  if (await limited(`widget:${ip}`, 120, 60_000)) return json(429, { error: 'rate_limited' });
+  // every page view calls this, so the limit lives in memory and costs no blob write
+  if (memLimited(`widget:${ipTag(event)}`, 120, 60_000)) return json(429, { error: 'rate_limited' });
 
   let online = null;
   try {
@@ -59,32 +73,14 @@ export default serve(async event => {
     online = cached.online;
   }
 
-  // order count for the social proof badge, cached alongside online count
-  // order count for the social proof badge. counting every order on each
-  // page view is slow, so the figure is kept for 10 minutes in memory and in
-  // the store. (the old loop treated the paginated list as one page and
-  // always counted 0.)
-  let orders = null;
-  try {
-    const s = store();
-    const now = Date.now();
-    if (ordersCache.at && now - ordersCache.at < ORDERS_TTL) orders = ordersCache.n;
-    else {
-      const saved = await s.get('widget:orders', { type: 'json' }).catch(() => null);
-      if (saved && now - saved.at < ORDERS_TTL) orders = saved.n;
-      else {
-        let n = 0;
-        for await (const page of s.list({ prefix: 'order:', paginate: true })) n += (page.blobs || []).length;
-        orders = n;
-        await s.setJSON('widget:orders', { n, at: now }).catch(() => {});
-      }
-      ordersCache = { n: orders, at: now };
-    }
-  } catch (e) {}
+  // order count for the social proof badge, counted by scheduled-uptime
+  const orders = await orderCount();
 
   // null means "no figure right now" - widget off, discord unreachable, or a
   // cold cache. the page keeps whatever it is already showing.
   return json(200, { online, orders }, {
     'cache-control': online === null ? 'no-store' : 'public, max-age=60, stale-while-revalidate=300',
   });
-});
+};
+
+export default serve(handle);

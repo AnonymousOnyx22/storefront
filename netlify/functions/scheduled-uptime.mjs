@@ -6,8 +6,11 @@
 //   download  an artifact is uploaded or an external download url is set
 //   site      the home page answers 200
 //   discord   the status bot sent a heartbeat in the last 20 minutes
+// it also refreshes the order count the header badge shows (at most hourly),
+// so the public /widget never has to list every order.
 import { store, siteUrl, notify } from '../lib/core.mjs';
 import { available } from '../lib/payments.mjs';
+import { refreshOrderCount } from '../lib/public.mjs';
 
 export const config = { schedule: '*/15 * * * *' };
 
@@ -56,5 +59,8 @@ export default async () => {
     } catch {}
   }
   try { await s.set('uptime:last-checkout', r.checkout ? 'up' : 'down'); } catch {}
+  if (r.api) {
+    try { await refreshOrderCount(s); } catch (e) { console.error('uptime: order count failed', e && e.message); }
+  }
   return new Response(JSON.stringify({ ok: true, checks: r }));
 };

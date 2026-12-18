@@ -2,9 +2,8 @@
 // discord interactions endpoint: ticket panel buttons and key verification.
 // register this URL in the discord developer portal under "interactions endpoint url".
 import {
-  api, guildId, assignRole, getMember, createChannel,
-  editChannelPerms, moveChannel, sendMessage, verifyInteraction,
-  VIEW_CHANNEL, SEND_MESSAGES, READ_HISTORY,
+  api, guildId, assignRole, createChannel, sendMessage, verifyInteraction,
+  VIEW_CHANNEL, SEND_MESSAGES, READ_HISTORY, EMBED_LINKS,
 } from '../lib/discord.mjs';
 import {
   TIERS, sellableTier, onSale, getOrderByKey, isKey, normKey, json, serve, expiresAt,
@@ -19,6 +18,7 @@ const VERIFIED_ROLE = () => process.env.DISCORD_VERIFIED_ROLE_ID || '';
 
 // interaction types
 const PING = 1;
+const COMMAND = 2;
 const COMPONENT = 3;
 const MODAL_SUBMIT = 5;
 
@@ -44,98 +44,136 @@ function ephemeral(content) {
   return respond(CHANNEL_MSG, { content, flags: 64 });
 }
 
-async function followup(token, data) {
-  const appId = process.env.DISCORD_APP_ID || '';
-  return api('POST', `/webhooks/${appId}/${token}`, data);
+// a signed request older than this is refused, so a captured one cannot be replayed later
+const MAX_AGE_SEC = 300;
+
+/* the first follow-up after a deferred reply replaces the "thinking" message
+   (discord treats it as an edit of the original response). */
+async function followup(appId, token, data) {
+  const res = await api('POST', `/webhooks/${appId}/${token}`, data);
+  if (!res.ok) console.error('discord: could not deliver the deferred reply', res.status);
+  return res.ok;
 }
 
-/* slow work (making or closing a ticket channel) can pass discord's 3 second
-   limit on a cold start, which shows "This interaction failed" and makes
-   buyers click again. when the platform lets work continue after the reply,
-   answer "thinking" at once and send the real answer as a follow-up. */
-function makeDefer(context, token) {
+/* discord gives an interaction 3 seconds. anything that touches blobs or the
+   discord api can pass that on a cold start, which shows "This interaction
+   failed" and makes buyers click again. so the reply is "thinking" at once and
+   the real answer replaces it when the work is done. without waitUntil (or
+   without an app id) the work runs inline as before. */
+export function makeDefer(context, appId, token) {
   return (work, hidden) => {
-    if (!context || typeof context.waitUntil !== 'function' || !token || !process.env.DISCORD_APP_ID) return work();
+    if (!context || typeof context.waitUntil !== 'function' || !token || !appId) return work();
     context.waitUntil((async () => {
       let res;
       try { res = await work(); } catch (e) {
         console.error('discord: deferred work failed', e && e.message);
-        res = respond(CHANNEL_MSG, { content: 'Something went wrong. Try again, or message staff directly.' });
+        res = ephemeral('Something went wrong. Try again, or message staff directly.');
       }
       let data = {};
       try { data = JSON.parse(res.body).data || {}; } catch {}
+      if (!data.content && !data.embeds) data = { content: 'Done.' };
       if (hidden) data.flags = 64;
-      await followup(token, data);
+      await followup(appId, token, data);
     })());
     return respond(DEFERRED_MSG, hidden ? { flags: 64 } : {});
   };
 }
 
 /* per-user ticket state lives in blobs: an in-memory map reset on every cold
-   start and was not shared between instances, so the cooldown did nothing. */
+   start and was not shared between instances, so the cooldown did nothing.
+   the cooldown is set when an attempt starts (so a double click does not make
+   two channels) and cleared again if the channel could not be made. */
+const COOLDOWN_MS = 60_000;
 const userTicketId = id => `dticket:user:${id}`;
+const coolId = id => `dticket:cool:${id}`;
+
 async function ticketGate(user) {
-  if (await limited(`dticket:${user.id}`, 1, 60_000)) return 'Wait a minute before opening another ticket.';
+  const s = store();
   try {
-    const open = await store().get(userTicketId(user.id), { type: 'json' });
-    if (open && open.channelId) return `You already have an open ticket: <#${open.channelId}>`;
-  } catch (e) { /* store trouble: let them open one */ }
+    const cool = await s.get(coolId(user.id), { type: 'json' });
+    if (cool && Date.now() - Number(cool.at || 0) < COOLDOWN_MS) return 'Wait a minute before opening another ticket.';
+  } catch (e) { /* store trouble: let them try */ }
+  let open = null;
+  try { open = await s.get(userTicketId(user.id), { type: 'json' }); } catch (e) {}
+  if (open && open.channelId) {
+    // a channel staff deleted by hand, or one already closed, no longer counts
+    const ch = await api('GET', `/channels/${open.channelId}`);
+    const closed = ch.ok && ch.data && CLOSED_CAT() && ch.data.parent_id === CLOSED_CAT();
+    if (ch.status !== 404 && !closed) return `You already have an open ticket: <#${open.channelId}>`;
+    await s.delete(userTicketId(user.id)).catch(() => {});
+  }
+  try { await s.setJSON(coolId(user.id), { at: Date.now() }); } catch (e) {}
   return null;
 }
 async function rememberTicket(user, channelId) {
   try { await store().setJSON(userTicketId(user.id), { channelId, at: Date.now() }); } catch (e) {}
 }
-async function ticketFailed(label) {
+async function ticketFailed(label, user) {
+  await store().delete(coolId(user.id)).catch(() => {});
   await notify('DISCORD TICKET FAILED', [`could not create a ${label} ticket channel. the open tickets category may be full (discord allows 50 channels per category) or the bot lost Manage Channels.`], 'error').catch(() => {});
   return ephemeral('Could not open a ticket right now. Try again in a few minutes, or message staff directly.');
 }
 
-async function createTicketChannel(prefix, label, user) {
+const closeRow = {
+  type: 1,
+  components: [{ type: 2, style: 4, label: 'Close Ticket', custom_id: 'ticket:close' }],
+};
+
+async function createTicketChannel(prefix, label, user, appId) {
   const openCat = OPEN_CAT();
   if (!openCat) return null;
 
   const guild = guildId();
   const staffRole = STAFF_ROLE();
-  const tag = user.username.replace(/[^a-z0-9]/gi, '').slice(0, 12) || 'user';
+  const name = String(user.username || '');
+  const tag = name.replace(/[^a-z0-9]/gi, '').slice(0, 12) || 'user';
   const suffix = Date.now().toString(36).slice(-4);
+  const member = String(VIEW_CHANNEL | SEND_MESSAGES | READ_HISTORY);
 
   const overwrites = [
     { id: guild, type: 0, deny: String(VIEW_CHANNEL), allow: '0' },
-    { id: user.id, type: 1, allow: String(VIEW_CHANNEL | SEND_MESSAGES | READ_HISTORY), deny: '0' },
+    { id: user.id, type: 1, allow: member, deny: '0' },
   ];
+  // the bot itself must see the channel to post in it without administrator
+  if (appId) overwrites.push({ id: appId, type: 1, allow: String(VIEW_CHANNEL | SEND_MESSAGES | READ_HISTORY | EMBED_LINKS), deny: '0' });
   if (staffRole) {
-    overwrites.push({ id: staffRole, type: 0, allow: String(VIEW_CHANNEL | SEND_MESSAGES | READ_HISTORY), deny: '0' });
+    overwrites.push({ id: staffRole, type: 0, allow: member, deny: '0' });
   }
 
   return createChannel(`${prefix}-${tag}-${suffix}`, {
     type: 0,
     parent_id: openCat,
-    topic: `${label} ticket opened by ${user.username}`,
+    topic: `${label} ticket opened by ${name.slice(0, 40)}`,
     permission_overwrites: overwrites,
   });
 }
 
-async function handlePurchaseButton(interaction) {
+// tier menu entries: only what is on sale, described by what it actually is
+export function tierOptions() {
+  return Object.entries(TIERS)
+    .filter(([, t]) => onSale(t))
+    .map(([k, t]) => {
+      const product = t.product || 'onyx';
+      const prod = product[0].toUpperCase() + product.slice(1);
+      const what = product === 'flint' ? 'recoil scripts' : product === 'bundle' ? 'Onyx and Flint' : 'unlimited spoofs';
+      return { label: `${prod} ${t.label} - $${t.price}`, value: k, description: `$${t.price} USD, ${what}` };
+    })
+    .slice(0, 25);
+}
+
+async function handlePurchaseButton(interaction, appId) {
   const user = interaction.member?.user || interaction.user;
   if (!user) return ephemeral('Could not identify you.');
+  if (!OPEN_CAT()) return ephemeral('Ticket system is not configured. Contact staff directly.');
 
   const gate = await ticketGate(user);
   if (gate) return ephemeral(gate);
-  if (!OPEN_CAT()) return ephemeral('Ticket system is not configured. Contact staff directly.');
 
-  const ch = await createTicketChannel('purchase', 'Purchase', user);
-  if (!ch) return ticketFailed('purchase');
+  const ch = await createTicketChannel('purchase', 'Purchase', user, appId);
+  if (!ch) return ticketFailed('purchase', user);
   await rememberTicket(user, ch.id);
 
-  const tierOptions = Object.entries(TIERS)
-    .filter(([, t]) => onSale(t))
-    .map(([k, t]) => {
-      const prod = (t.product || 'onyx')[0].toUpperCase() + (t.product || 'onyx').slice(1);
-      const desc = t.product === 'flint' ? `$${t.price} USD, recoil scripts` : `$${t.price} USD, unlimited spoofs`;
-      return { label: `${prod} ${t.label} - $${t.price}`, value: k, description: desc };
-    });
-
-  await sendMessage(ch.id, {
+  const posted = await sendMessage(ch.id, {
     content: `<@${user.id}>`,
     embeds: [{
       title: 'Purchase',
@@ -150,31 +188,24 @@ async function handlePurchaseButton(interaction) {
           type: 3,
           custom_id: 'purchase:tier',
           placeholder: 'Select a tier',
-          options: tierOptions,
+          options: tierOptions(),
         }],
       },
-      {
-        type: 1,
-        components: [{
-          type: 2,
-          style: 4,
-          label: 'Close Ticket',
-          custom_id: 'ticket:close',
-        }],
-      },
+      closeRow,
     ],
   });
+  if (!posted) return ephemeral(`Ticket created: <#${ch.id}>. The tier menu could not be posted, so staff will help you there.`);
 
   return ephemeral(`Ticket created: <#${ch.id}>`);
 }
 
-async function handleTierSelect(interaction) {
+function handleTierSelect(interaction) {
   const tier = interaction.data?.values?.[0];
   const t = sellableTier(tier);
   if (!t) return ephemeral('Invalid tier.');
 
   return respond(MODAL, {
-    title: `Purchase: ${t.label} - $${t.price}`,
+    title: `Purchase: ${t.label} - $${t.price}`.slice(0, 45),
     custom_id: `purchase:email:${tier}`,
     components: [{
       type: 1,
@@ -192,136 +223,121 @@ async function handleTierSelect(interaction) {
   });
 }
 
-async function handlePurchaseEmail(interaction, tier) {
-  const user = interaction.member?.user || interaction.user;
-  if (!user) return ephemeral('Could not identify you.');
+export const modalValue = (interaction, id) => {
+  const rows = interaction.data?.components || [];
+  for (const row of rows) {
+    const hit = (row.components || []).find(c => c.custom_id === id);
+    if (hit) return String(hit.value || '');
+  }
+  return '';
+};
 
-  const components = interaction.data?.components || [];
-  const row = components[0]?.components || [];
-  const rawEmail = row.find(c => c.custom_id === 'email_input')?.value || '';
-  const email = normEmail(rawEmail);
-
-  if (!isEmail(email)) return ephemeral('Invalid email address. Try again.');
-
+function readPurchaseEmail(interaction, tier) {
+  const email = normEmail(modalValue(interaction, 'email_input'));
+  if (!isEmail(email)) return { error: 'Invalid email address. Try again.' };
   const t = sellableTier(tier);
-  if (!t) return ephemeral('Invalid tier.');
+  if (!t) return { error: 'Invalid tier.' };
+  return { email, t };
+}
 
+async function handlePurchaseEmail(interaction, tier, { email, t }) {
   const site = siteUrl();
   // the email rides along so the buyer does not have to type it twice
   const checkoutUrl = `${site}/checkout.html?tier=${encodeURIComponent(tier)}&email=${encodeURIComponent(email)}`;
 
   const channelId = interaction.channel_id || interaction.channel?.id;
-  if (channelId) {
-    await sendMessage(channelId, {
-      embeds: [{
-        title: `Purchase: ${t.label} - $${t.price}`,
-        description: [
-          `**Tier:** ${t.label}`,
-          `**Price:** $${t.price} USD`,
-          `**Email:** \`${email}\``,
-          '',
-          `Click the link below to complete your purchase. Your key will be emailed to \`${email}\` automatically after payment.`,
-          '',
-          `**[Pay Now](${checkoutUrl})**`,
-        ].join('\n'),
-        color: 0xffffff,
-        timestamp: new Date().toISOString(),
-      }],
-      components: [{
-        type: 1,
-        components: [{
-          type: 2,
-          style: 4,
-          label: 'Close Ticket',
-          custom_id: 'ticket:close',
-        }],
-      }],
-    });
-  }
+  const posted = channelId ? await sendMessage(channelId, {
+    embeds: [{
+      title: `Purchase: ${t.label} - $${t.price}`,
+      description: [
+        `**Tier:** ${t.label}`,
+        `**Price:** $${t.price} USD`,
+        `**Email:** \`${email}\``,
+        '',
+        `Click the link below to complete your purchase. Your key will be emailed to \`${email}\` automatically after payment.`,
+        '',
+        `**[Pay Now](${checkoutUrl})**`,
+      ].join('\n'),
+      color: 0xffffff,
+      timestamp: new Date().toISOString(),
+    }],
+    components: [closeRow],
+  }) : null;
 
-  return ephemeral(`Checkout link posted in the ticket. Pay there and your key emails automatically.`);
+  // if the ticket post failed, the buyer still gets the link, privately
+  if (!posted) return ephemeral(`Pay here and your key emails to ${email} automatically: ${checkoutUrl}`);
+  return ephemeral('Checkout link posted in the ticket. Pay there and your key emails automatically.');
 }
 
-async function handleTicketButton(customId, interaction, defer = work => work()) {
-  if (customId === 'ticket:purchase') return handlePurchaseButton(interaction);
+async function handleTicketButton(customId, interaction, defer, appId) {
+  if (customId === 'ticket:purchase') return defer(() => handlePurchaseButton(interaction, appId), true);
 
   const cat = Object.hasOwn(TICKET_CATEGORIES, customId) ? TICKET_CATEGORIES[customId] : null;
   if (!cat) return ephemeral('Unknown ticket type.');
 
   const user = interaction.member?.user || interaction.user;
   if (!user) return ephemeral('Could not identify you.');
-
-  const gate = await ticketGate(user);
-  if (gate) return ephemeral(gate);
   if (!OPEN_CAT()) return ephemeral('Ticket system is not configured. Contact staff directly.');
 
   return defer(async () => {
-  const ch = await createTicketChannel(cat.prefix, cat.label, user);
-  if (!ch) return ticketFailed(cat.label);
-  await rememberTicket(user, ch.id);
+    const gate = await ticketGate(user);
+    if (gate) return ephemeral(gate);
 
-  await sendMessage(ch.id, {
-    content: `<@${user.id}>`,
-    embeds: [{
-      title: cat.label,
-      description: `Ticket opened by <@${user.id}>.\nDescribe your issue below and staff will respond.`,
-      color: 0xffffff,
-      timestamp: new Date().toISOString(),
-    }],
-    components: [{
-      type: 1,
-      components: [{
-        type: 2,
-        style: 4,
-        label: 'Close Ticket',
-        custom_id: 'ticket:close',
+    const ch = await createTicketChannel(cat.prefix, cat.label, user, appId);
+    if (!ch) return ticketFailed(cat.label, user);
+    await rememberTicket(user, ch.id);
+
+    const posted = await sendMessage(ch.id, {
+      content: `<@${user.id}>`,
+      embeds: [{
+        title: cat.label,
+        description: `Ticket opened by <@${user.id}>.\nDescribe your issue below and staff will respond.`,
+        color: 0xffffff,
+        timestamp: new Date().toISOString(),
       }],
-    }],
-  });
+      components: [closeRow],
+    });
+    if (!posted) console.error('discord: ticket opened but the first message failed', ch.id);
 
-  return ephemeral(`Ticket created: <#${ch.id}>`);
+    return ephemeral(`Ticket created: <#${ch.id}>`);
   }, true);
 }
 
-async function handleTicketClose(interaction, defer = work => work()) {
-  const channelId = interaction.channel_id || interaction.channel?.id;
-  if (!channelId) return ephemeral('Could not identify channel.');
+/* closing locks members out and moves the channel. the bot's own overwrite is
+   kept, or it could not post in or delete the channel later. */
+export function lockOverwrites(overwrites, botId) {
+  return (overwrites || []).map(ow => (ow.type === 1 && ow.id !== botId
+    ? { id: ow.id, type: 1, allow: '0', deny: String(VIEW_CHANNEL) }
+    : ow));
+}
 
-  const user = interaction.member?.user || interaction.user;
-  const staffRole = STAFF_ROLE();
-  const isStaff = staffRole && interaction.member?.roles?.includes(staffRole);
-  const perms = BigInt(interaction.member?.permissions || '0');
-  const isAdmin = (perms & (1n << 3n)) !== 0n;
-
-  if (!isStaff && !isAdmin) return ephemeral('Only staff can close tickets.');
-
-  const closedCat = CLOSED_CAT();
-  if (!closedCat) return ephemeral('Closed tickets category is not configured.');
-
-  return defer(async () => {
-  /* discord gives an interaction 3 seconds, so the reads run together, then
-     the writes run together, and the closing note is the interaction reply. */
+async function closeTicket(channelId, user, closedCat, appId) {
+  /* the reads run together, then the writes run together. */
   const [ch, msgs] = await Promise.all([
     api('GET', `/channels/${channelId}`),
     api('GET', `/channels/${channelId}/messages?limit=100`),
   ]);
-  const overwrites = (ch && ch.permission_overwrites) || [];
-  const members = overwrites.filter(ow => ow.type === 1).map(ow => ow.id);
-  const locked = overwrites.map(ow => (ow.type === 1
-    ? { id: ow.id, type: 1, allow: '0', deny: String(VIEW_CHANNEL) }
-    : ow));
+  // without the current overwrites the patch below would wipe them and open the channel to everyone
+  if (!ch.ok || !ch.data) return ephemeral('Could not read this channel. Try again in a minute.');
+  if (ch.data.parent_id === closedCat) return ephemeral('This ticket is already closed.');
+  const overwrites = ch.data.permission_overwrites || [];
+  const members = overwrites.filter(ow => ow.type === 1 && ow.id !== appId).map(ow => ow.id);
+
+  const moved = await api('PATCH', `/channels/${channelId}`, { parent_id: closedCat, permission_overwrites: lockOverwrites(overwrites, appId) });
+  if (!moved.ok) {
+    return ephemeral('Could not close this ticket. The closed tickets category may be full (50 channels) or the bot lost Manage Channels.');
+  }
 
   // transcript: kept for 180 days as evidence for disputes and refunds
-  const transcript = (Array.isArray(msgs) ? msgs : []).slice().reverse().map(m => ({
+  const transcript = (msgs.ok && Array.isArray(msgs.data) ? msgs.data : []).slice().reverse().map(m => ({
     at: m.timestamp, author: m.author?.username || '?', authorId: m.author?.id || null,
     content: String(m.content || '').slice(0, 2000),
     embeds: (m.embeds || []).map(e => [e.title, e.description].filter(Boolean).join(': ')).slice(0, 3),
   }));
   const s = store();
   await Promise.all([
-    api('PATCH', `/channels/${channelId}`, { parent_id: closedCat, permission_overwrites: locked }),
     s.setJSON(`transcript:${channelId}`, {
-      channelId, name: ch?.name || null, closedBy: user.id, closedAt: Date.now(), members, messages: transcript,
+      channelId, name: ch.data.name || null, closedBy: user.id, closedAt: Date.now(), members, messages: transcript,
     }).catch(() => {}),
     s.setJSON(`dticket:closed:${channelId}`, { channelId, closedAt: Date.now() }).catch(() => {}),
     ...members.map(id => s.delete(userTicketId(id)).catch(() => {})),
@@ -336,10 +352,29 @@ async function handleTicketClose(interaction, defer = work => work()) {
     }],
     allowed_mentions: { parse: [] },
   });
-  }, false);
 }
 
-async function handleVerifyStart() {
+function handleTicketClose(interaction, defer, appId) {
+  const channelId = interaction.channel_id || interaction.channel?.id;
+  if (!channelId) return ephemeral('Could not identify channel.');
+
+  const user = interaction.member?.user || interaction.user;
+  if (!user) return ephemeral('Could not identify you.');
+  const staffRole = STAFF_ROLE();
+  const isStaff = Boolean(staffRole && interaction.member?.roles?.includes(staffRole));
+  let perms = 0n;
+  try { perms = BigInt(interaction.member?.permissions || '0'); } catch {}
+  const isAdmin = (perms & (1n << 3n)) !== 0n;
+
+  if (!isStaff && !isAdmin) return ephemeral('Only staff can close tickets.');
+
+  const closedCat = CLOSED_CAT();
+  if (!closedCat) return ephemeral('Closed tickets category is not configured.');
+
+  return defer(() => closeTicket(channelId, user, closedCat, appId), false);
+}
+
+function handleVerifyStart() {
   return respond(MODAL, {
     title: 'Verify Your Key',
     custom_id: 'verify:submit',
@@ -366,10 +401,7 @@ async function handleVerifySubmit(interaction) {
   const roleId = VERIFIED_ROLE();
   if (!roleId) return ephemeral('Verification is not configured. Contact staff.');
 
-  const components = interaction.data?.components || [];
-  const row = components[0]?.components || [];
-  const rawKey = row.find(c => c.custom_id === 'key_input')?.value || '';
-  const key = normKey(rawKey);
+  const key = normKey(modalValue(interaction, 'key_input'));
 
   if (!isKey(key)) return ephemeral('Invalid key format. Keys look like SLT-XXXX-XXXX-XXXX-XXXX.');
   if (await limited(`dverify:${user.id}`, 5, 600_000)) return ephemeral('Too many tries. Wait 10 minutes and try again.');
@@ -384,9 +416,10 @@ async function handleVerifySubmit(interaction) {
     return ephemeral('This key is already bound to another Discord account.');
   }
 
+  // bind on first use, before the role, so two accounts cannot race for one key
   if (!order.discordId) {
     order.discordId = user.id;
-    touch(order, 'discord_bind', `bound to ${user.username} (${user.id})`);
+    touch(order, 'discord_bind', `bound to discord id ${user.id}`);
     await saveOrder(order);
   }
 
@@ -396,46 +429,68 @@ async function handleVerifySubmit(interaction) {
     return ephemeral('Your key is valid, but the role could not be added right now. Staff have been told.');
   }
 
+  // a renewed key gets the role back, so the daily sweep must be free to take it away again
+  if (order.discordRoleRemoved) {
+    delete order.discordRoleRemoved;
+    try { await saveOrder(order); } catch (e) { console.error('discord: could not save the role state', e && e.message); }
+  }
+
   return ephemeral('Key verified. You now have the Verified Buyer role.');
 }
 
-async function handle(event, context) {
+export async function handle(event, context) {
   if (event.httpMethod !== 'POST') {
     return json(405, { error: 'method not allowed' });
   }
 
-  const signature = event.headers['x-signature-ed25519'] || '';
-  const timestamp = event.headers['x-signature-timestamp'] || '';
+  const headers = event.headers || {};
+  const signature = headers['x-signature-ed25519'] || '';
+  const timestamp = headers['x-signature-timestamp'] || '';
   const rawBody = event.body || '';
 
   if (!verifyInteraction(rawBody, signature, timestamp, PUBLIC_KEY())) {
     return json(401, { error: 'invalid signature' });
   }
+  if (!(Math.abs(Date.now() / 1000 - Number(timestamp)) <= MAX_AGE_SEC)) {
+    return json(401, { error: 'stale request' });
+  }
 
   let body;
   try { body = JSON.parse(rawBody); } catch { return json(400, { error: 'bad json' }); }
+  if (!body || typeof body !== 'object') return json(400, { error: 'bad json' });
 
   if (body.type === PING) return respond(PONG);
 
-  const customId = body.data?.custom_id || '';
-  const defer = makeDefer(context, body.token);
+  /* buttons and forms only work inside the slate server, never in a dm (no
+     member) or another guild. */
+  const guild = guildId();
+  const elsewhere = body.guild_id ? (guild && body.guild_id !== guild) : !body.member;
+  if (elsewhere) return ephemeral('This only works in the Slate server.');
+
+  const customId = String(body.data?.custom_id || '');
+  const appId = body.application_id || process.env.DISCORD_APP_ID || '';
+  const defer = makeDefer(context, appId, body.token);
 
   if (body.type === COMPONENT) {
-    if (Object.hasOwn(TICKET_CATEGORIES, customId)) return handleTicketButton(customId, body, defer);
-    if (customId === 'ticket:close') return handleTicketClose(body, defer);
+    if (Object.hasOwn(TICKET_CATEGORIES, customId)) return handleTicketButton(customId, body, defer, appId);
+    if (customId === 'ticket:close') return handleTicketClose(body, defer, appId);
     if (customId === 'verify:start') return handleVerifyStart();
     if (customId === 'purchase:tier') return handleTierSelect(body);
     return ephemeral('Unknown action.');
   }
 
   if (body.type === MODAL_SUBMIT) {
-    if (customId === 'verify:submit') return handleVerifySubmit(body);
+    if (customId === 'verify:submit') return defer(() => handleVerifySubmit(body), true);
     if (customId.startsWith('purchase:email:')) {
-      const tier = customId.replace('purchase:email:', '');
-      return handlePurchaseEmail(body, tier);
+      const tier = customId.slice('purchase:email:'.length);
+      const read = readPurchaseEmail(body, tier);
+      if (read.error) return ephemeral(read.error);
+      return defer(() => handlePurchaseEmail(body, tier, read), true);
     }
     return ephemeral('Unknown form.');
   }
+
+  if (body.type === COMMAND) return ephemeral('Unknown command.');
 
   return json(400, { error: 'unhandled' });
 }

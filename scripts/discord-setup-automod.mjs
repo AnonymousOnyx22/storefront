@@ -7,26 +7,15 @@
 // optional env:
 //   DISCORD_LOG_CHANNEL   channel to send automod alerts to
 
+import { makeApi } from './discord-setup-api.mjs';
+
 const TOKEN = process.env.DISCORD_BOT_TOKEN;
 const GUILD = process.env.DISCORD_GUILD_ID;
 const ALERT_CHANNEL = process.env.DISCORD_LOG_CHANNEL || '';
 
 if (!TOKEN || !GUILD) { console.error('need DISCORD_BOT_TOKEN + DISCORD_GUILD_ID'); process.exit(1); }
 
-const api = async (method, path, body, _retries = 0) => {
-  const opts = { method, headers: { authorization: `Bot ${TOKEN}`, 'content-type': 'application/json' } };
-  if (body) opts.body = JSON.stringify(body);
-  const r = await fetch(`https://discord.com/api/v10${path}`, opts);
-  if (r.status === 429 && _retries < 3) {
-    const d = await r.json().catch(() => ({}));
-    await new Promise(res => setTimeout(res, ((d.retry_after || 2) * 1000) + 500));
-    return api(method, path, body, _retries + 1);
-  }
-  if (r.status === 204) return null;
-  const text = await r.text();
-  if (!r.ok) { console.error(`${method} ${path} ${r.status}: ${text.slice(0, 300)}`); return null; }
-  return text ? JSON.parse(text) : null;
-};
+const api = makeApi(TOKEN);
 
 const actions = (block = true, alert = true) => {
   const a = [];
