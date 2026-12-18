@@ -2,19 +2,29 @@
 // the seller dashboard. every call needs the x-admin-token header.
 //
 // actions: login stats list get revoke unrevoke reset unbind setresets
-//          extend retier resend note export release confirm pending
-//          reseller-list reseller-create reseller-ban reseller-unban
+//          extend retier resend note export evidence release confirm pending
+//          reseller-list reseller-create reseller-credit reseller-ban reseller-unban
+//          backup backup-list backup-restore banwave
 //          analytics changelog set-manifest send-reminders health
+//
+// actions on one key take { key } (any key, a bundle's second one included)
+// or { email } (the key the email record points at). revoke takes all:true
+// to revoke every key the email holds, for refunds.
 //
 // nothing here is reachable from the storefront: admin/index.html is noindex
 // and nothing links to it. the token is the only door.
+import { randomBytes } from 'node:crypto';
 import {
-  TIERS, maskKey, json, readBody, normEmail, getOrder, saveOrder, issueKey,
-  sendKeyEmail, expiresAt, isRevoked, touch, listOrders, searchOrders,
+  TIERS, PRODUCTS, maskKey, json, readBody, normEmail, isEmail, getOrder, issueKey, issueOrder,
+  sendKeyEmail, queueEmail, expiresAt, touch, listOrders, searchOrders,
   adminRow, adminTokenOk, adminSession, overLimit, toCsv, limited, refOf, store,
-  notifyRelease, takePending, markFulfilled, notify, siteUrl,
+  notifyRelease, peekPending, dropPending, claimPayment, alreadyFulfilled, markFulfilled,
+  notify, clientIp, serve,
 } from '../lib/core.mjs';
-import { listResellers, getReseller, saveReseller } from './reseller.mjs';
+import { listResellers, saveReseller, creditReseller, setResellerBanned } from './reseller.mjs';
+import { saveKeyRecord, loadByKey, keysForEmail } from '../lib/records.mjs';
+import { runBackup, listBackups, readBackup, restore } from '../lib/backup.mjs';
+import { dueReminders } from './expiry-reminder.mjs';
 
 const DAY = 864e5;
 
@@ -24,15 +34,11 @@ const need = (cond, msg) => { if (!cond) throw Object.assign(new Error(msg), { c
 async function ticketRows() {
   const s = store();
   const out = [];
-  let cursor;
-  for (let guard = 0; guard < 40; guard++) {
-    const page = await s.list({ prefix: 'ticket:', cursor });
+  for await (const page of s.list({ prefix: 'ticket:', paginate: true })) {
     for (const b of page.blobs || []) {
       const t = await s.get(b.key, { type: 'json' });
       if (t) out.push(t);
     }
-    if (!page.cursor) break;
-    cursor = page.cursor;
   }
   return out.sort((a, b) => (b.at || 0) - (a.at || 0));
 }
@@ -72,19 +78,40 @@ function stats(rows) {
   };
 }
 
-async function load(email) {
-  const acct = await getOrder(normEmail(email));
+/* the key the call names, or the email's current key */
+async function load(body) {
+  if (body && body.key) {
+    const acct = await loadByKey(body.key);
+    need(acct, 'no_order');
+    return acct;
+  }
+  const acct = await getOrder(normEmail(body && body.email));
   need(acct, 'no_order');
   return acct;
 }
 
+/* new expiry for a timed key moved by days, counted from its current
+   expiry. adding never lands earlier than now plus days on an expired key,
+   and never shortens a live one. */
+export function shiftExpiry(acct, days, now = Date.now()) {
+  const t = TIERS[acct.tier];
+  const exp = expiresAt(acct);
+  const next = days > 0 ? Math.max(exp, now) + days * DAY : exp + days * DAY;
+  acct.started = next - t.days * DAY;
+  return next;
+}
+
+// manifest urls: https on the site's own host (or one listed in UPDATE_URL_HOSTS)
+export function manifestHostOk(u) {
+  const hosts = String(process.env.UPDATE_URL_HOSTS || 'useslate.net').split(',').map(h => h.trim().toLowerCase()).filter(Boolean);
+  const h = u.hostname.toLowerCase();
+  return hosts.some(a => h === a || h.endsWith(`.${a}`));
+}
+
 const handle = async event => {
-  if (event.httpMethod === 'GET') {
-    return json(200, { ok: true, service: 'slate admin' });
-  }
   if (event.httpMethod !== 'POST') return json(405, { error: 'method_not_allowed' });
 
-  const ip = (event.headers || {})['x-nf-client-connection-ip'] || 'unknown';
+  const ip = clientIp(event);
   if (await limited(`admin:${ip}`, 300)) return json(429, { error: 'rate_limited' });
 
   // ten wrong tokens or codes from one address lock it out for 15 minutes.
@@ -143,100 +170,107 @@ const handle = async event => {
     }
 
     if (action === 'get') {
-      const acct = await load(body.email);
-      return json(200, { ok: true, row: adminRow(acct), ref: refOf(acct.email) });
+      const acct = await load(body);
+      const keys = (await keysForEmail(acct.email)).map(a => ({ key: a.key, tier: a.tier, revoked: Boolean(a.revoked), expires: expiresAt(a) }));
+      return json(200, { ok: true, row: adminRow(acct), keys, ref: refOf(acct.email) });
     }
 
     if (action === 'revoke' || action === 'unrevoke') {
-      const acct = await load(body.email);
-      acct.revoked = action === 'revoke';
-      acct.revokedAt = acct.revoked ? Date.now() : null;
-      touch(acct, action, String(body.note || '').slice(0, 200) || null);
-      await saveOrder(acct);
-      return json(200, { ok: true, row: adminRow(acct) });
+      const acct = await load(body);
+      // all: every key the email holds, so a refunded bundle leaves nothing working
+      const targets = body.all ? await keysForEmail(acct.email) : [acct];
+      const note = String(body.note || '').slice(0, 200) || null;
+      for (const a of targets) {
+        a.revoked = action === 'revoke';
+        a.revokedAt = a.revoked ? Date.now() : null;
+        touch(a, action, note);
+        await saveKeyRecord(a);
+      }
+      const mine = targets.find(a => a.key === acct.key) || acct;
+      return json(200, { ok: true, row: adminRow(mine), count: targets.length, keys: targets.map(a => a.key) });
     }
 
     if (action === 'unbind') {
-      const acct = await load(body.email);
+      const acct = await load(body);
       const was = acct.machine && acct.machine.name;
       acct.machine = null;
       touch(acct, 'unbind', was || null);
-      await saveOrder(acct);
+      await saveKeyRecord(acct);
       return json(200, { ok: true, row: adminRow(acct) });
     }
 
     if (action === 'reset') {
       // free reset: unbind and put the tier's allowance back
-      const acct = await load(body.email);
+      const acct = await load(body);
       const t = TIERS[acct.tier];
       acct.machine = null;
       acct.resets = t && t.resets === Infinity ? null : (t ? t.resets : acct.resets);
       touch(acct, 'reset+', String(body.note || 'support reset').slice(0, 200));
-      await saveOrder(acct);
+      await saveKeyRecord(acct);
       return json(200, { ok: true, row: adminRow(acct) });
     }
 
     if (action === 'setresets') {
-      const acct = await load(body.email);
+      const acct = await load(body);
       const n = body.n === null ? null : Math.max(0, Number(body.n) || 0);
       acct.resets = n;
       touch(acct, 'setresets', String(n));
-      await saveOrder(acct);
+      await saveKeyRecord(acct);
       return json(200, { ok: true, row: adminRow(acct) });
     }
 
     if (action === 'extend') {
-      const acct = await load(body.email);
+      const acct = await load(body);
       const raw = Number(body.days) || 0;
       const days = Math.max(-3650, Math.min(raw, 3650));
       need(days !== 0, 'days_required');
       const t = TIERS[acct.tier];
       if (!t || t.days == null) return json(400, { error: 'tier_never_expires' });
-      const base = Math.max(acct.started, Date.now());
-      acct.started = base + days * DAY - t.days * DAY;
-      touch(acct, 'extend', `${days > 0 ? '+' : ''}${days}d`);
-      await saveOrder(acct);
+      const next = shiftExpiry(acct, days);
+      touch(acct, 'extend', `${days > 0 ? '+' : ''}${days}d, now ends ${new Date(next).toISOString().slice(0, 10)}`);
+      await saveKeyRecord(acct);
       return json(200, { ok: true, row: adminRow(acct) });
     }
 
     if (action === 'retier') {
-      const acct = await load(body.email);
-      const t = TIERS[body.tier];
-      need(t, 'bad_tier');
+      const acct = await load(body);
+      const t = Object.hasOwn(TIERS, String(body.tier)) ? TIERS[body.tier] : null;
+      need(t && !t.bundle, 'bad_tier');
       acct.tier = body.tier;
       acct.resets = t.resets === Infinity ? null : t.resets;
       acct.started = Date.now();
       touch(acct, 'retier', t.label);
-      await saveOrder(acct);
+      await saveKeyRecord(acct);
       return json(200, { ok: true, row: adminRow(acct) });
     }
 
     if (action === 'resend') {
-      const acct = await load(body.email);
+      const acct = await load(body);
       const sent = await sendKeyEmail(acct);
       touch(acct, 'resend', sent.emailed ? 'sent' : `failed: ${sent.reason}`);
-      await saveOrder(acct);
+      await saveKeyRecord(acct);
       return json(200, { ok: true, emailed: sent.emailed, reason: sent.reason || null });
     }
 
     if (action === 'note') {
-      const acct = await load(body.email);
+      const acct = await load(body);
       acct.note = String(body.note || '').slice(0, 500) || null;
       touch(acct, 'note', acct.note);
-      await saveOrder(acct);
+      await saveKeyRecord(acct);
       return json(200, { ok: true, row: adminRow(acct) });
     }
 
     if (action === 'issue') {
       // comp a key, for a refund-in-kind or a replacement
       const email = normEmail(body.email);
-      const t = TIERS[body.tier];
-      need(email && email.includes('@'), 'invalid_email');
-      need(t, 'bad_tier');
+      const t = Object.hasOwn(TIERS, String(body.tier)) ? TIERS[body.tier] : null;
+      need(isEmail(email), 'invalid_email');
+      need(t && !t.retired && !t.bundle, 'bad_tier');
       const acct = await issueKey(email, body.tier, await getOrder(email));
       touch(acct, 'comped', `by admin · ${t.label}`);
-      await saveOrder(acct);
+      await saveKeyRecord(acct);
       const sent = await sendKeyEmail(acct);
+      if (!sent.emailed) await queueEmail(acct, { kind: 'key' }, sent.reason);
       return json(200, { ok: true, row: adminRow(acct), emailed: sent.emailed });
     }
 
@@ -258,20 +292,45 @@ const handle = async event => {
 
     if (action === 'confirm') {
       // confirm a manual payment (paypal f&f) and issue the key
-      const ref = String(body.ref || '').trim();
-      const provider = String(body.provider || 'paypal').trim();
-      need(ref, 'ref_required');
-      const pending = await takePending(provider, ref);
+      // same shape as the webhook: one shot per reference, bundles get both
+      // keys, an upgrade changes the key it was bought for, and the pending
+      // order stays until the keys exist.
+      const ref = String(body.ref || '').trim().slice(0, 120);
+      const provider = String(body.provider || 'paypal').trim().replace(/[^a-z0-9_-]/gi, '').slice(0, 30);
+      need(ref && provider, 'ref_required');
+      need(!(await alreadyFulfilled(provider, ref)), 'already_fulfilled');
+      need(await claimPayment(provider, ref), 'busy');
+      const pending = await peekPending(provider, ref);
       need(pending, 'no_pending_order');
       const email = normEmail(pending.email);
       const tier = pending.tier;
-      need(email && TIERS[tier], 'bad_pending_data');
-      const existing = await getOrder(email);
-      const acct = await issueKey(email, tier, existing);
-      touch(acct, 'confirmed', `manual ${provider} · ${ref}`);
-      await saveOrder(acct);
+      need(isEmail(email) && Object.hasOwn(TIERS, String(tier)), 'bad_pending_data');
+      const issued = [];
+      if (TIERS[tier].bundle) {
+        issued.push(...(await issueOrder(email, tier, null)));
+      } else {
+        let existing = null;
+        if (pending.upgrade && pending.key) {
+          const byKey = await loadByKey(pending.key);
+          if (byKey && normEmail(byKey.email) === email) existing = byKey;
+        }
+        if (!existing) existing = await getOrder(email);
+        issued.push(await issueKey(email, tier, existing, { upgrade: Boolean(pending.upgrade) }));
+      }
+      const acct = issued[0];
+      acct.evidence = [{ provider, ref, paidAt: new Date().toISOString(), manual: true }, ...(Array.isArray(acct.evidence) ? acct.evidence : [])].slice(0, 10);
+      for (const a of issued) {
+        touch(a, 'confirmed', `manual ${provider} · ${ref}`);
+        await saveKeyRecord(a);
+      }
       await markFulfilled(provider, ref);
-      const sent = await sendKeyEmail(acct);
+      await dropPending(provider, ref);
+      try { await store().setJSON(`paidref:${provider}:${ref}`, { keys: issued.map(a => a.key), email }); } catch (e) { /* index only */ }
+      let sent = { emailed: true };
+      for (const a of issued) {
+        const r = await sendKeyEmail(a);
+        if (!r.emailed) { sent = r; await queueEmail(a, { kind: 'key' }, r.reason); }
+      }
       await notify('SALE', [], 'sale', [
         { name: 'key', value: maskKey(acct.key) },
         { name: 'tier', value: TIERS[tier].label },
@@ -285,13 +344,15 @@ const handle = async event => {
 
     if (action === 'pending') {
       // list pending manual payments awaiting confirmation
-      const all = await store().list({ prefix: 'pay:paypal:' });
+      const s = store();
       const rows = [];
-      for (const { key } of all.blobs) {
-        const data = await store().get(key, { type: 'json' });
-        if (data) rows.push({ ref: key.replace('pay:paypal:', ''), ...data });
+      for await (const page of s.list({ prefix: 'pay:paypal:', paginate: true })) {
+        for (const { key } of page.blobs || []) {
+          const data = await s.get(key, { type: 'json' });
+          if (data) rows.push({ ref: key.replace('pay:paypal:', ''), email: data.email, tier: data.tier, at: data.at });
+        }
       }
-      return json(200, { ok: true, rows });
+      return json(200, { ok: true, rows: rows.sort((a, b) => (b.at || 0) - (a.at || 0)).slice(0, 200) });
     }
 
     if (action === 'release') {
@@ -304,23 +365,27 @@ const handle = async event => {
 
     if (action === 'banwave') {
       const product = String(body.product || 'onyx').toLowerCase();
-      const extendDays = Math.max(0, Math.min(Number(body.extend) || 3, 30));
+      need(Object.hasOwn(PRODUCTS, product) && product !== 'bundle', 'bad_product');
+      const extendDays = Math.max(1, Math.min(Math.floor(Number(body.extend)) || 3, 30));
       const message = String(body.message || '').slice(0, 500) || `A ban wave has been detected. All active ${product} keys have been extended by ${extendDays} day(s) as compensation.`;
+      // a double click must not pay out twice
+      if (!body.force && await limited(`admin:banwave:${product}`, 1, 600_000)) return json(409, { error: 'banwave_ran_recently' });
 
       const rows = await listOrders();
       const now = Date.now();
       let extended = 0;
-      for (const acct of rows) {
-        if (acct.revoked) continue;
+      for (const row of rows) {
+        // work on the freshest copy of this exact key
+        const acct = await loadByKey(row.key);
+        if (!acct || acct.revoked) continue;
         const t = TIERS[acct.tier];
         if (!t || (t.product || 'onyx') !== product) continue;
         if (t.days == null) continue; // permanent keys
         const exp = expiresAt(acct);
-        if (exp != null && exp < now) continue; // already expired
-        const base = Math.max(acct.started, now);
-        acct.started = base + extendDays * DAY - t.days * DAY;
+        if (exp == null || exp <= now) continue; // already expired
+        shiftExpiry(acct, extendDays, now);
         touch(acct, 'banwave', `+${extendDays}d compensation`);
-        await saveOrder(acct);
+        await saveKeyRecord(acct);
         extended++;
       }
 
@@ -329,6 +394,7 @@ const handle = async event => {
       if (announceHook) {
         await fetch(announceHook, {
           method: 'POST',
+          signal: AbortSignal.timeout(10000),
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({
             username: 'Slate',
@@ -357,8 +423,7 @@ const handle = async event => {
     if (action === 'reseller-create') {
       const name = String(body.name || '').trim().slice(0, 40);
       need(name, 'name_required');
-      const { randomBytes: rb } = await import('node:crypto');
-      const token = rb(24).toString('base64url');
+      const token = randomBytes(24).toString('base64url');
       const reseller = { name, token, created: Date.now(), keys: [], totalSpent: 0, balance: 0, banned: false };
       await saveReseller(reseller);
       return json(200, { ok: true, reseller });
@@ -369,15 +434,11 @@ const handle = async event => {
     if (action === 'reseller-credit') {
       const token = String(body.token || '').trim();
       const amount = Math.round(Number(body.amount) * 100) / 100;
-      need(Number.isFinite(amount) && amount !== 0 && Math.abs(amount) <= 10000, 'bad_amount');
-      const reseller = await getReseller(token);
-      need(reseller, 'no_reseller');
-      const before = Number(reseller.balance || 0);
-      reseller.balance = Math.max(0, Math.round((before + amount) * 100) / 100);
-      reseller.credits = [...(reseller.credits || []), {
-        at: Date.now(), amount, note: String(body.note || '').slice(0, 120), after: reseller.balance,
-      }];
-      await saveReseller(reseller);
+      const res = await creditReseller(token, amount, body.note);
+      if (res.busy) return json(409, { error: 'busy' });
+      need(!res.missing, 'no_reseller');
+      need(!res.error, res.error);
+      const reseller = res.reseller;
       await notify('RESELLER BALANCE', [], 'sale', [
         { name: 'reseller', value: reseller.name },
         { name: 'change', value: `${amount > 0 ? '+' : ''}$${amount.toFixed(2)}` },
@@ -388,24 +449,62 @@ const handle = async event => {
 
     if (action === 'reseller-ban' || action === 'reseller-unban') {
       const token = String(body.token || '').trim();
-      const reseller = await getReseller(token);
-      need(reseller, 'no_reseller');
-      reseller.banned = action === 'reseller-ban';
-      await saveReseller(reseller);
-      return json(200, { ok: true, reseller });
+      const res = await setResellerBanned(token, action === 'reseller-ban');
+      if (res.busy) return json(409, { error: 'busy' });
+      need(!res.missing, 'no_reseller');
+      return json(200, { ok: true, reseller: res.reseller });
     }
 
     if (action === 'backup') {
+      const out = await runBackup({ reason: 'admin' });
+      return json(out.ok ? 200 : 500, out);
+    }
+
+    if (action === 'backup-list') {
+      return json(200, { ok: true, backups: (await listBackups()).reverse() });
+    }
+
+    /* dry run unless apply:true. never deletes; a record that changed since
+       the backup is kept unless force:true. prefix limits it to one kind. */
+    if (action === 'backup-restore') {
+      const snap = await readBackup(String(body.name || ''));
+      const prefix = String(body.prefix || '').slice(0, 40);
+      const apply = body.apply === true;
+      if (apply && await limited('admin:restore', 3, 600_000)) return json(429, { error: 'rate_limited' });
+      const out = await restore(snap, { prefix, apply, force: body.force === true });
+      if (apply) {
+        await notify('BACKUP RESTORED', [`from: ${body.name}`, `prefix: ${prefix || 'all'}`, `written: ${out.written}`, `kept newer: ${out.keptNewer.n}`, body.force ? 'forced' : ''], 'error').catch(() => {});
+      }
+      return json(200, { ok: true, from: body.name, createdAt: snap.createdAt, ...out });
+    }
+
+    /* everything kept on one key, for a dispute or chargeback reply */
+    if (action === 'evidence') {
+      const acct = await load(body);
       const s = store();
-      const now = new Date();
-      const dateKey = now.toISOString().slice(0, 10);
-      const orders = await listOrders();
-      const tickets = await ticketRows();
-      let resellers = [];
-      try { resellers = await listResellers(); } catch {}
-      const backup = { version: 1, timestamp: now.toISOString(), orders, resellers, tickets };
-      await s.set(`backup:${dateKey}`, JSON.stringify(backup));
-      return json(200, { ok: true, date: dateKey, orders: orders.length, tickets: tickets.length, resellers: resellers.length });
+      const t = TIERS[acct.tier] || {};
+      const payments = [];
+      for (const prefix of ['paidref:', 'cap:']) {
+        for await (const page of s.list({ prefix, paginate: true })) {
+          for (const b of page.blobs || []) {
+            const idx = await s.get(b.key, { type: 'json' }).catch(() => null);
+            if (idx && Array.isArray(idx.keys) && idx.keys.includes(acct.key)) payments.push({ index: b.key, keys: idx.keys, email: idx.email });
+          }
+        }
+      }
+      const others = (await keysForEmail(acct.email)).filter(a => a.key !== acct.key)
+        .map(a => ({ key: a.key, tier: a.tier, created: a.created || null, revoked: Boolean(a.revoked) }));
+      const tickets = (await ticketRows()).filter(x => normEmail(x.email) === normEmail(acct.email) || x.key === acct.key);
+      return json(200, { ok: true, evidence: {
+        generatedAt: new Date().toISOString(),
+        key: acct.key, email: acct.email, product: t.product || null, tier: acct.tier, tierLabel: t.label || null,
+        listPrice: t.price ?? null, spent: Number(acct.spent || 0), orders: Number(acct.orders || 0),
+        created: acct.created || null, started: acct.started || null, expires: expiresAt(acct),
+        revoked: Boolean(acct.revoked), revokedAt: acct.revokedAt || null, reseller: acct.reseller || null,
+        machine: acct.machine || null, lastReset: acct.lastReset || null, discordId: acct.discordId || null,
+        history: acct.history || [], payments: acct.evidence || [], paymentIndex: payments,
+        otherKeys: others, tickets,
+      } });
     }
 
     if (action === 'analytics') {
@@ -446,14 +545,20 @@ const handle = async event => {
       need(version, 'version_required');
       need(/^\d+\.\d+\.\d+$/.test(version), 'bad_version');
       need(['onyx', 'flint'].includes(product), 'bad_product');
+      // clients download and run this file, so it has to be https on our
+      // own host and pinned to a sha256
       const url = String(body.url || '').trim();
-      if (url) { let u = null; try { u = new URL(url); } catch {} need(u && u.protocol === 'https:', 'url_must_be_https'); }
+      let u = null;
+      try { u = new URL(url); } catch {}
+      need(u, 'url_required');
+      need(u.protocol === 'https:' && !u.username && !u.password, 'url_must_be_https');
+      need(manifestHostOk(u), 'url_host_not_allowed');
       const hash = String(body.hash || '').trim().toLowerCase();
-      if (hash) need(/^[0-9a-f]{64}$/.test(hash), 'bad_sha256');
+      need(/^[0-9a-f]{64}$/.test(hash), 'sha256_required');
       const manifest = {
         version,
-        url: url || null,
-        hash: hash || null,
+        url: u.href,
+        hash,
         notes: String(body.notes || '').slice(0, 500),
         mandatory: Boolean(body.mandatory),
         updatedAt: Date.now(),
@@ -474,7 +579,7 @@ const handle = async event => {
       await store().setJSON(changelogKey, entries);
 
       // notify discord
-      notifyRelease(version, manifest.notes ? [manifest.notes] : []).catch(() => {});
+      await notifyRelease(version, manifest.notes ? [manifest.notes] : []).catch(() => {});
 
       return json(200, { ok: true, manifest });
     }
@@ -523,22 +628,12 @@ const handle = async event => {
     }
 
     if (action === 'send-reminders') {
-      const s = store();
+      // a preview only: the scheduled job sends them
       const orders = await listOrders();
       const now = Date.now();
-      let pending3 = 0, pending1 = 0;
-      for (const acct of orders) {
-        if (!acct.email || !acct.tier || acct.revoked) continue;
-        const exp = expiresAt(acct);
-        if (!exp || exp < now) continue;
-        const daysLeft = Math.ceil((exp - now) / DAY);
-        const id3 = `3d:${acct.email}:${acct.tier}:${acct.started}`;
-        const id1 = `1d:${acct.email}:${acct.tier}:${acct.started}`;
-        const sent3 = Boolean(await s.get(`reminded:${id3}`, { type: 'text' }).catch(() => null));
-        const sent1 = Boolean(await s.get(`reminded:${id1}`, { type: 'text' }).catch(() => null));
-        if (daysLeft <= 3 && daysLeft > 1 && !sent3) pending3++;
-        if (daysLeft <= 1 && !sent1) pending1++;
-      }
+      const due = await dueReminders(orders, now);
+      const pending1 = due.filter(a => expiresAt(a) - now <= DAY).length;
+      const pending3 = due.length - pending1;
       return json(200, { ok: true, pending3day: pending3, pending1day: pending1, total: orders.length,
         hint: 'POST to /expiry-reminder with admin token to send these' });
     }
@@ -552,5 +647,4 @@ const handle = async event => {
 };
 
 // v1 handler shim loses the blob context; serve() runs it as a v2 function.
-import { serve } from '../lib/core.mjs';
 export default serve(handle);

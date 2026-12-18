@@ -157,7 +157,8 @@ async function confirmBuy(tier, qty) {
     return;
   }
   document.getElementById('buy-preview').innerHTML =
-    `<div class="r-preview"><span class="total">${res.keys.length} keys issued</span><br>discount: ${esc(res.discount)} / total: $${esc(res.total)}</div>`;
+    `<div class="r-preview"><span class="total">${res.keys.length} keys issued</span><br>discount: ${esc(res.discount)} / total: $${esc(res.total)}` +
+    (res.refunded ? `<br>${esc(res.message || '')}` : '') + `</div>`;
   const info = await call({ action: 'info' });
   if (info.ok) { DATA = info; render(); }
 }

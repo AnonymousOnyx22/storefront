@@ -15,7 +15,8 @@ export async function retryMail(now = Date.now()) {
       try { job = await s.get(b.key, { type: 'json' }); } catch (e) { continue; }
       if (!job || (job.next && job.next > now)) continue;
       const acct = await getOrderByKey(job.key).catch(() => null);
-      if (!acct) { await s.delete(b.key).catch(() => {}); continue; }
+      // gone or revoked (refund, chargeback) since it was queued: nothing to send
+      if (!acct || acct.revoked) { await s.delete(b.key).catch(() => {}); continue; }
       const res = await deliverEmail(acct, job);
       if (res.emailed) {
         await s.delete(b.key).catch(() => {});

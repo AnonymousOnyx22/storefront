@@ -295,6 +295,7 @@
       }).join('');
       dashPending.querySelectorAll('button[data-ref]').forEach(function (b) {
         b.addEventListener('click', function () {
+          if (!confirm('confirm payment ' + b.dataset.ref + ' and issue the key? only after the money has arrived.')) return;
           call('confirm', { ref: b.dataset.ref, provider: 'paypal' }).then(function () {
             toast('payment confirmed, key issued');
             loadPending();
@@ -326,7 +327,7 @@
       pageNext.disabled = j.page >= totalPages;
       pageInfo.textContent = 'page ' + j.page + ' / ' + (totalPages || 1);
       if (state.selected) {
-        var still = j.rows.filter(function (r) { return r.email === state.selected; })[0];
+        var still = j.rows.filter(function (r) { return r.key === state.selected; })[0];
         if (still) paintDetail(still);
       }
     }).catch(function (err) {
@@ -343,7 +344,7 @@
     rowsBox.innerHTML = rows.map(function (r) {
       var st = rowState(r);
       var prod = tierProduct(r.tier);
-      return '<div class="adm-row' + (state.selected === r.email ? ' sel' : '') + '" data-email="' + esc(r.email) + '">' +
+      return '<div class="adm-row' + (state.selected === r.key ? ' sel' : '') + '" data-email="' + esc(r.email) + '" data-key="' + esc(r.key) + '">' +
         '<span class="e" title="' + esc(r.email) + '">' + esc(r.email) + '</span>' +
         '<span class="p">' + esc(prod) + '</span>' +
         '<span class="t">' + esc(tierLabel(r.tier)) + '</span>' +
@@ -358,12 +359,19 @@
   rowsBox.addEventListener('click', function (e) {
     var row = e.target.closest('.adm-row');
     if (!row) return;
-    var email = row.dataset.email;
     rowsBox.querySelectorAll('.adm-row').forEach(function (x) { x.classList.remove('sel'); });
     row.classList.add('sel');
-    call('get', { email: email }).then(function (j) { paintDetail(j.row); })
-      .catch(function (err) { toast(err.message); });
+    openKey(row.dataset.key, row.dataset.email);
   });
+
+  /* load one key with the other keys its email holds */
+  function openKey(key, email) {
+    return call('get', key ? { key: key } : { email: email }).then(function (j) {
+      state.siblings = j.keys || [];
+      state.sibEmail = j.row.email;
+      paintDetail(j.row);
+    }).catch(function (err) { toast(err.message); });
+  }
 
   /* pagination */
   pagePrev.addEventListener('click', function () {
@@ -406,7 +414,8 @@
 
   /* ==================== key detail ==================== */
   function paintDetail(r) {
-    state.selected = r.email;
+    state.selected = r.key;
+    var others = state.sibEmail === r.email ? (state.siblings || []).filter(function (k) { return k.key !== r.key; }) : [];
     detail.hidden = false;
     var st = rowState(r);
     var dl = daysLeft(r);
@@ -427,6 +436,9 @@
           '<span class="k">resets left</span><span class="v">' + (r.resets === null ? 'unlimited' : r.resets) + '</span>' +
           '<span class="k">machine</span><span class="v">' + esc(r.machine ? (r.machine.name + '  ' + (r.machine.hwid || '')) : 'not bound') + '</span>' +
           '<span class="k">paid</span><span class="v">' + money(r.spent) + ' over ' + (r.orders || 1) + ' order' + ((r.orders || 1) === 1 ? '' : 's') + '</span>' +
+          (others.length ? '<span class="k">other keys</span><span class="v">' + others.map(function (k) {
+            return '<a href="#" data-k="' + esc(k.key) + '">' + esc(k.key) + '</a> ' + esc(tierLabel(k.tier)) + (k.revoked ? ' (revoked)' : '');
+          }).join('<br>') + '</span>' : '') +
         '</div>' +
 
         /* primary actions */
@@ -438,6 +450,8 @@
           (r.revoked
             ? '<button data-a="unrevoke">restore</button>'
             : '<button data-a="revoke" class="danger">revoke</button>') +
+          (others.length ? '<button data-a="revoke-all" class="danger">revoke all keys</button>' : '') +
+          '<button data-a="evidence">evidence</button>' +
         '</div>' +
 
         /* extend / subtract days */
@@ -488,17 +502,35 @@
     detail.querySelectorAll('[data-a]').forEach(function (b) {
       b.addEventListener('click', function () { act(b.dataset.a, r); });
     });
+    detail.querySelectorAll('[data-k]').forEach(function (a) {
+      a.addEventListener('click', function (e) { e.preventDefault(); openKey(a.dataset.k); });
+    });
   }
 
   function act(what, r) {
     var email = r.email;
+    var who = { key: r.key, email: r.email };
 
     if (what === 'copy') {
       navigator.clipboard.writeText(r.key).then(function () { toast('key copied'); },
         function () { toast('copy blocked by the browser'); });
       return;
     }
-    if (what === 'revoke' && !confirm('revoke ' + email + '? their key stops working immediately.')) return;
+    if (what === 'revoke' && !confirm('revoke ' + r.key + ' (' + email + ')? this key stops working immediately.')) return;
+    if (what === 'revoke-all' && !confirm('revoke every key ' + email + ' holds? use this for a refund. they all stop working immediately.')) return;
+
+    if (what === 'evidence') {
+      call('evidence', { key: r.key }).then(function (j) {
+        var blob = new Blob([JSON.stringify(j.evidence, null, 2)], { type: 'application/json' });
+        var a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = 'slate-evidence-' + r.key + '.json';
+        a.click();
+        setTimeout(function () { URL.revokeObjectURL(a.href); }, 4000);
+        toast('evidence downloaded');
+      }).catch(function (err) { toast(err.message); });
+      return;
+    }
 
     var note = $('#admNote') ? $('#admNote').value.trim() : '';
 
@@ -507,7 +539,7 @@
       var daysInput = $('#detailDays');
       var days = Number(daysInput ? daysInput.value : 7) || 7;
       var signed = what === 'sub-days' ? -days : days;
-      call('extend', { email: email, days: signed }).then(function (j) {
+      call('extend', Object.assign({ days: signed }, who)).then(function (j) {
         toast((signed > 0 ? '+' : '') + signed + ' days');
         if (j.row) paintDetail(j.row);
         loadKeys();
@@ -520,7 +552,7 @@
       var sel = $('#detailTier');
       var tier = sel ? sel.value : r.tier;
       if (tier === r.tier && !confirm('tier is already ' + tier + '. reset started date anyway?')) return;
-      call('retier', { email: email, tier: tier }).then(function (j) {
+      call('retier', Object.assign({ tier: tier }, who)).then(function (j) {
         toast('tier changed to ' + tier);
         if (j.row) paintDetail(j.row);
         loadKeys();
@@ -532,7 +564,7 @@
     if (what === 'setresets') {
       var inp = $('#detailResets');
       var n = inp && inp.value !== '' ? Number(inp.value) : null;
-      call('setresets', { email: email, n: n }).then(function (j) {
+      call('setresets', Object.assign({ n: n }, who)).then(function (j) {
         toast('resets set to ' + (n === null ? 'unlimited' : n));
         if (j.row) paintDetail(j.row);
         loadKeys();
@@ -545,14 +577,16 @@
       reset: ['reset', { note: note || 'support reset' }],
       unbind: ['unbind', {}],
       revoke: ['revoke', { note: note }],
+      'revoke-all': ['revoke', { note: note || 'refund', all: true }],
       unrevoke: ['unrevoke', { note: note }],
       note: ['note', { note: note }]
     };
     var m = map[what];
     if (!m) return;
 
-    call(m[0], Object.assign({ email: email }, m[1])).then(function (j) {
-      toast(what + ' ok');
+    call(m[0], Object.assign({}, who, m[1])).then(function (j) {
+      toast(what + ' ok' + (j.count > 1 ? ' (' + j.count + ' keys)' : ''));
+      if (what === 'revoke-all') { openKey(r.key); loadKeys(); return; }
       if (j.row) paintDetail(j.row);
       loadKeys();
     }).catch(function (err) { toast(err.message); });
@@ -769,7 +803,9 @@
     call('banwave', { product: product, extend: days, message: msg || undefined }).then(function (j) {
       toast(j.extended + ' keys extended by ' + j.extendDays + ' day(s)');
       loadKeys();
-    }).catch(function (err) { toast(err.message); });
+    }).catch(function (err) {
+      toast(err.message === 'banwave_ran_recently' ? 'a ban wave ran in the last 10 minutes, so nothing was extended' : err.message);
+    });
   });
 
   /* dashboard quick actions */
@@ -815,6 +851,7 @@
         resRows.innerHTML = '<div class="adm-empty">no resellers yet</div>';
         return;
       }
+      state.resellers = list;
       resRows.innerHTML = list.map(function (r) {
         var status = r.banned ? '<span style="color:#c0464f">banned</span>' : '<span style="color:#4a4">active</span>';
         var keys = (r.keys || []).length;
@@ -823,6 +860,7 @@
           ? '<button class="btn ghost" data-res-token="' + esc(r.token) + '" data-res-act="unban">unban</button>'
           : '<button class="btn ghost" data-res-token="' + esc(r.token) + '" data-res-act="ban">ban</button>';
         actions += ' <button class="btn ghost" data-res-token="' + esc(r.token) + '" data-res-act="credit">credit</button>';
+        actions += ' <button class="btn ghost" data-res-token="' + esc(r.token) + '" data-res-act="history">history</button>';
         return '<div class="adm-row resellers" data-token="' + esc(r.token) + '">' +
           '<span>' + esc(r.name) + '</span>' +
           '<span>' + keys + '</span>' +
@@ -843,12 +881,22 @@
     var action = btn.dataset.resAct;
     if (action === 'credit') {
       var amt = prompt('add balance in USD (negative to take back). only after you have been paid:');
-      if (!amt) return;
+      if (!amt || !isFinite(Number(amt))) return;
       var note = prompt('note (payment reference):') || '';
       call('reseller-credit', { token: token, amount: Number(amt), note: note }).then(function (d) {
         toast('balance now ' + money(d.reseller.balance || 0));
         loadResellers();
       }).catch(function (err) { toast(err.message); });
+      return;
+    }
+    if (action === 'history') {
+      var rec = (state.resellers || []).filter(function (x) { return x.token === token; })[0] || {};
+      var lines = (rec.credits || []).slice(-15).map(function (c) {
+        return fmtStamp(c.at) + '  ' + (c.amount > 0 ? '+' : '') + money(c.amount).replace('$-', '-$') + '  -> ' + money(c.after) + '  ' + (c.note || '');
+      }).concat((rec.purchases || []).slice(-15).map(function (p) {
+        return fmtStamp(p.date) + '  order ' + (p.id || '-') + '  ' + p.qty + 'x ' + p.tier + '  ' + money(p.total) + '  ' + (p.status || '') + (p.refunded ? ' refunded ' + money(p.refunded) : '');
+      }));
+      alert((rec.name || 'reseller') + '  balance ' + money(rec.balance) + '\n\n' + (lines.join('\n') || 'no history yet'));
       return;
     }
     call('reseller-' + action, { token: token }).then(function () {
@@ -959,7 +1007,7 @@
       var sorted = Object.entries(totals).sort(function (a, b) { return b[1] - a[1]; });
       var total = sorted.reduce(function (s, e) { return s + e[1]; }, 0);
       body.innerHTML = sorted.map(function (e) {
-        return '<tr><td>' + e[0] + '</td><td style="text-align:right">' + e[1].toLocaleString() + '</td></tr>';
+        return '<tr><td>' + esc(e[0]) + '</td><td style="text-align:right">' + esc(Number(e[1]).toLocaleString()) + '</td></tr>';
       }).join('') + '<tr style="border-top:1px solid #333;font-weight:700"><td>total</td><td style="text-align:right">' + total.toLocaleString() + '</td></tr>';
 
       // bar chart
@@ -1063,9 +1111,34 @@
   });
   if (sysBackup) sysBackup.addEventListener('click', function () {
     sysBackup.disabled = true;
-    call('backup').then(function () { toast('backup saved'); })
+    call('backup').then(function (j) {
+      toast('backup saved: ' + (j.count || 0) + ' records' + (j.offsite === 'uploaded' ? ', copied off-site' : ''));
+    })
       .catch(function (e) { toast(e.message); })
       .then(function () { sysBackup.disabled = false; });
+  });
+  var sysRestore = $('#sysRestore');
+  if (sysRestore) sysRestore.addEventListener('click', function () {
+    call('backup-list').then(function (j) {
+      var list = j.backups || [];
+      if (!list.length) { toast('no backups yet'); return; }
+      var name = prompt('restore from which backup? newest first:\n\n' + list.slice(0, 12).join('\n'), list[0]);
+      if (!name) return;
+      var prefix = prompt('only records starting with (blank = everything), e.g. order-k: or reseller:', '') || '';
+      return call('backup-restore', { name: name.trim(), prefix: prefix.trim() }).then(function (d) {
+        var summary = 'from ' + d.from + '\n' + d.total + ' records in backup\n' +
+          d.create.n + ' missing now, would be restored\n' +
+          d.overwrite.n + ' older now, would be overwritten\n' +
+          d.keptNewer.n + ' changed since, kept\n' + d.same + ' unchanged';
+        sysOut.textContent = summary;
+        if (!d.create.n && !d.overwrite.n) { toast('nothing to restore'); return; }
+        if (!confirm(summary + '\n\nwrite these now?')) return;
+        return call('backup-restore', { name: name.trim(), prefix: prefix.trim(), apply: true }).then(function (w) {
+          sysOut.textContent = summary + '\n\nwritten: ' + w.written;
+          toast(w.written + ' records restored');
+        });
+      });
+    }).catch(function (e) { toast(e.message); });
   });
   var manBtn = $('#manBtn');
   if (manBtn) manBtn.addEventListener('click', function () {
@@ -1077,6 +1150,8 @@
       notes: $('#manNotes').value.trim()
     };
     if (!body.version) { toast('version required'); return; }
+    if (!/^https:\/\//.test(body.url)) { toast('https url required'); return; }
+    if (!/^[0-9a-fA-F]{64}$/.test(body.hash)) { toast('sha256 required (64 hex characters)'); return; }
     manBtn.disabled = true;
     call('set-manifest', body).then(function () { toast('manifest saved'); })
       .catch(function (e) { toast(e.message); })

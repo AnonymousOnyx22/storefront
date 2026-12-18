@@ -1,20 +1,25 @@
-// POST /expiry-reminder (admin-triggered or scheduled)
-// scans all orders, sends reminder emails to keys expiring in 3 days or 24 hours.
-// tracks which reminders were sent to avoid duplicates.
-import { serve, json, store, listOrders, expiresAt, TIERS, siteUrl, adminTokenOk } from '../lib/core.mjs';
+// POST /expiry-reminder (admin token) and the scheduled-reminders job.
+// one renewal reminder per key per expiry date, sent once the key has three
+// days or less left. keys that only ever last two days or less get none,
+// since "expires soon" would land within hours of buying them.
+import {
+  serve, json, store, listOrders, expiresAt, TIERS, siteUrl, adminTokenOk,
+  sendEmail, limited, overLimit, clientIp,
+} from '../lib/core.mjs';
 
 const DAY = 864e5;
+export const WINDOW = 3 * DAY;
 
 function reminderEmail(acct, daysLeft) {
   const t = TIERS[acct.tier];
   const prod = (t && t.product) || 'onyx';
   const prodName = prod === 'flint' ? 'Flint' : 'Onyx';
   const exp = new Date(expiresAt(acct)).toISOString().slice(0, 10);
-  const renewUrl = `${siteUrl()}/checkout.html?tier=${acct.tier}`;
+  const renewUrl = `${siteUrl()}/checkout.html?tier=${encodeURIComponent(acct.tier)}`;
   const login = `${siteUrl()}/login.html`;
   const mono = "ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace";
 
-  const urgency = daysLeft <= 1 ? 'expires tomorrow' : `expires in ${daysLeft} days`;
+  const urgency = daysLeft < 1 ? 'expires within a day' : `expires in ${daysLeft} day${daysLeft === 1 ? '' : 's'}`;
 
   const text = `your ${prodName} key ${urgency}
 
@@ -85,63 +90,60 @@ renew any time to pick up where you left off on the same machine.
   };
 }
 
-async function sendReminder(acct, daysLeft) {
-  const apiKey = process.env.RESEND_API_KEY;
-  if (!apiKey) return false;
-  const from = process.env.SLATE_FROM || 'Slate <keys@useslate.net>';
-  const { subject, text, html } = reminderEmail(acct, daysLeft);
-  try {
-    const r = await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ from, to: [acct.email], subject, text, html }),
-    });
-    return r.ok;
-  } catch { return false; }
+const sentId = acct => `reminded:${acct.key}:${expiresAt(acct)}`;
+// markers written before reminders were keyed per key and expiry
+const legacyIds = acct => ['3d', '1d'].map(p => `reminded:${p}:${acct.email}:${acct.tier}:${acct.started}`);
+
+async function seen(s, id) {
+  try { return Boolean(await s.get(id, { type: 'text' })); } catch { return false; }
 }
 
-async function alreadySent(s, id) {
-  try { return Boolean(await s.get(`reminded:${id}`, { type: 'text' })); } catch { return false; }
+/* keys that should get a reminder now and have not had one for this expiry */
+export async function dueReminders(orders, now = Date.now(), s = store()) {
+  const due = [];
+  for (const acct of orders) {
+    // unclaimed reseller stock sits under our own address
+    if (!acct || !acct.email || !acct.key || acct.revoked) continue;
+    if (/^reseller\+.*@useslate\.net$/.test(acct.email)) continue;
+    const t = TIERS[acct.tier];
+    if (!t || t.days == null || t.days <= 2) continue;
+    const exp = expiresAt(acct);
+    if (!exp || exp <= now || exp - now > WINDOW) continue;
+    if (await seen(s, sentId(acct))) continue;
+    let legacy = false;
+    for (const id of legacyIds(acct)) if (await seen(s, id)) { legacy = true; break; }
+    if (legacy) continue;
+    due.push(acct);
+  }
+  return due;
 }
-async function markSent(s, id) {
-  await s.set(`reminded:${id}`, String(Date.now()));
+
+export async function runReminders({ now = Date.now(), s = store(), orders } = {}) {
+  const list = orders || await listOrders();
+  const due = await dueReminders(list, now, s);
+  let sent = 0, failed = 0;
+  for (const acct of due) {
+    const left = expiresAt(acct) - now;
+    const daysLeft = left < DAY ? 0 : Math.round(left / DAY);
+    const { subject, text, html } = reminderEmail(acct, daysLeft);
+    const r = await sendEmail(acct.email, subject, text, html);
+    if (r.emailed) {
+      await s.set(sentId(acct), String(Date.now())).catch(() => {});
+      sent++;
+    } else failed++;
+  }
+  await s.set('health:reminders', JSON.stringify({ ran: new Date(now).toISOString(), sent, failed, due: due.length, scanned: list.length })).catch(() => {});
+  return { sent, failed, due: due.length, scanned: list.length };
 }
 
 export default serve(async event => {
-  if (event.httpMethod !== 'POST') return json(405, { error: 'method' });
-  if (!adminTokenOk(event.headers)) return json(401, { error: 'unauthorized' });
-
-  const s = store();
-  const now = Date.now();
-  const orders = await listOrders();
-
-  let sent3 = 0, sent1 = 0, skipped = 0;
-
-  for (const acct of orders) {
-    if (!acct.email || !acct.tier || acct.revoked) continue;
-    const exp = expiresAt(acct);
-    if (!exp) continue;
-    if (exp < now) continue;
-
-    const left = exp - now;
-    const daysLeft = Math.ceil(left / DAY);
-    const id3 = `3d:${acct.email}:${acct.tier}:${acct.started}`;
-    const id1 = `1d:${acct.email}:${acct.tier}:${acct.started}`;
-
-    if (daysLeft <= 3 && daysLeft > 1 && !await alreadySent(s, id3)) {
-      if (await sendReminder(acct, daysLeft)) {
-        await markSent(s, id3);
-        sent3++;
-      }
-    } else if (daysLeft <= 1 && !await alreadySent(s, id1)) {
-      if (await sendReminder(acct, daysLeft)) {
-        await markSent(s, id1);
-        sent1++;
-      }
-    } else {
-      skipped++;
-    }
+  if (event.httpMethod !== 'POST') return json(405, { error: 'method_not_allowed' });
+  const ip = clientIp(event);
+  if (await limited(`reminder:ip:${ip}`, 10, 300_000)) return json(429, { error: 'rate_limited' });
+  if (await overLimit(`admin:fail:${ip}`, 10, 900_000)) return json(429, { error: 'rate_limited' });
+  if (!adminTokenOk(event.headers || {})) {
+    await limited(`admin:fail:${ip}`, 10, 900_000);
+    return json(401, { error: 'unauthorized' });
   }
-
-  return json(200, { ok: true, sent3, sent1, skipped, total: orders.length });
+  return json(200, { ok: true, ...(await runReminders()) });
 });

@@ -3,9 +3,10 @@
 // referrer gets 3 days added per redemption. each code is redeemable up to 10 times.
 import {
   json, readBody, isEmail, normEmail, normKey, isKey,
-  getOrder, getOrderByKey, saveOrder, expiresAt, isRevoked, touch,
-  limited, store, TIERS, notify, safeEq, canonEmail,
+  getOrder, getOrderByKey, expiresAt, isRevoked, touch,
+  limited, store, TIERS, safeEq, canonEmail, clientIp,
 } from '../lib/core.mjs';
+import { saveKeyRecord } from '../lib/records.mjs';
 import { randomBytes } from 'node:crypto';
 
 const CODE_ABC = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -22,6 +23,7 @@ const DAY = 864e5;
 
 const handle = async event => {
   if (event.httpMethod !== 'POST') return json(405, { error: 'method_not_allowed' });
+  if (await limited(`ref:ip:${clientIp(event)}`, 30, 600_000)) return json(429, { error: 'rate_limited' });
 
   const body = readBody(event);
   const action = body.action;
@@ -54,7 +56,7 @@ const handle = async event => {
     if (!code) return json(503, { error: 'try_again' });
     acct.referralCode = code;
     acct.referralUses = 0;
-    await saveOrder(acct);
+    await saveKeyRecord(acct);
     await s.set(`ref:${code}`, email);
     return json(200, { ok: true, code, uses: 0, max: MAX_USES });
   }
@@ -93,17 +95,17 @@ export async function redeemReferral(code, buyerEmail) {
     // permanent keys: just log the referral, no time extension
     referrer.referralUses = (referrer.referralUses || 0) + 1;
     touch(referrer, 'referral', `${buyerEmail} used code`);
-    await saveOrder(referrer);
+    await saveKeyRecord(referrer);
     return { referrer: referrerEmail, reward: 'logged' };
   }
 
   // extend the referrer's key by pushing expiry forward
-  const currentExpiry = referrer.started + t.days * DAY;
+  const currentExpiry = expiresAt(referrer);
   const base = Math.max(currentExpiry, Date.now());
   referrer.started = base + REWARD_DAYS * DAY - t.days * DAY;
   referrer.referralUses = (referrer.referralUses || 0) + 1;
   touch(referrer, 'referral', `+${REWARD_DAYS}d from ${buyerEmail}`);
-  await saveOrder(referrer);
+  await saveKeyRecord(referrer);
 
   return { referrer: referrerEmail, reward: `+${REWARD_DAYS} days` };
 }

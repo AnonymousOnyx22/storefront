@@ -2,7 +2,7 @@
 // posted to the Discord info webhook, so there is no manual weekly review.
 //   sales and renewals with their list-price total, refunds and revokes,
 //   flagged disputes, uptime per service, key emails still waiting to retry.
-import { store, notify, listOrders } from '../lib/core.mjs';
+import { store, notify, listOrders, isActive } from '../lib/core.mjs';
 
 export const config = { schedule: '0 13 * * 1' };
 
@@ -14,14 +14,16 @@ const money = note => {
 
 export async function weeklySummary(now = Date.now()) {
   const since = now - 7 * DAY;
-  const sum = { sales: 0, renewals: 0, gross: 0, revoked: 0, flagged: 0, activeKeys: 0 };
+  const sum = { sales: 0, renewals: 0, gross: 0, revoked: 0, flagged: 0, activeKeys: 0, resellerKeys: 0 };
   for (const acct of await listOrders()) {
-    if (!acct.revoked) sum.activeKeys++;
+    if (isActive(acct)) sum.activeKeys++;
     for (const h of acct.history || []) {
       if (!h || h.at < since) continue;
-      if (h.what === 'purchase') { sum.sales++; sum.gross += money(h.note); }
+      // reseller keys were paid from prepaid balance, not at list price
+      if (h.what === 'purchase' && acct.reseller) sum.resellerKeys++;
+      else if (h.what === 'purchase') { sum.sales++; sum.gross += money(h.note); }
       else if (h.what === 'repurchase') { sum.renewals++; sum.gross += money(h.note); }
-      else if (h.what === 'revoked') sum.revoked++;
+      else if (h.what === 'revoked' || h.what === 'revoke') sum.revoked++;
       else if (h.what === 'flagged') sum.flagged++;
     }
   }
@@ -48,7 +50,7 @@ export async function weeklySummary(now = Date.now()) {
   const lines = [
     `sales: ${sum.sales}, renewals: ${sum.renewals}, list-price total: $${sum.gross.toFixed(2)}`,
     `revoked: ${sum.revoked} (refunds, chargebacks, manual), disputes flagged: ${sum.flagged}`,
-    `active keys: ${sum.activeKeys}`,
+    `active keys: ${sum.activeKeys}, reseller keys issued: ${sum.resellerKeys}`,
     `key emails waiting to retry: ${mailWaiting}`,
     ...Object.entries(up).map(([k, v]) => `uptime ${k}: ${(100 * v.ok / v.n).toFixed(1)}%`),
   ];

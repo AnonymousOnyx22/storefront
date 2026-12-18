@@ -10,8 +10,8 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;700&family=VT323&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="../assets/style.css?v=20261218">
-<link rel="stylesheet" href="admin.css">
+<link rel="stylesheet" href="/assets/style.css?v=20261218">
+<link rel="stylesheet" href="/admin/admin.css">
 </head>
 <body>
 
@@ -400,20 +400,21 @@
         <div class="adm-card">
           <div class="adm-card-hd">system</div>
           <div class="adm-card-bd">
-            <p class="note" style="margin-bottom:12px">Last nightly backup, last reminder run and last bot heartbeat. Back up now before risky changes.</p>
+            <p class="note" style="margin-bottom:12px">Last nightly backup, last reminder run and last bot heartbeat. Back up now before risky changes. Restore shows what would change first and never overwrites newer records unless you force it.</p>
             <pre class="note" id="sysOut" style="white-space:pre-wrap;margin-bottom:12px">not checked yet</pre>
             <button type="button" id="sysCheck" class="btn">check</button>
             <button type="button" id="sysBackup" class="btn">back up now</button>
+            <button type="button" id="sysRestore" class="btn ghost">restore</button>
           </div>
         </div>
         <div class="adm-card">
           <div class="adm-card-hd">app update manifest</div>
           <div class="adm-card-bd">
-            <p class="note" style="margin-bottom:12px">What the app sees when it checks for updates. The download url must be https.</p>
+            <p class="note" style="margin-bottom:12px">What the app sees when it checks for updates. The download url must be https on useslate.net (or a host in UPDATE_URL_HOSTS), and the sha256 is required.</p>
             <div class="adm-form-row"><label for="manProduct">product</label><select id="manProduct"><option value="onyx" selected>onyx</option><option value="flint">flint</option></select></div>
             <div class="adm-form-row"><label for="manVer">version</label><input id="manVer" type="text" placeholder="1.3.0" autocomplete="off"></div>
-            <div class="adm-form-row"><label for="manUrl">url</label><input id="manUrl" type="url" placeholder="https://..." autocomplete="off"></div>
-            <div class="adm-form-row"><label for="manHash">sha256</label><input id="manHash" type="text" placeholder="64 hex characters" autocomplete="off"></div>
+            <div class="adm-form-row"><label for="manUrl">url</label><input id="manUrl" type="url" placeholder="https://useslate.net/..." autocomplete="off" required></div>
+            <div class="adm-form-row"><label for="manHash">sha256</label><input id="manHash" type="text" placeholder="64 hex characters" autocomplete="off" required></div>
             <div class="adm-form-row"><label for="manNotes">notes</label><input id="manNotes" type="text" placeholder="short notes" autocomplete="off"></div>
             <button type="button" id="manBtn" class="btn">save manifest</button>
           </div>
@@ -505,6 +506,6 @@
   <div class="adm-modal" id="modal"></div>
 </div>
 
-<script src="admin.js"></script>
+<script src="/admin/admin.js"></script>
 </body>
 </html>
