@@ -93,7 +93,7 @@ const newKey = () => ['SLT', rand(4), rand(4), rand(4), rand(4)].join('-');
 const normKey = s => String(s).toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/^SLT/, '').slice(0, 16).replace(/(.{4})(?=.)/g, '$1-').replace(/^/, 'SLT-');
 const maskKey = k => k.replace(/^(SLT-\w{4})-\w{4}-\w{4}-(\w{4})$/, '$1-••••-••••-$2');
 const isEmail = s => /^\S+@\S+\.\S+$/.test(s);
-const fmtDate = t => new Date(t).toISOString().slice(0, 10);
+const fmtDate = t => { const d = new Date(t); return !t || isNaN(d) ? '-' : d.toISOString().slice(0, 10); };
 // the server sends `expires` with the account; the tier table is only the fallback (demo)
 const expiresAt = a => a.expires !== undefined ? a.expires : (tierOf(a.tier).days == null ? null : a.started + tierOf(a.tier).days * DAY);
 const isExpired = a => { const e = expiresAt(a); return e != null && Date.now() > e; };
@@ -124,6 +124,7 @@ const humanError = e => ({
   cannot_gift_self: 'a gift has to go to someone else. buy a key normally for yourself.',
   store_failed: 'the ticket could not be saved. try again in a minute or ask on discord.',
   try_again: 'something went wrong. try again in a minute.',
+  tos_required: 'tick the box to agree to the terms and refund policy.',
 }[e] || `error: ${esc(e || 'something went wrong')}.`);
 
 async function steps(box, list) {
@@ -153,8 +154,8 @@ function say(box, html) { box.insertAdjacentHTML('beforeend', `<div>${html}</div
       ? `<div class="term-bar"><span>~/checkout</span><span>payment received</span></div>
 <div class="term-body"><p><b>payment received. check your email.</b></p>
 <p>your key goes to the email you entered as soon as the provider confirms the payment, usually within a few minutes. crypto can take longer. check spam too.</p>
-<p class="d">no need to pay again. no email after 30 minutes? use <a href="help.html#resend">resend key</a> or <a href="help.html#contact">open a ticket</a>.</p>
-<p><a class="btn ghost" href="checkout.html">buy another key</a></p></div>`
+<p class="d">no need to pay again. no email after 30 minutes? use <a href="/help.html#resend">resend key</a> or <a href="/help.html#contact">open a ticket</a>.</p>
+<p><a class="btn ghost" href="/checkout.html">buy another key</a></p></div>`
       : `<div class="term-bar"><span>~/checkout</span><span>payment cancelled</span></div>
 <div class="term-body"><p><b>payment cancelled.</b> nothing was charged. you can try again below.</p></div>`;
     form.before(box);
@@ -165,7 +166,7 @@ function say(box, html) { box.insertAdjacentHTML('beforeend', `<div>${html}</div
   let tier = params.get('tier');
   if (tier && tier.startsWith('flint-')) product = 'flint';
   if (params.get('product') === 'flint') product = 'flint';
-  if (product === 'flint') { location.href = 'flint.html'; return; }
+  if (product === 'flint') { location.href = '/flint.html'; return; }
   if (!TIERS[tier] || TIERS[tier].retired) tier = 'month';
   const isGift = params.get('gift') === '1';
   const refIn = $('#buyReferral');
@@ -282,16 +283,16 @@ function say(box, html) { box.insertAdjacentHTML('beforeend', `<div>${html}</div
 <span class="d">to</span>       ${esc(email)}
 <span class="d">subject</span>  your ${prodName} key
 
-<span class="d">key</span>      ${acct.key}
-<span class="d">tier</span>     ${tierOf(acct.tier).label}
+<span class="d">key</span>      ${esc(acct.key)}
+<span class="d">tier</span>     ${esc(tierOf(acct.tier).label)}
 <span class="d">expires</span>  ${exp ? fmtDate(exp) : 'never'}
 <span class="d">resets</span>   ${resetsText(acct.resets)}
 
 <span class="d">paste this into ${prodName} on the pc:</span>
-  ${acct.key}
+  ${esc(acct.key)}
 
 <span class="d">manage the key:</span>
-  sign in at <a href="login.html?email=${encodeURIComponent(email)}">slate / my key</a> with this email and key.${local ? '\n\n<span class="d">// demo inbox. on a live deploy this email is sent by the checkout function and the key is never rendered here.</span>' : ''}`;
+  sign in at <a href="/login.html?email=${encodeURIComponent(email)}">slate / my key</a> with this email and key.${local ? '\n\n<span class="d">// demo inbox. on a live deploy this email is sent by the checkout function and the key is never rendered here.</span>' : ''}`;
     $('#inboxBar').textContent = 'inbox · 1 new';
   }
 
@@ -305,14 +306,17 @@ function say(box, html) { box.insertAdjacentHTML('beforeend', `<div>${html}</div
     // live path
     const referral = (($('#buyReferral') || {}).value || '').trim().toUpperCase();
     if (referral && !/^[A-Z0-9]{4,16}$/.test(referral)) { say(status, 'error: a referral code is letters and digits only. check it or leave it empty.'); return; }
+    const tosBox = $('#buyTos');
+    if (tosBox && !tosBox.checked) { say(status, 'error: tick the box to agree to the terms and refund policy.'); return; }
+    const tos = Boolean(tosBox && tosBox.checked);
     submit.disabled = true;
     let res;
     if (isGift) {
       const recipient = (($('#giftRecipient') || {}).value || '').trim().toLowerCase();
       if (!isEmail(recipient)) { say(status, 'error: recipient email looks incomplete.'); submit.disabled = false; return; }
-      res = await post('gift', { tier, senderEmail: email, recipientEmail: recipient, provider });
+      res = await post('gift', { tier, senderEmail: email, recipientEmail: recipient, provider, tos });
     } else {
-      const payload = { tier, email, provider };
+      const payload = { tier, email, provider, tos };
       if (discord) payload.discord = discord;
       if (referral) payload.referral = referral;
       res = await post('checkout', payload);
@@ -449,7 +453,7 @@ function say(box, html) { box.insertAdjacentHTML('beforeend', `<div>${html}</div
     $('#acctBar').textContent = a.email;
     $('#acctBody').innerHTML = `
 <dl class="kv">
-  <dt>key</dt><dd><code id="acctKey">${reveal ? a.key : maskKey(a.key)}</code> <button class="copy" data-act="reveal">${reveal ? 'hide' : 'show'}</button><button class="copy" data-act="copy">copy</button></dd>
+  <dt>key</dt><dd><code id="acctKey">${esc(reveal ? a.key : maskKey(String(a.key)))}</code> <button class="copy" data-act="reveal">${reveal ? 'hide' : 'show'}</button><button class="copy" data-act="copy">copy</button></dd>
   <dt>tier</dt><dd>${esc(t.label)}</dd>
   <dt>status</dt><dd>${dead ? 'expired <span class="d">// the app stops working, your pc keeps its identity</span>' : 'active'}</dd>
   <dt>expires</dt><dd>${exp ? `${fmtDate(exp)} <span class="d">// ${left}d left</span>` : 'never'}</dd>
@@ -458,7 +462,7 @@ function say(box, html) { box.insertAdjacentHTML('beforeend', `<div>${html}</div
   <dt>since</dt><dd>${a.created ? fmtDate(a.created) : '-'}</dd>
 </dl>
 <div class="acct-actions">
-  ${dead ? `<a class="btn" href="checkout.html?tier=${encodeURIComponent(rebuy)}">re-buy ${esc(tierOf(rebuy).label)} -&gt;</a>` : `<a class="btn" href="/.netlify/functions/download?key=${encodeURIComponent(a.key)}">download loader</a>`}
+  ${dead ? `<a class="btn" href="/checkout.html?tier=${encodeURIComponent(rebuy)}">re-buy ${esc(tierOf(rebuy).label)} -&gt;</a>` : `<a class="btn" href="/.netlify/functions/download?key=${encodeURIComponent(a.key)}">download loader</a>`}
   ${a.machine ? `<button class="btn${dead ? ' ghost' : ''}" data-act="reset" ${canReset ? '' : 'disabled'}>move to another pc</button>` : ''}
   ${!dead && UPGRADES[a.tier] ? `<button class="btn ghost" data-act="upgrade">upgrade tier</button>` : ''}
   <button class="btn ghost" data-act="gift">gift a key</button>
@@ -528,7 +532,7 @@ function say(box, html) { box.insertAdjacentHTML('beforeend', `<div>${html}</div
         break;
       }
       case 'gift': {
-        location.href = `checkout.html?tier=${encodeURIComponent(TIERS[a.tier] && !TIERS[a.tier].retired ? a.tier : 'month')}&gift=1`;
+        location.href = `/checkout.html?tier=${encodeURIComponent(TIERS[a.tier] && !TIERS[a.tier].retired ? a.tier : 'month')}&gift=1`;
         break;
       }
       case 'referral': {

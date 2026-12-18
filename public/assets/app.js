@@ -158,7 +158,9 @@ addEventListener('pageshow', e => { if (e.persisted) veil.classList.remove('cove
 const SPIN = '⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏';
 async function navigate(href) {
   const url = new URL(href, location.href);
-  if (url.pathname === location.pathname && url.hash) { location.hash = url.hash; return; }
+  // /help and /help.html are the same page: jump to the anchor instead of reloading
+  const same = p => p.replace(/\.html$/, '').replace(/\/index$/, '/').replace(/(.)\/$/, '$1');
+  if (same(url.pathname) === same(location.pathname) && url.hash) { location.hash = url.hash; return; }
   if (reduce || still()) { location.href = href; return; }
   const target = `cd ${pageName(href)}`;
   veil.innerHTML = '<span><span class="d">$</span> <span class="vt"></span> <span class="vs d"></span></span>';
@@ -212,17 +214,17 @@ mmenu && $('.close', mmenu).addEventListener('click', () => { closeMenu(); menuB
 
 /* ============ command palette (instant toggle, zero animation on kbd) ============ */
 const PAL_ITEMS = [
-  { k: 'home', d: 'back to the start', go: 'index.html' },
-  { k: 'products', d: 'everything we ship', go: 'products.html' },
-  { k: 'install', d: 'step by step setup guide', go: 'guide.html' },
-  { k: 'help', d: 'activation, resets, refunds', go: 'help.html' },
-  { k: 'pricing', d: 'tiers and what you get', go: 'index.html#pricing' },
-  { k: 'buy', d: 'get a key by email', go: 'checkout.html' },
-  { k: 'my key', d: 'sign in with your email and key', go: 'login.html' },
-  { k: 'status', d: 'detection status and uptime', go: 'status.html' },
-  { k: 'updates', d: 'what changed in each version', go: 'changelog.html' },
-  { k: 'privacy', d: 'what we store and why', go: 'privacy.html' },
-  { k: 'terms', d: 'the agreement, in plain words', go: 'terms.html' },
+  { k: 'home', d: 'back to the start', go: '/index.html' },
+  { k: 'products', d: 'everything we ship', go: '/products.html' },
+  { k: 'install', d: 'step by step setup guide', go: '/guide.html' },
+  { k: 'help', d: 'activation, resets, refunds', go: '/help.html' },
+  { k: 'pricing', d: 'tiers and what you get', go: '/index.html#pricing' },
+  { k: 'buy', d: 'get a key by email', go: '/checkout.html' },
+  { k: 'my key', d: 'sign in with your email and key', go: '/login.html' },
+  { k: 'status', d: 'detection status and uptime', go: '/status.html' },
+  { k: 'updates', d: 'what changed in each version', go: '/changelog.html' },
+  { k: 'privacy', d: 'what we store and why', go: '/privacy.html' },
+  { k: 'terms', d: 'the agreement, in plain words', go: '/terms.html' },
   { k: 'motion', d: 'stop or play animations', fn: () => setStill(!still()) },
   { k: 'invert', d: 'flip black and white', fn: toggleInvert },
   { k: 'top', d: 'scroll to the top', fn: () => scrollTo({ top: 0, behavior: reduce ? 'auto' : 'smooth' }) },
@@ -568,10 +570,10 @@ old setup traces        ${spoofed ? '[OK]' : '[--]'}</pre>
           </div>
           <div class="hud-box">
             <div class="hud-box-title">// where to go</div>
-            <pre><a href="guide.html">install guide</a>       step by step, with pictures
-<a href="help.html">help &amp; faq</a>          activation, resets, refunds
-<a href="login.html">my key</a>             your account and resets
-<a href="index.html#pricing">pricing</a>            which tier fits</pre>
+            <pre><a href="/guide.html">install guide</a>       step by step, with pictures
+<a href="/help.html">help &amp; faq</a>          activation, resets, refunds
+<a href="/login.html">my key</a>             your account and resets
+<a href="/index.html#pricing">pricing</a>            which tier fits</pre>
           </div>
           <div class="hud-sub-actions">
             <button type="button" class="primary" data-sub="menu">[1] &lt;&lt; BACK TO MENU</button>
@@ -723,7 +725,7 @@ old setup traces        ${spoofed ? '[OK]' : '[--]'}</pre>
     pick.forEach(a => a.classList.toggle('on', a.dataset.t === t));
     if (price) price.textContent = T[t].p;
     if (sub) sub.textContent = T[t].s;
-    if (cta) cta.setAttribute('href', 'checkout.html?tier=' + t);
+    if (cta) cta.setAttribute('href', '/checkout.html?tier=' + t);
     try { history.replaceState(null, '', '?tier=' + t); } catch (e) {}
   }
   pick.forEach(a => a.addEventListener('click', e => { e.preventDefault(); set(a.dataset.t); }));
@@ -895,13 +897,13 @@ old setup traces        ${spoofed ? '[OK]' : '[--]'}</pre>
       ? `<b>COMPATIBLE</b>: this PC looks good for Onyx.
          <span class="pc-sub">UEFI boot mode is confirmed by the installer itself, in about a second.</span>
          <div class="pc-cta">
-           <a class="btn ghost" href="checkout.html?tier=day">start with 1 day \u00b7 $6.99</a>
+           <a class="btn ghost" href="/checkout.html?tier=day">start with 1 day \u00b7 $6.99</a>
          </div>`
       : `<b>NOT COMPATIBLE</b>: this PC cannot run Onyx.
          <span class="pc-sub">${reason}${mobile
            ? ' You are on a phone or tablet. Open this page on the Windows PC you play on and run the check again.'
            : ''}</span>
-         <div class="pc-cta"><a class="btn ghost" href="help.html#contact">ask a question</a></div>`;
+         <div class="pc-cta"><a class="btn ghost" href="/help.html#contact">ask a question</a></div>`;
     if (reduce) { verdict.classList.add('in'); return; }
     requestAnimationFrame(() => verdict.classList.add('in'));
   }
