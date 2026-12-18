@@ -3,23 +3,22 @@
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
-import { BlobsServer } from '@netlify/blobs/server';
+import { startBlobs } from './_blobs.mjs';
 
-const server = new BlobsServer({ directory: '.', token: 't', port: 0 });
+let stopBlobs;
 let core;
 const DAY = 864e5;
 const HOOK = '../netlify/functions/payment-webhook.mjs';
 const realFetch = globalThis.fetch;
 
 before(async () => {
-  await server.start();
-  process.env.NETLIFY_BLOBS_CONTEXT = Buffer.from(JSON.stringify({ siteID: 's', token: 't' })).toString('base64');
+  stopBlobs = await startBlobs();
   for (const k of ['RESEND_API_KEY', 'DISCORD_WEBHOOK_URL', 'DISCORD_WEBHOOK_SALES', 'DISCORD_WEBHOOK_ERRORS', 'DISCORD_WEBHOOK_TICKETS', 'FLINT_ON_SALE', 'DISCORD_VERIFIED_ROLE_ID', 'DISCORD_BOT_TOKEN']) delete process.env[k];
   process.env.NOWPAYMENTS_API_KEY = 'k';
   process.env.NOWPAYMENTS_IPN_SECRET = 'ipn';
   core = await import('../netlify/lib/core.mjs');
 });
-after(async () => { globalThis.fetch = realFetch; await server.stop(); });
+after(async () => { globalThis.fetch = realFetch; await stopBlobs(); });
 beforeEach(() => { globalThis.fetch = realFetch; });
 
 let ipN = 0;

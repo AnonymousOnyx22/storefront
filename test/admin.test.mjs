@@ -1,15 +1,17 @@
 // tests for the admin console, reseller program, backups, reminders and
 // the scheduled jobs. run with: npm test
-import { test, before } from 'node:test';
+import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { startBlobs } from './_blobs.mjs';
 
 let core, backup, reseller;
 const DAY = 864e5;
 const ADMIN = '../netlify/functions/admin.mjs';
 const RESELLER = '../netlify/functions/reseller.mjs';
 
+let stopBlobs;
 before(async () => {
-  delete process.env.NETLIFY_BLOBS_CONTEXT;
+  stopBlobs = await startBlobs();
   delete process.env.RESEND_API_KEY;
   delete process.env.DISCORD_WEBHOOK_URL;
   delete process.env.ADMIN_TOTP_SECRET;
@@ -19,6 +21,7 @@ before(async () => {
   backup = await import('../netlify/lib/backup.mjs');
   reseller = await import(RESELLER);
 });
+after(async () => { await stopBlobs(); });
 
 let ipN = 0;
 const call = async (mod, body, { method = 'POST', headers = {} } = {}) => {

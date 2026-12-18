@@ -1,14 +1,16 @@
 // second-round tests for the admin console, backups, restore and reminders.
 // run with: npm test
-import { test, before } from 'node:test';
+import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { startBlobs } from './_blobs.mjs';
 
 let core, backup, records;
 const DAY = 864e5;
 const ADMIN = '../netlify/functions/admin.mjs';
 
+let stopBlobs;
 before(async () => {
-  delete process.env.NETLIFY_BLOBS_CONTEXT;
+  stopBlobs = await startBlobs();
   delete process.env.RESEND_API_KEY;
   delete process.env.DISCORD_WEBHOOK_URL;
   delete process.env.ADMIN_TOTP_SECRET;
@@ -18,6 +20,7 @@ before(async () => {
   backup = await import('../netlify/lib/backup.mjs');
   records = await import('../netlify/lib/records.mjs');
 });
+after(async () => { await stopBlobs(); });
 
 let ipN = 0;
 const call = async (mod, body, headers = {}) => {

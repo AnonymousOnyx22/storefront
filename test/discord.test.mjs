@@ -1,7 +1,8 @@
 // tests for the discord integration, the status bot's helpers and the small
 // public endpoints. run with: npm test. no network: fetch is replaced per test.
-import { test, before, beforeEach } from 'node:test';
+import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { startBlobs } from './_blobs.mjs';
 import { generateKeyPairSync, sign as edSign } from 'node:crypto';
 
 const GUILD = '111';
@@ -23,7 +24,9 @@ const pubHex = publicKey.export({ format: 'der', type: 'spki' }).subarray(12).to
 
 let core, discord, interactions, store;
 
+let stopBlobs;
 before(async () => {
+  stopBlobs = await startBlobs();
   Object.assign(process.env, {
     DISCORD_APP_PUBLIC_KEY: pubHex,
     DISCORD_GUILD_ID: GUILD,
@@ -41,6 +44,7 @@ before(async () => {
   interactions = await import('../netlify/functions/discord-interactions.mjs');
   store = core.store;
 });
+after(async () => { await stopBlobs(); });
 
 beforeEach(() => {
   calls = [];

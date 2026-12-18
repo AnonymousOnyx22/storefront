@@ -7,21 +7,20 @@ import { createHash, createHmac } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { BlobsServer } from '@netlify/blobs/server';
+import { startBlobs } from './_blobs.mjs';
 
-const server = new BlobsServer({ directory: '.', token: 't', port: 0 });
+let stopBlobs;
 let core;
 const DAY = 864e5;
 const HOOK = '../netlify/functions/payment-webhook.mjs';
 const realFetch = globalThis.fetch;
 
 before(async () => {
-  await server.start();
-  process.env.NETLIFY_BLOBS_CONTEXT = Buffer.from(JSON.stringify({ siteID: 's', token: 't' })).toString('base64');
+  stopBlobs = await startBlobs();
   for (const k of ['RESEND_API_KEY', 'DISCORD_WEBHOOK_URL', 'DISCORD_WEBHOOK_SALES', 'DISCORD_WEBHOOK_ERRORS', 'DISCORD_WEBHOOK_TICKETS', 'FLINT_ON_SALE', 'SLATE_DEMO', 'CONTEXT']) delete process.env[k];
   core = await import('../netlify/lib/core.mjs');
 });
-after(async () => { globalThis.fetch = realFetch; await server.stop(); });
+after(async () => { globalThis.fetch = realFetch; await stopBlobs(); });
 beforeEach(() => { globalThis.fetch = realFetch; });
 
 let ipN = 0;
