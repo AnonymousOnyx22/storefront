@@ -18,7 +18,7 @@ export const SKIP = ['rl:', 'telemetry:', 'hits:', 'claim:', 'backup:', 'health:
 // the durable prefixes the code writes today, for tests and the report.
 export const DURABLE = [
   'order:', 'order-k:', 'key:', 'keys:', 'pay:', 'fulfilled:', 'paidref:', 'cap:',
-  'ref:', 'refused:', 'reseller:', 'ticket:', 'transcript:', 'dticket:', 'manifest:',
+  'ref:', 'refkey:', 'refused:', 'reseller:', 'ticket:', 'transcript:', 'dticket:', 'manifest:',
   'changelog:', 'mailq:', 'reminded:', 'uptime:',
 ];
 export const isDurable = k => typeof k === 'string' && !SKIP.some(p => k.startsWith(p));

@@ -364,6 +364,17 @@ export async function releaseClaim(provider, ref) {
   try { await store().delete(`claim:${provider}:${ref}`); } catch (e) { /* it times out on its own */ }
 }
 
+/* run fn holding the buyer's address lock, the one the webhook, refunds and
+   manual confirms take. answers { busy: true } when it is held (or the store
+   fails), else { value }. fn must re-read what it changes: anything read
+   before the lock may be stale. never call this while holding an address
+   lock: one call chain holds one address at a time. */
+export async function withEmailLock(email, fn) {
+  const e = normEmail(email);
+  if (!e || !(await claimPayment('email', e))) return { busy: true };
+  try { return { value: await fn() }; } finally { await releaseClaim('email', e); }
+}
+
 /* the issue intent: what a payment is going to issue (or issued), written
    before any key record, so a retry after a crash reuses the same keys
    instead of minting new ones or stacking a renewal twice. it doubles as the

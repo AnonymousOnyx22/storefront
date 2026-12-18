@@ -19,7 +19,7 @@ import {
   sendKeyEmail, queueEmail, expiresAt, touch, listOrders, searchOrders,
   adminRow, adminTokenOk, adminSession, totpOk, overLimit, toCsv, limited, refOf, store,
   notifyRelease, peekPending, dropPending, claimPayment, releaseClaim, alreadyFulfilled, markFulfilled,
-  readIntent, writeIntent, planOrder, commitIssue, notify, clientIp, serve, readKeyRecord,
+  readIntent, writeIntent, planOrder, commitIssue, notify, clientIp, serve, readKeyRecord, withEmailLock,
 } from '../lib/core.mjs';
 import { refreshPlan, applied } from './payment-webhook.mjs';
 import { listResellers, saveReseller, creditReseller, setResellerBanned } from './reseller.mjs';
@@ -89,6 +89,21 @@ async function load(body) {
   const acct = await getOrder(normEmail(body && body.email));
   need(acct, 'no_order');
   return acct;
+}
+
+/* change one key under its buyer's address lock (the one payments, refunds
+   and confirms take), on a copy read fresh under the lock, so a payment
+   landing now is not written over and a stale copy is never written back.
+   a held lock answers busy (503); the console retries. */
+async function withKey(body, fn) {
+  const first = await load(body);
+  const res = await withEmailLock(first.email, async () => {
+    const acct = await readKeyRecord(first.key);
+    need(acct && normEmail(acct.email) === normEmail(first.email), 'no_order');
+    return fn(acct);
+  });
+  need(!res.busy, 'busy');
+  return res.value;
 }
 
 /* new expiry for a timed key moved by days, counted from its current
@@ -179,88 +194,103 @@ const handle = async event => {
     }
 
     if (action === 'revoke' || action === 'unrevoke') {
-      const acct = await load(body);
-      // all: every key the email holds, so a refunded bundle leaves nothing working
-      const targets = body.all ? await keysForEmail(acct.email) : [acct];
       const note = String(body.note || '').slice(0, 200) || null;
-      for (const a of targets) {
-        a.revoked = action === 'revoke';
-        a.revokedAt = a.revoked ? Date.now() : null;
-        touch(a, action, note);
-        await saveKeyRecord(a);
-      }
-      const mine = targets.find(a => a.key === acct.key) || acct;
-      return json(200, { ok: true, row: adminRow(mine), count: targets.length, keys: targets.map(a => a.key) });
+      return await withKey(body, async acct => {
+        // all: every key the email holds, so a refunded bundle leaves nothing working.
+        // each one read strictly: a key that cannot be read is an error, not skipped.
+        const targets = body.all
+          ? (await Promise.all((await keysForEmail(acct.email)).map(a => readKeyRecord(a.key))))
+            .filter(a => a && normEmail(a.email) === normEmail(acct.email))
+          : [acct];
+        if (!targets.some(a => a.key === acct.key)) targets.unshift(acct);
+        for (const a of targets) {
+          a.revoked = action === 'revoke';
+          a.revokedAt = a.revoked ? Date.now() : null;
+          touch(a, action, note);
+          await saveKeyRecord(a);
+        }
+        const mine = targets.find(a => a.key === acct.key) || acct;
+        return json(200, { ok: true, row: adminRow(mine), count: targets.length, keys: targets.map(a => a.key) });
+      });
     }
 
     if (action === 'unbind') {
-      const acct = await load(body);
-      const was = acct.machine && acct.machine.name;
-      acct.machine = null;
-      touch(acct, 'unbind', was || null);
-      await saveKeyRecord(acct);
-      return json(200, { ok: true, row: adminRow(acct) });
+      return await withKey(body, async acct => {
+        const was = acct.machine && acct.machine.name;
+        acct.machine = null;
+        touch(acct, 'unbind', was || null);
+        await saveKeyRecord(acct);
+        return json(200, { ok: true, row: adminRow(acct) });
+      });
     }
 
     if (action === 'reset') {
       // free reset: unbind and put the tier's allowance back
-      const acct = await load(body);
-      const t = TIERS[acct.tier];
-      acct.machine = null;
-      acct.resets = t && t.resets === Infinity ? null : (t ? t.resets : acct.resets);
-      touch(acct, 'reset+', String(body.note || 'support reset').slice(0, 200));
-      await saveKeyRecord(acct);
-      return json(200, { ok: true, row: adminRow(acct) });
+      return await withKey(body, async acct => {
+        const t = TIERS[acct.tier];
+        acct.machine = null;
+        acct.resets = t && t.resets === Infinity ? null : (t ? t.resets : acct.resets);
+        touch(acct, 'reset+', String(body.note || 'support reset').slice(0, 200));
+        await saveKeyRecord(acct);
+        return json(200, { ok: true, row: adminRow(acct) });
+      });
     }
 
     if (action === 'setresets') {
-      const acct = await load(body);
       const n = body.n === null ? null : Math.max(0, Number(body.n) || 0);
-      acct.resets = n;
-      touch(acct, 'setresets', String(n));
-      await saveKeyRecord(acct);
-      return json(200, { ok: true, row: adminRow(acct) });
+      return await withKey(body, async acct => {
+        acct.resets = n;
+        touch(acct, 'setresets', String(n));
+        await saveKeyRecord(acct);
+        return json(200, { ok: true, row: adminRow(acct) });
+      });
     }
 
     if (action === 'extend') {
-      const acct = await load(body);
       const raw = Number(body.days) || 0;
       const days = Math.max(-3650, Math.min(raw, 3650));
       need(days !== 0, 'days_required');
-      const t = TIERS[acct.tier];
-      if (!t || t.days == null) return json(400, { error: 'tier_never_expires' });
-      const next = shiftExpiry(acct, days);
-      touch(acct, 'extend', `${days > 0 ? '+' : ''}${days}d, now ends ${new Date(next).toISOString().slice(0, 10)}`);
-      await saveKeyRecord(acct);
-      return json(200, { ok: true, row: adminRow(acct) });
+      return await withKey(body, async acct => {
+        const t = TIERS[acct.tier];
+        if (!t || t.days == null) return json(400, { error: 'tier_never_expires' });
+        const next = shiftExpiry(acct, days);
+        touch(acct, 'extend', `${days > 0 ? '+' : ''}${days}d, now ends ${new Date(next).toISOString().slice(0, 10)}`);
+        await saveKeyRecord(acct);
+        return json(200, { ok: true, row: adminRow(acct) });
+      });
     }
 
     if (action === 'retier') {
-      const acct = await load(body);
       const t = Object.hasOwn(TIERS, String(body.tier)) ? TIERS[body.tier] : null;
       need(t && !t.bundle, 'bad_tier');
-      acct.tier = body.tier;
-      acct.resets = t.resets === Infinity ? null : t.resets;
-      acct.started = Date.now();
-      touch(acct, 'retier', t.label);
-      await saveKeyRecord(acct);
-      return json(200, { ok: true, row: adminRow(acct) });
+      return await withKey(body, async acct => {
+        acct.tier = body.tier;
+        acct.resets = t.resets === Infinity ? null : t.resets;
+        acct.started = Date.now();
+        touch(acct, 'retier', t.label);
+        await saveKeyRecord(acct);
+        return json(200, { ok: true, row: adminRow(acct) });
+      });
     }
 
     if (action === 'resend') {
-      const acct = await load(body);
-      const sent = await sendKeyEmail(acct);
-      touch(acct, 'resend', sent.emailed ? 'sent' : `failed: ${sent.reason}`);
-      await saveKeyRecord(acct);
+      // the mail goes out first, without the lock; only the log line is written under it
+      const sent = await sendKeyEmail(await load(body));
+      await withKey(body, async acct => {
+        touch(acct, 'resend', sent.emailed ? 'sent' : `failed: ${sent.reason}`);
+        await saveKeyRecord(acct);
+      });
       return json(200, { ok: true, emailed: sent.emailed, reason: sent.reason || null });
     }
 
     if (action === 'note') {
-      const acct = await load(body);
-      acct.note = String(body.note || '').slice(0, 500) || null;
-      touch(acct, 'note', acct.note);
-      await saveKeyRecord(acct);
-      return json(200, { ok: true, row: adminRow(acct) });
+      const text = String(body.note || '').slice(0, 500) || null;
+      return await withKey(body, async acct => {
+        acct.note = text;
+        touch(acct, 'note', acct.note);
+        await saveKeyRecord(acct);
+        return json(200, { ok: true, row: adminRow(acct) });
+      });
     }
 
     if (action === 'issue') {
@@ -269,10 +299,15 @@ const handle = async event => {
       const t = Object.hasOwn(TIERS, String(body.tier)) ? TIERS[body.tier] : null;
       need(isEmail(email), 'invalid_email');
       need(t && !t.retired && !t.bundle, 'bad_tier');
-      // a comp is free: it adds nothing to spent, so revenue stays real
-      const acct = await issueKey(email, body.tier, await getOrder(email), { paid: 0 });
-      touch(acct, 'comped', `by admin · ${t.label}`);
-      await saveKeyRecord(acct);
+      // a comp is free: it adds nothing to spent, so revenue stays real.
+      // planned from the email record read under the address lock.
+      const res = await withEmailLock(email, async () => {
+        const a = await issueKey(email, body.tier, await getOrder(email), { paid: 0 });
+        touch(a, 'comped', `by admin · ${t.label}`);
+        return saveKeyRecord(a);
+      });
+      need(!res.busy, 'busy');
+      const acct = res.value;
       const sent = await sendKeyEmail(acct);
       if (!sent.emailed) await queueEmail(acct, { kind: 'key' }, sent.reason);
       return json(200, { ok: true, row: adminRow(acct), emailed: sent.emailed });
@@ -427,20 +462,45 @@ const handle = async event => {
       const rows = await listOrders();
       const now = Date.now();
       let extended = 0;
-      for (const row of rows) {
-        // work on the freshest copy of this exact key
-        const acct = await loadByKey(row.key);
-        if (!acct || acct.revoked) continue;
+      const skipped = [];
+      const due = acct => {
+        if (!acct || acct.revoked) return false;
         const t = TIERS[acct.tier];
-        if (!t || (t.product || 'onyx') !== product) continue;
-        if (t.days == null) continue; // permanent keys
+        if (!t || (t.product || 'onyx') !== product) return false;
+        if (t.days == null) return false; // permanent keys
         const exp = expiresAt(acct);
-        if (exp == null || exp <= now) continue; // already expired
-        shiftExpiry(acct, extendDays, now);
-        touch(acct, 'banwave', `+${extendDays}d compensation`);
-        await saveKeyRecord(acct);
-        extended++;
+        return exp != null && exp > now; // not already expired
+      };
+      // one address at a time per key, under its lock, on a fresh copy; a few
+      // addresses in parallel so a large run fits the function's time limit.
+      const byEmail = new Map();
+      for (const row of rows) {
+        if (!due(row)) continue;
+        const e = normEmail(row.email);
+        if (!byEmail.has(e)) byEmail.set(e, []);
+        byEmail.get(e).push(row.key);
       }
+      const groups = [...byEmail.entries()];
+      const work = async ([email, keys]) => {
+        const done = new Set();
+        let res;
+        try {
+          res = await withEmailLock(email, async () => {
+            for (const key of keys) {
+              const acct = await readKeyRecord(key);
+              if (!due(acct) || normEmail(acct.email) !== email) continue;
+              shiftExpiry(acct, extendDays, now);
+              touch(acct, 'banwave', `+${extendDays}d compensation`);
+              await saveKeyRecord(acct);
+              done.add(key);
+              extended++;
+            }
+          });
+        } catch (e) { res = { busy: true }; }
+        // a held or failed address is reported, never written without the lock
+        if (res.busy) skipped.push(...keys.filter(k => !done.has(k)).map(maskKey));
+      };
+      for (let i = 0; i < groups.length; i += 16) await Promise.all(groups.slice(i, i + 16).map(work));
 
       // post to Discord announcements
       const announceHook = process.env.DISCORD_WEBHOOK_URL || '';
@@ -465,7 +525,10 @@ const handle = async event => {
         }).catch(() => {});
       }
 
-      return json(200, { ok: true, extended, extendDays, message });
+      if (skipped.length) {
+        await notify('BAN WAVE: some keys not extended', [`product: ${product}`, `busy, extend by hand: ${skipped.join(', ')}`], 'error').catch(() => {});
+      }
+      return json(200, { ok: true, extended, extendDays, message, skipped });
     }
 
     if (action === 'reseller-list') {
@@ -693,6 +756,8 @@ const handle = async event => {
 
     return json(400, { error: 'bad_action' });
   } catch (e) {
+    // a held address lock is retryable
+    if (e && e.code === 'busy') return json(503, { error: 'busy' });
     if (e && e.code) return json(400, { error: e.code });
     console.error('slate admin:', e);
     return json(500, { error: 'server_error' });

@@ -7,7 +7,7 @@
 //  3. drops ticket cooldown markers older than a day.
 // a discord category holds at most 50 channels, so without the cleanup the
 // closed category fills and closing tickets starts failing.
-import { store, listOrders, getOrderByKey, expiresAt, isRevoked, saveOrder, touch, notify } from '../lib/core.mjs';
+import { store, listOrders, getOrderByKey, expiresAt, isRevoked, saveOrder, touch, notify, readKeyRecord, withEmailLock } from '../lib/core.mjs';
 import { removeRole, deleteChannel } from '../lib/discord.mjs';
 
 export const config = { schedule: '30 9 * * *' };
@@ -34,14 +34,22 @@ async function sweepRoles() {
     const acct = (await getOrderByKey(listed.key)) || listed;
     if (!acct.discordId || acct.discordRoleRemoved || !deadAt(acct, now)) continue;
     if (live.has(String(acct.discordId))) { kept++; continue; }
-    if (await removeRole(acct.discordId, roleId)) {
-      acct.discordRoleRemoved = now;
-      touch(acct, 'discord_role_removed', isRevoked(acct) ? 'revoked' : 'expired');
-      await saveOrder(acct);
-      removed++;
-    } else {
-      failed++;
-    }
+    // the flag is written under the buyer's address lock on a fresh copy, so
+    // a renewal paid this second is not written over. busy: next run.
+    let res;
+    try {
+      res = await withEmailLock(acct.email, async () => {
+        const cur = await readKeyRecord(acct.key);
+        if (!cur || !cur.discordId || cur.discordRoleRemoved || !deadAt(cur, Date.now())) return 'skip';
+        if (!(await removeRole(cur.discordId, roleId))) return 'failed';
+        cur.discordRoleRemoved = now;
+        touch(cur, 'discord_role_removed', isRevoked(cur) ? 'revoked' : 'expired');
+        await saveOrder(cur);
+        return 'removed';
+      });
+    } catch (e) { res = { value: 'failed' }; }
+    if (res.busy || res.value === 'failed') failed++;
+    else if (res.value === 'removed') removed++;
   }
   return { removed, failed, kept };
 }

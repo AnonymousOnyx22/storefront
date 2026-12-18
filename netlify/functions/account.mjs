@@ -2,7 +2,7 @@
 // what the keys page calls for the reset-hwid button. binding a machine only
 // happens in the app (activate.mjs), which sends the real fingerprint; the old
 // web "simulate activation" bound a real key to a made-up PC and is gone.
-import { json, readBody, badJson, isEmail, normEmail, normKey, isKey, getOrder, getOrderByKey, saveOrder, publicAccount, isRevoked, touch, limited, safeEq, clientIp } from '../lib/core.mjs';
+import { json, readBody, badJson, isEmail, normEmail, normKey, isKey, getOrder, getOrderByKey, saveOrder, publicAccount, isRevoked, touch, limited, safeEq, clientIp, readKeyRecord, withEmailLock } from '../lib/core.mjs';
 
 const handle = async event => {
   if (event.httpMethod !== 'POST') return json(405, { error: 'method_not_allowed' });
@@ -30,20 +30,28 @@ const handle = async event => {
   }
   if (isRevoked(acct)) return json(403, { error: 'revoked' });
 
-  if (!acct.machine) return json(400, { error: 'not_bound' });
-  if (acct.resets !== null && acct.resets !== undefined && acct.resets <= 0) return json(403, { error: 'no_resets' });
-  const COOLDOWN = 7 * 864e5;
-  if (acct.lastReset && Date.now() - acct.lastReset < COOLDOWN) {
-    const nextReset = acct.lastReset + COOLDOWN;
-    return json(429, { error: 'reset_cooldown', nextReset, days: Math.ceil((nextReset - Date.now()) / 864e5) });
-  }
-  acct.machine = null;
-  acct.lastReset = Date.now();
-  if (acct.resets !== null && acct.resets !== undefined) acct.resets -= 1;
-  touch(acct, 'reset', 'customer self-serve');
-
-  await saveOrder(acct);
-  return json(200, { ok: true, account: publicAccount(acct) });
+  // the reset writes the record: hold the buyer's address like a payment
+  // does, and reset a fresh copy so a renewal landing now is kept.
+  const res = await withEmailLock(acct.email, async () => {
+    const live = await readKeyRecord(acct.key);
+    if (!live || !safeEq(normEmail(live.email), email)) return json(401, { error: 'no_order' });
+    if (isRevoked(live)) return json(403, { error: 'revoked' });
+    if (!live.machine) return json(400, { error: 'not_bound' });
+    if (live.resets !== null && live.resets !== undefined && live.resets <= 0) return json(403, { error: 'no_resets' });
+    const COOLDOWN = 7 * 864e5;
+    if (live.lastReset && Date.now() - live.lastReset < COOLDOWN) {
+      const nextReset = live.lastReset + COOLDOWN;
+      return json(429, { error: 'reset_cooldown', nextReset, days: Math.ceil((nextReset - Date.now()) / 864e5) });
+    }
+    live.machine = null;
+    live.lastReset = Date.now();
+    if (live.resets !== null && live.resets !== undefined) live.resets -= 1;
+    touch(live, 'reset', 'customer self-serve');
+    await saveOrder(live);
+    return json(200, { ok: true, account: publicAccount(live) });
+  });
+  if (res.busy) return json(503, { error: 'busy', message: 'try again in a moment' });
+  return res.value;
 };
 
 // v1 handler shim loses the blob context; serve() runs it as a v2 function.

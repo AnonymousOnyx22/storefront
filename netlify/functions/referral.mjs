@@ -5,6 +5,7 @@ import {
   json, readBody, isEmail, normEmail, normKey, isKey,
   getOrder, getOrderByKey, expiresAt, isRevoked, touch,
   limited, store, TIERS, safeEq, canonEmail, clientIp, claimPayment, releaseClaim,
+  readKeyRecord, keysFor, withEmailLock,
 } from '../lib/core.mjs';
 import { saveKeyRecord } from '../lib/records.mjs';
 import { randomBytes } from 'node:crypto';
@@ -45,20 +46,31 @@ const handle = async event => {
   const s = store();
 
   if (action === 'create') {
-    const existing = acct.referralCode;
-    if (existing) return json(200, { ok: true, code: existing, uses: acct.referralUses || 0, max: MAX_USES });
-    // random and unguessable, and never written over someone else's code.
-    let code = null;
-    for (let i = 0; i < 5 && !code; i++) {
-      const c = newCode();
-      if (!(await s.get(`ref:${c}`, { type: 'text' }))) code = c;
-    }
-    if (!code) return json(503, { error: 'try_again' });
-    acct.referralCode = code;
-    acct.referralUses = 0;
-    await saveKeyRecord(acct);
-    await s.set(`ref:${code}`, email);
-    return json(200, { ok: true, code, uses: 0, max: MAX_USES });
+    // the code lands on this key: hold the address like a payment does and
+    // write a fresh copy, so a renewal landing now is not written over.
+    const res = await withEmailLock(acct.email, async () => {
+      const live = await readKeyRecord(acct.key);
+      if (!live || normEmail(live.email) !== normEmail(acct.email)) return json(401, { error: 'no_order' });
+      if (isRevoked(live)) return json(403, { error: 'revoked' });
+      if (live.referralCode) return json(200, { ok: true, code: live.referralCode, uses: live.referralUses || 0, max: MAX_USES });
+      // random and unguessable, and never written over someone else's code.
+      let code = null;
+      for (let i = 0; i < 5 && !code; i++) {
+        const c = newCode();
+        if (await s.get(`ref:${c}`, { type: 'text', consistency: 'strong' })) continue;
+        const w = await s.set(`ref:${c}`, normEmail(live.email), { consistency: 'strong', onlyIfNew: true });
+        if (!(w && w.modified === false)) code = c;
+      }
+      if (!code) return json(503, { error: 'try_again' });
+      // the code belongs to this key, not whichever key the email shows later
+      await s.set(`refkey:${code}`, live.key, { consistency: 'strong' });
+      live.referralCode = code;
+      live.referralUses = 0;
+      await saveKeyRecord(live);
+      return json(200, { ok: true, code, uses: 0, max: MAX_USES });
+    });
+    if (res.busy) return json(503, { error: 'busy', message: 'try again in a moment' });
+    return res.value;
   }
 
   if (action === 'info') {
@@ -102,7 +114,7 @@ export async function redeemReferral(code, buyerEmail) {
   try {
     // checked again under the lock, so two buyers at once cannot pass the cap
     if (await s.get(usedId, { type: 'text', consistency: 'strong' })) return null;
-    const out = await rewardReferrer(code, referrerEmail, buyerEmail);
+    const out = await rewardReferrer(code, rk, buyerEmail);
     if (out) await s.set(usedId, String(Date.now()), { consistency: 'strong' });
     return out;
   } finally {
@@ -110,9 +122,26 @@ export async function redeemReferral(code, buyerEmail) {
   }
 }
 
+/* the key the code was made on, read fresh under the referrer's lock. codes
+   from before refkey: are found by the code saved on the key. the email
+   record counts only when that key is gone, revoked or moved address. */
+async function codeKey(code, referrerEmail) {
+  const s = store();
+  const mine = a => a && !isRevoked(a) && normEmail(a.email) === referrerEmail && a.referralCode === code;
+  const k = await s.get(`refkey:${code}`, { type: 'text', consistency: 'strong' });
+  if (k) {
+    const a = await readKeyRecord(k);
+    if (mine(a)) return a;
+  } else {
+    const a = (await keysFor(referrerEmail)).find(mine);
+    if (a) return a;
+  }
+  return getOrder(referrerEmail);
+}
+
 async function rewardReferrer(code, referrerEmail, buyerEmail) {
   // re-read under the lock so a renewal that just landed is kept
-  const referrer = await getOrder(referrerEmail);
+  const referrer = await codeKey(code, referrerEmail);
   if (!referrer || isRevoked(referrer)) return null;
   if ((referrer.referralUses || 0) >= MAX_USES) return null;
   const t = TIERS[referrer.tier];

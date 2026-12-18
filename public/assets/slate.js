@@ -124,6 +124,7 @@ const humanError = e => ({
   cannot_gift_self: 'a gift has to go to someone else. buy a key normally for yourself.',
   store_failed: 'the ticket could not be saved. try again in a minute or ask on discord.',
   try_again: 'something went wrong. try again in a minute.',
+  busy: 'your key is being updated right now. try again in a moment.',
   tos_required: 'tick the box to agree to the terms and refund policy.',
 }[e] || `error: ${esc(e || 'something went wrong')}.`);
 

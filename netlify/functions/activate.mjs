@@ -10,6 +10,7 @@
 import {
   json, readBody, badJson, normKey, isKey, getOrderByKey, saveOrder, expiresAt,
   isRevoked, touch, limited, normHwid, normMachineName, TIERS, rlHeaders, clientIp,
+  readKeyRecord, withEmailLock,
 } from '../lib/core.mjs';
 
 const clean = (v, n) => String(v || '').replace(/[^\w .:\-]/g, '').trim().slice(0, n);
@@ -29,49 +30,69 @@ const handle = async event => {
   const hwid = normHwid(body.hwid);
   if (hwid.length < 8) return json(400, { error: 'bad_hwid' });
 
-  const acct = await getOrderByKey(key);
-  if (!acct) return json(404, { error: 'no_order' });
-  if (isRevoked(acct)) return json(403, { error: 'revoked' });
-
-  // product check: a flint key cannot activate onyx and vice versa
   const requestProduct = clean(body.product, 20).toLowerCase() || 'onyx';
-  const tierDef = TIERS[acct.tier];
-  const keyProduct = (tierDef && tierDef.product) || 'onyx';
-  if (requestProduct !== 'auto' && requestProduct !== keyProduct) {
-    return json(403, { error: 'wrong_product', reason: `this key is for ${keyProduct}, not ${requestProduct}` });
-  }
+  // every check, run on the first read and again on the fresh copy under the lock
+  const gate = acct => {
+    if (!acct) return json(404, { error: 'no_order' });
+    if (isRevoked(acct)) return json(403, { error: 'revoked' });
+    // product check: a flint key cannot activate onyx and vice versa
+    const tierDef = TIERS[acct.tier];
+    const keyProduct = (tierDef && tierDef.product) || 'onyx';
+    if (requestProduct !== 'auto' && requestProduct !== keyProduct) {
+      return json(403, { error: 'wrong_product', reason: `this key is for ${keyProduct}, not ${requestProduct}` });
+    }
+    const exp = expiresAt(acct);
+    if (exp != null && Date.now() > exp) return json(403, { error: 'expired', expires: exp });
+    const bound = acct.machine;
+    if (bound && bound.hwid && bound.hwid !== hwid) {
+      /* one PC per key. the fix is a reset on the site, which spends a reset. */
+      return json(409, {
+        error: 'machine_mismatch',
+        bound: { name: bound.name || 'another PC', at: bound.at || null },
+        resets: acct.resets,
+      });
+    }
+    return null;
+  };
 
-  const exp = expiresAt(acct);
-  if (exp != null && Date.now() > exp) return json(403, { error: 'expired', expires: exp });
+  let acct = await getOrderByKey(key);
+  const denied = gate(acct);
+  if (denied) return denied;
 
-  const bound = acct.machine;
-  if (bound && bound.hwid && bound.hwid !== hwid) {
-    /* one PC per key. the fix is a reset on the site, which spends a reset. */
-    return json(409, {
-      error: 'machine_mismatch',
-      bound: { name: bound.name || 'another PC', at: bound.at || null },
-      resets: acct.resets,
+  if (!acct.machine || !acct.machine.hwid) {
+    // binding writes the record: hold the buyer's address like a payment does,
+    // and bind on a fresh copy so a renewal landing now is not written over.
+    const res = await withEmailLock(acct.email, async () => {
+      const live = await readKeyRecord(key);
+      const no = gate(live);
+      if (no) return { no };
+      const bound = live.machine;
+      if (!bound) {
+        live.machine = {
+          name: normMachineName(body.machine) || 'DESKTOP-UNKNOWN',
+          hwid,
+          at: Date.now(),
+        };
+        touch(live, 'activate', `${live.machine.name} · v${clean(body.version, 12) || '?'}`);
+        await saveOrder(live);
+      } else if (!bound.hwid) {
+        /* bound before the app existed, or by the key page without a fingerprint.
+           adopt this machine instead of handing out a free pass to every PC. */
+        bound.hwid = hwid;
+        bound.at = Date.now();
+        bound.name = bound.name || normMachineName(body.machine) || 'DESKTOP-UNKNOWN';
+        touch(live, 'activate', `${bound.name} · fingerprint adopted`);
+        await saveOrder(live);
+      }
+      return { acct: live };
     });
+    if (res.busy) return json(503, { error: 'busy', message: 'try again in a moment' });
+    if (res.value.no) return res.value.no;
+    acct = res.value.acct;
   }
 
-  if (!bound) {
-    acct.machine = {
-      name: normMachineName(body.machine) || 'DESKTOP-UNKNOWN',
-      hwid,
-      at: Date.now(),
-    };
-    touch(acct, 'activate', `${acct.machine.name} · v${clean(body.version, 12) || '?'}`);
-    await saveOrder(acct);
-  } else if (!bound.hwid) {
-    /* bound before the app existed, or by the key page without a fingerprint.
-       adopt this machine instead of handing out a free pass to every PC. */
-    bound.hwid = hwid;
-    bound.at = Date.now();
-    bound.name = bound.name || normMachineName(body.machine) || 'DESKTOP-UNKNOWN';
-    touch(acct, 'activate', `${bound.name} · fingerprint adopted`);
-    await saveOrder(acct);
-  }
-
+  const keyProduct = (TIERS[acct.tier] && TIERS[acct.tier].product) || 'onyx';
+  const exp = expiresAt(acct);
   return json(200, {
     ok: true,
     tier: acct.tier,

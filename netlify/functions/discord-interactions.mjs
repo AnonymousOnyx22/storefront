@@ -8,6 +8,7 @@ import {
 import {
   TIERS, sellableTier, onSale, getOrderByKey, isKey, normKey, json, serve, expiresAt,
   normEmail, isEmail, siteUrl, saveOrder, touch, store, limited, notify,
+  readKeyRecord, withEmailLock,
 } from '../lib/core.mjs';
 
 const PUBLIC_KEY = () => process.env.DISCORD_APP_PUBLIC_KEY || '';
@@ -443,21 +444,44 @@ async function handleVerifySubmit(interaction) {
     if (owner !== user.id) {
       return ephemeral(owner ? 'This key is already bound to another Discord account.' : 'Could not verify right now. Try again in a minute.');
     }
-    order.discordId = user.id;
-    touch(order, 'discord_bind', `bound to discord id ${user.id}`);
-    await saveOrder(order);
+  }
+
+  // the bind and the role flag change the key record: hold the buyer's
+  // address like a payment does and write a fresh copy, so a renewal or a
+  // revoke landing now is not written over.
+  if (!order.discordId || order.discordRoleRemoved) {
+    let res;
+    try {
+      res = await withEmailLock(order.email, async () => {
+        const live = await readKeyRecord(key);
+        if (!live) return 'Key not found. Check the key and try again.';
+        if (live.revoked) return 'This key has been revoked.';
+        const end = expiresAt(live);
+        if (end != null && Date.now() > end) return 'This key has expired. Renew to keep the role.';
+        if (live.discordId && live.discordId !== user.id) return 'This key is already bound to another Discord account.';
+        let changed = false;
+        if (!live.discordId) {
+          live.discordId = user.id;
+          touch(live, 'discord_bind', `bound to discord id ${user.id}`);
+          changed = true;
+        }
+        // the role goes back on below, so the daily sweep must be free to take it away again
+        if (live.discordRoleRemoved) { delete live.discordRoleRemoved; changed = true; }
+        if (changed) await saveOrder(live);
+        return null;
+      });
+    } catch (e) {
+      console.error('discord: could not save the bind', e && e.message);
+      res = { busy: true };
+    }
+    if (res.busy) return ephemeral('Could not verify right now. Try again in a minute.');
+    if (res.value) return ephemeral(res.value);
   }
 
   const ok = await assignRole(user.id, roleId);
   if (!ok) {
     await notify('DISCORD ROLE FAILED', ['could not give Verified Buyer. check the bot role sits above Verified Buyer and DISCORD_VERIFIED_ROLE_ID is right.'], 'error').catch(() => {});
     return ephemeral('Your key is valid, but the role could not be added right now. Staff have been told.');
-  }
-
-  // a renewed key gets the role back, so the daily sweep must be free to take it away again
-  if (order.discordRoleRemoved) {
-    delete order.discordRoleRemoved;
-    try { await saveOrder(order); } catch (e) { console.error('discord: could not save the role state', e && e.message); }
   }
 
   return ephemeral('Key verified. You now have the Verified Buyer role.');
