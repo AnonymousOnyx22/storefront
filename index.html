@@ -19,7 +19,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;700&family=VT323&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/style.css?v=20261218">
+<link rel="stylesheet" href="assets/style.css?v=20261219">
 <script>document.documentElement.className='js';try{if(localStorage.getItem('slate:still')==='1')document.documentElement.classList.add('still')}catch(e){}</script>
 <script type="application/ld+json">
 [
@@ -55,7 +55,7 @@
       {"@type":"Question","name":"Do I need an account?","acceptedAnswer":{"@type":"Answer","text":"No. Your email and your key are the account. Sign in on the my key page with those two things."}},
       {"@type":"Question","name":"Does it need to be running all the time?","acceptedAnswer":{"@type":"Answer","text":"No. You run it once, press spoof, and restart. It does not sit in the background or start with Windows."}},
       {"@type":"Question","name":"Will it survive game updates?","acceptedAnswer":{"@type":"Answer","text":"Yes. Game and anticheat updates do not undo it. A major Windows feature update occasionally does, and then you just run it again."}},
-      {"@type":"Question","name":"Can I move my key to a new PC?","acceptedAnswer":{"@type":"Answer","text":"Yes, using a reset from your my key page. Every tier includes unlimited resets."}},
+      {"@type":"Question","name":"Can I move my key to a new PC?","acceptedAnswer":{"@type":"Answer","text":"Yes, using a reset from your my key page. Every tier includes unlimited resets, one every 7 days."}},
       {"@type":"Question","name":"What do I need?","acceptedAnswer":{"@type":"Answer","text":"Windows 10 or 11, 64-bit, Intel or AMD, UEFI boot. Any PC built since roughly 2012."}},
       {"@type":"Question","name":"Refunds?","acceptedAnswer":{"@type":"Answer","text":"24 hours, and only if the key has not been used on a machine yet. Once bound, it is spent."}}
     ]
@@ -144,7 +144,7 @@
         <div style="display:flex;justify-content:space-between;align-items:center;padding:10px 20px;background:#141418">
           <div style="display:flex;align-items:baseline;gap:8px">
             <span style="font:bold 15px 'Segoe UI',sans-serif;color:#fff;letter-spacing:4px">O N Y X</span>
-            <span style="font:8px Consolas,monospace;color:#48484e;padding-top:3px">v3.0.0</span>
+            <span style="font:8px Consolas,monospace;color:#48484e;padding-top:3px">v1.2.0</span>
           </div>
           <div style="display:flex;align-items:center;gap:6px">
             <span style="font:8px Consolas,monospace;color:#48484e">STATUS:</span>
@@ -263,7 +263,7 @@
         <li class="tier-buy"><a class="btn ghost" href="checkout.html?tier=life">buy permanent</a></li>
       </ul>
     </div>
-    <p class="note" data-reveal>every tier gets unlimited spoofs. a reset moves the key to another PC.</p>
+    <p class="note" data-reveal>every tier gets unlimited spoofs. a reset moves the key to another PC, one every 7 days.</p>
   </section>
 
   <section class="wrap faq" id="faq" aria-labelledby="faqTitle">
@@ -286,7 +286,7 @@
     </details>
     <details>
       <summary>can I move my key to a new PC?</summary>
-      <p>Yes, using a reset from your <a href="login.html">my key</a> page. Every tier includes unlimited resets.</p>
+      <p>Yes, using a reset from your <a href="login.html">my key</a> page. Every tier includes unlimited resets, one every 7 days.</p>
     </details>
     <details>
       <summary>my antivirus complains. is that normal?</summary>
@@ -337,7 +337,6 @@
     <div class="proof-quotes" data-rise>
       <blockquote class="proof-q">"Set it up in 2 minutes. Still spoofed after 3 weeks and two game updates."</blockquote>
       <blockquote class="proof-q">"Moved my key to a new build with one click. No ticket, no waiting."</blockquote>
-      <blockquote class="proof-q">"Bought the bundle. Onyx + Flint for less than a single Revolex month."</blockquote>
     </div>
   </section>
 
@@ -398,58 +397,7 @@
 </footer>
 
 <div class="progress" id="progress" aria-hidden="true"></div>
-<script src="assets/ascii3d.js"></script>
-<script src="assets/app.js?v=20261218"></script>
-<script>
-(function(){
-  var mock=document.querySelector('.onyx-mock');
-  if(!mock)return;
-  var btn=mock.querySelector('[style*="Spoof My PC"]')||Array.from(mock.querySelectorAll('div')).find(function(d){return d.textContent.trim()==='Spoof My PC';});
-  if(!btn)return;
-  var chk=mock.querySelector('[style*="9744"]')||Array.from(mock.querySelectorAll('span')).find(function(s){return s.textContent==='☐';});
-  if(chk){
-    chk.style.cursor='pointer';
-    chk.addEventListener('click',function(){
-      chk.textContent=chk.textContent==='☐'?'☑':'☐';
-      chk.style.color=chk.textContent==='☑'?'#34d399':'#48484e';
-    });
-  }
-  btn.style.cursor='pointer';
-  btn.style.transition='all .15s';
-  btn.addEventListener('mouseenter',function(){btn.style.background='#fff';btn.style.transform='scale(1.02)';});
-  btn.addEventListener('mouseleave',function(){btn.style.background='#e8e8ec';btn.style.transform='';});
-  function rHex(n){for(var s='',i=0;i<n;i++)s+='0123456789abcdef'[Math.random()*16|0];return s;}
-  function rMAC(){for(var a=[],i=0;i<6;i++)a.push(rHex(2).toUpperCase());return a.join(':');}
-  function rUUID(){return rHex(8)+'-'+rHex(4)+'-4'+rHex(3)+'-'+rHex(4)+'-'+rHex(12);}
-  function rHost(){return 'DESKTOP-'+(rHex(7)).toUpperCase();}
-  function rDisk(){return 'WD-'+rHex(10).toUpperCase()+'...';}
-  function rVol(){return rHex(4).toUpperCase()+'-'+rHex(4).toUpperCase();}
-  btn.addEventListener('click',function(){
-    if(btn._running)return;
-    btn._running=true;
-    btn.textContent='Spoofing...';
-    btn.style.background='#f59e0b';btn.style.color='#000';
-    var vals=mock.querySelectorAll('[style*="color:#34d399"]');
-    var bar=mock.querySelector('[style*="width:100%"]');
-    if(bar)bar.style.width='0';
-    var fields=[rUUID().slice(0,24)+'...',rHost(),rDisk(),rVol(),rMAC(),rUUID().slice(0,16)+'...'];
-    var i=0;
-    var iv=setInterval(function(){
-      if(i<vals.length){
-        vals[i].style.color='#f59e0b';
-        vals[i].textContent=fields[i]||rHex(16);
-        if(bar)bar.style.width=Math.round((i+1)/vals.length*100)+'%';
-        setTimeout(function(el){el.style.color='#34d399';},300,vals[i]);
-        i++;
-      }else{
-        clearInterval(iv);
-        btn.textContent='Spoof My PC';
-        btn.style.background='#e8e8ec';btn.style.color='#0a0a0c';
-        btn._running=false;
-      }
-    },200);
-  });
-})();
-</script>
+<script src="assets/ascii3d.js?v=20261219"></script>
+<script src="assets/app.js?v=20261219"></script>
 </body>
 </html>

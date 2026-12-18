@@ -682,45 +682,6 @@ old setup traces        ${spoofed ? '[OK]' : '[--]'}</pre>
   $$('.doc [id]').forEach(s => spyIO.observe(s));
 })();
 
-/* ============ PRICING: calculator ============ */
-(function calc() {
-  const seats = $('#seats'); if (!seats) return;
-  const out = $('#calcOut'), total = $('#total'), bar = $('#bar');
-  let plan = 'month', yearly = false, shown = 0, raf;
-  const PRICE = { day: 6.99, week: 14.99, month: 29.99, life: 69.99 };
-  const LABEL = { day: '1 day', week: '7 days', month: '30 days', life: 'permanent' };
-  $$('[data-plan]').forEach(b => b.addEventListener('click', () => {
-    plan = b.dataset.plan; $$('[data-plan]').forEach(x => x.setAttribute('aria-pressed', x === b)); update();
-  }));
-  $$('[data-bill]').forEach(b => b.addEventListener('click', () => {
-    yearly = b.dataset.bill === 'bulk'; $$('[data-bill]').forEach(x => x.setAttribute('aria-pressed', x === b)); update();
-  }));
-  seats.addEventListener('input', update);
-  function update() {
-    const n = +seats.value;
-    const disc = (yearly || n >= 5) ? 0.8 : 1;
-    const cost = n * PRICE[plan] * disc;
-    const filled = Math.round(n / 25 * 25);
-    bar.textContent = `[${'█'.repeat(filled)}${'░'.repeat(25 - filled)}] ${String(n).padStart(2)} ${n === 1 ? 'machine' : 'machines'}`;
-    out.textContent =
-`tier        ${LABEL[plan]}
-machines    ${n}
-discount    ${disc < 1 ? '20% volume applied' : 'standard single key'}
-per key     $${(PRICE[plan] * disc).toFixed(2)}`;
-    const target = cost;
-    cancelAnimationFrame(raf);
-    if (reduce) { shown = target; total.textContent = '$' + Math.round(shown); return; }
-    const from = shown, t0 = performance.now();
-    (function tick(now) {
-      const p = clamp((now - t0) / 400, 0, 1), e = 1 - Math.pow(1 - p, 4);
-      shown = from + (target - from) * e;
-      total.textContent = '$' + Math.round(shown);
-      if (p < 1) raf = requestAnimationFrame(tick);
-    })(t0);
-  }
-  update();
-})();
-
 /* ============ top bar: live online count ============ */
 (function online() {
   const el = $('#onlineCount'); if (!el) return;
@@ -1492,7 +1453,8 @@ per key     $${(PRICE[plan] * disc).toFixed(2)}`;
   }
 
   $$('.fm-dd', mock).forEach(dd => {
-    dd.addEventListener('click', () => {
+    dd.addEventListener('click', e => {
+      e.stopPropagation();
       const name = dd.dataset.dd;
       const list = $(`[data-for="${name}"]`, mock);
       if (!list) return;
@@ -1510,6 +1472,8 @@ per key     $${(PRICE[plan] * disc).toFixed(2)}`;
       }
     });
   });
+
+  document.addEventListener('click', () => closeDDs(null));
 
   function updateFooter() {
     const weapon = $('.fm-dd[data-dd="weapon"] .fm-dd-label', mock);
@@ -1616,8 +1580,8 @@ per key     $${(PRICE[plan] * disc).toFixed(2)}`;
   const mock = $('.onyx-mock'); if (!mock) return;
   let spoofed = true;
 
-  const btn = mock.querySelector('[style*="Spoof My PC"]') ||
-    Array.from(mock.querySelectorAll('div')).find(d => d.textContent.trim() === 'Spoof My PC');
+  // the innermost div that reads "Spoof My PC", not the padded row around it
+  const btn = Array.from(mock.querySelectorAll('div')).find(d => !d.firstElementChild && d.textContent.trim() === 'Spoof My PC');
   if (!btn) return;
 
   const statusDot = mock.querySelector('[style*="border-radius:50%"][style*="background:#34d399"]');
@@ -1627,8 +1591,7 @@ per key     $${(PRICE[plan] * disc).toFixed(2)}`;
   const progText = Array.from(mock.querySelectorAll('div')).find(d =>
     d.textContent.includes('identity sealed') || d.textContent.includes('ready to spoof'));
   const values = mock.querySelectorAll('[style*="color:#34d399"][style*="font-size:9px"]');
-  const restoreBox = mock.querySelector('[style*="&#9744;"]') ||
-    Array.from(mock.querySelectorAll('div')).find(d => d.textContent.includes('Restore'));
+  const restoreBox = Array.from(mock.querySelectorAll('div')).find(d => d.textContent.includes('Restore'));
 
   function randHex(n) { let s = ''; for (let i = 0; i < n; i++) s += '0123456789abcdef'[(Math.random()*16)|0]; return s; }
   function randSerial() { return 'WD-' + randHex(4).toUpperCase() + randHex(6).toUpperCase() + '...'; }
@@ -1763,11 +1726,16 @@ per key     $${(PRICE[plan] * disc).toFixed(2)}`;
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ email: addr })
-    }).then(function (r) { return r.json(); }).then(function () {
-      status.innerHTML = '<span style="color:var(--ok)">if an order exists for that email, the key has been requested to send. check your inbox and spam.</span>';
+    }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok && j && j.ok, error: j && j.error }; });
+    }).then(function (res) {
+      if (res.ok) status.innerHTML = '<span style="color:var(--ok)">if an order exists for that email, the key is on its way. check your inbox and spam.</span>';
+      else if (res.error === 'rate_limited') status.textContent = 'too many attempts. wait a few minutes and try again.';
+      else if (res.error === 'invalid_email') status.textContent = 'that email looks incomplete.';
+      else status.textContent = 'could not send right now. try again in a minute or open a ticket below.';
       btn.disabled = false;
     }).catch(function () {
-      status.innerHTML = '<span style="color:var(--ok)">if an order exists for that email, the key has been requested to send. check your inbox and spam.</span>';
+      status.textContent = 'could not reach the server. check your connection and try again.';
       btn.disabled = false;
     });
   });

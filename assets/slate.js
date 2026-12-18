@@ -1,7 +1,7 @@
 /* slate: checkout -> emailed key -> account.
-   Talks to /.netlify/functions/* when the site is deployed on Netlify.
-   When those endpoints are missing (local static preview, file://, offline)
-   it falls back to a browser-only demo so the flow still works end to end. */
+   Talks to /.netlify/functions/*. Only on a local preview (localhost or
+   file://) with no functions running does it fall back to a browser-only
+   demo; on the real site a failed call is always shown as an error. */
 (() => {
 'use strict';
 const $ = (s, r = document) => r.querySelector(s);
@@ -28,7 +28,22 @@ const TIERS = {
   'bundle-week':    { label: '7 days',    price: 23.98, days: 7,    resets: Infinity, product: 'bundle' },
   'bundle-month':   { label: '30 days',   price: 47.98, days: 30,   resets: Infinity, product: 'bundle' },
   'bundle-life':    { label: 'permanent', price: 111.98, days: null, resets: Infinity, product: 'bundle' },
+  // retired: not sold, kept so older keys still show on the my key page
+  quarter:          { label: '90 days',   price: 59.99, days: 90,   resets: Infinity, product: 'onyx', retired: true },
+  once:             { label: 'one-time spoof', price: 12, days: null, resets: 0,  product: 'onyx', retired: true },
+  'basalt-day':     { label: '1 day',     price: 9.99,  days: 1,    resets: Infinity, product: 'basalt', retired: true },
+  'basalt-week':    { label: '7 days',    price: 24.99, days: 7,    resets: Infinity, product: 'basalt', retired: true },
+  'basalt-month':   { label: '30 days',   price: 44.99, days: 30,   resets: Infinity, product: 'basalt', retired: true },
+  'basalt-quarter': { label: '90 days',   price: 89.99, days: 90,   resets: Infinity, product: 'basalt', retired: true },
+  'basalt-life':    { label: 'permanent', price: 149.99, days: null, resets: Infinity, product: 'basalt', retired: true },
 };
+const tierOf = id => TIERS[id] || { label: String(id || 'unknown'), price: 0, days: null, resets: Infinity, product: 'onyx', retired: true };
+// tiers the server's upgrade.mjs can move up from, and where to
+const UPGRADES = {
+  day: ['week', 'month', 'life'], week: ['month', 'life'], month: ['life'],
+  'flint-day': ['flint-week', 'flint-month', 'flint-life'], 'flint-week': ['flint-month', 'flint-life'], 'flint-month': ['flint-life'],
+};
+const RESET_COOLDOWN = 7 * 864e5; // account.mjs: one reset per 7 days
 const DAY = 864e5;
 
 /* ---------- storage (demo fallback only) ---------- */
@@ -79,9 +94,10 @@ const normKey = s => String(s).toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/
 const maskKey = k => k.replace(/^(SLT-\w{4})-\w{4}-\w{4}-(\w{4})$/, '$1-••••-••••-$2');
 const isEmail = s => /^\S+@\S+\.\S+$/.test(s);
 const fmtDate = t => new Date(t).toISOString().slice(0, 10);
-const expiresAt = a => TIERS[a.tier].days == null ? null : a.started + TIERS[a.tier].days * DAY;
+// the server sends `expires` with the account; the tier table is only the fallback (demo)
+const expiresAt = a => a.expires !== undefined ? a.expires : (tierOf(a.tier).days == null ? null : a.started + tierOf(a.tier).days * DAY);
 const isExpired = a => { const e = expiresAt(a); return e != null && Date.now() > e; };
-const resetsText = n => n === Infinity || n === null || n === undefined ? 'unlimited' : String(n);
+const resetsText = n => n === Infinity || n === null || n === undefined ? 'unlimited, one every 7 days' : String(n);
 const humanError = e => ({
   invalid_email: 'that email looks incomplete. the key goes there, so check it.',
   invalid_key: 'keys look like SLT-XXXX-XXXX-XXXX-XXXX.',
@@ -93,6 +109,21 @@ const humanError = e => ({
   body_too_short: 'a few more words about what happened.',
   email_failed: 'the key was created but the email failed to send. use resend key, or contact support.',
   rate_limited: 'too many attempts. wait a minute and try again.',
+  revoked: 'this key has been revoked. open a ticket if you think that is a mistake.',
+  reset_cooldown: 'one reset every 7 days. the next one is not available yet.',
+  no_resets: 'no resets left on this key.',
+  not_bound: 'the key is not bound to a PC yet, so there is nothing to reset.',
+  already_bound: 'the key is already bound to a PC.',
+  bad_tier: 'that tier is not on sale. pick another one.',
+  tier_retired: 'that tier is no longer sold.',
+  key_expired: 'the key has expired. buy a new one instead of upgrading.',
+  invalid_upgrade: 'that upgrade is not available for this key.',
+  no_price_difference: 'that tier does not cost more, so there is nothing to upgrade.',
+  invalid_sender_email: 'your email looks incomplete.',
+  invalid_recipient_email: 'the recipient email looks incomplete.',
+  cannot_gift_self: 'a gift has to go to someone else. buy a key normally for yourself.',
+  store_failed: 'the ticket could not be saved. try again in a minute or ask on discord.',
+  try_again: 'something went wrong. try again in a minute.',
 }[e] || `error: ${esc(e || 'something went wrong')}.`);
 
 async function steps(box, list) {
@@ -110,13 +141,36 @@ function say(box, html) { box.insertAdjacentHTML('beforeend', `<div>${html}</div
   const status = $('#buyStatus'), submit = $('#buySubmit'), inbox = $('#inbox'), feats = $('#tierFeats');
   const tierToggle = $('#tierToggle');
   const params = new URLSearchParams(location.search);
+
+  /* back from the payment provider. the webhook issues the key and emails it;
+     this page only says so, and hides the form so nobody pays twice. */
+  if (params.get('paid') === '1' || params.get('cancel') === '1') {
+    const paid = params.get('paid') === '1';
+    const box = document.createElement('div');
+    box.className = 'term';
+    box.setAttribute('role', 'status');
+    box.innerHTML = paid
+      ? `<div class="term-bar"><span>~/checkout</span><span>payment received</span></div>
+<div class="term-body"><p><b>payment received. check your email.</b></p>
+<p>your key goes to the email you entered as soon as the provider confirms the payment, usually within a few minutes. crypto can take longer. check spam too.</p>
+<p class="d">no need to pay again. no email after 30 minutes? use <a href="help.html#resend">resend key</a> or <a href="help.html#contact">open a ticket</a>.</p>
+<p><a class="btn ghost" href="checkout.html">buy another key</a></p></div>`
+      : `<div class="term-bar"><span>~/checkout</span><span>payment cancelled</span></div>
+<div class="term-body"><p><b>payment cancelled.</b> nothing was charged. you can try again below.</p></div>`;
+    form.before(box);
+    if (paid) { form.hidden = true; return; }
+  }
+
   let product = 'onyx';
   let tier = params.get('tier');
   if (tier && tier.startsWith('flint-')) product = 'flint';
   if (params.get('product') === 'flint') product = 'flint';
   if (product === 'flint') { location.href = 'flint.html'; return; }
-  if (!TIERS[tier]) tier = 'month';
+  if (!TIERS[tier] || TIERS[tier].retired) tier = 'month';
   const isGift = params.get('gift') === '1';
+  const refIn = $('#buyReferral');
+  const refParam = (params.get('ref') || '').trim().toUpperCase();
+  if (refIn && /^[A-Z0-9]{4,16}$/.test(refParam)) refIn.value = refParam;
 
   const SLATE_TIERS = ['day', 'week', 'month', 'life'];
   const FLINT_TIERS = ['flint-day', 'flint-week', 'flint-month', 'flint-life'];
@@ -146,7 +200,7 @@ function say(box, html) { box.insertAdjacentHTML('beforeend', `<div>${html}</div
       const save = product === 'bundle' ? ' <span style="color:#888;font-size:11px">(20% off)</span>' : '';
       return `<button type="button" data-tier="${k}"${isLife ? ' class="tier-life"' : ''} aria-pressed="false">${t.label} &middot; $${t.price}${save}</button>`;
     }).join('');
-    if (!TIERS[tier] || TIERS[tier].product !== product) tier = list[2];
+    if (!list.includes(tier)) tier = list[2];
     $$('[data-tier]', tierToggle).forEach(b => b.addEventListener('click', () => { tier = b.dataset.tier; paint(); }));
   }
 
@@ -229,7 +283,7 @@ function say(box, html) { box.insertAdjacentHTML('beforeend', `<div>${html}</div
 <span class="d">subject</span>  your ${prodName} key
 
 <span class="d">key</span>      ${acct.key}
-<span class="d">tier</span>     ${TIERS[acct.tier].label}
+<span class="d">tier</span>     ${tierOf(acct.tier).label}
 <span class="d">expires</span>  ${exp ? fmtDate(exp) : 'never'}
 <span class="d">resets</span>   ${resetsText(acct.resets)}
 
@@ -244,16 +298,17 @@ function say(box, html) { box.insertAdjacentHTML('beforeend', `<div>${html}</div
   form.addEventListener('submit', async e => {
     e.preventDefault();
     const email = $('#buyEmail').value.trim().toLowerCase();
-    const discord = ($('#buyDiscord') || {}).value?.trim() || '';
+    const discord = (($('#buyDiscord') || {}).value || '').trim();
     status.textContent = '';
     if (!isEmail(email)) { say(status, 'error: that email looks incomplete. the key goes there, so check it.'); return; }
-    submit.disabled = true;
 
     // live path
-    const referral = ($('#buyReferral') || {}).value?.trim() || '';
+    const referral = (($('#buyReferral') || {}).value || '').trim().toUpperCase();
+    if (referral && !/^[A-Z0-9]{4,16}$/.test(referral)) { say(status, 'error: a referral code is letters and digits only. check it or leave it empty.'); return; }
+    submit.disabled = true;
     let res;
     if (isGift) {
-      const recipient = ($('#giftRecipient') || {}).value?.trim().toLowerCase() || '';
+      const recipient = (($('#giftRecipient') || {}).value || '').trim().toLowerCase();
       if (!isEmail(recipient)) { say(status, 'error: recipient email looks incomplete.'); submit.disabled = false; return; }
       res = await post('gift', { tier, senderEmail: email, recipientEmail: recipient, provider });
     } else {
@@ -336,6 +391,7 @@ function say(box, html) { box.insertAdjacentHTML('beforeend', `<div>${html}</div
       // [real] POST /resend; always the same answer so emails can't be probed
       const res = await post('resend', { email });
       if (res.offline) await steps(status, ['looking up orders', 'queueing email']);
+      else if (!res.ok) { say(status, humanError(res.error)); submit.disabled = false; return; }
       say(status, 'if an order exists for that email, the key is on its way.');
       submit.disabled = false; return;
     }
@@ -384,24 +440,27 @@ function say(box, html) { box.insertAdjacentHTML('beforeend', `<div>${html}</div
   function render() {
     const a = current();
     if (!a) return signOut();
-    const t = TIERS[a.tier], exp = expiresAt(a), dead = isExpired(a);
+    const t = tierOf(a.tier), exp = expiresAt(a), dead = isExpired(a);
     const left = exp ? Math.max(0, Math.ceil((exp - Date.now()) / DAY)) : null;
-    const canReset = a.machine && !dead && (a.resets === null || a.resets === undefined || a.resets > 0);
+    const nextReset = a.lastReset ? a.lastReset + RESET_COOLDOWN : 0;
+    const coolDays = nextReset > Date.now() ? Math.ceil((nextReset - Date.now()) / DAY) : 0;
+    const canReset = a.machine && !dead && !coolDays && (a.resets === null || a.resets === undefined || a.resets > 0);
+    const rebuy = t.retired || !TIERS[a.tier] ? 'month' : a.tier;
     $('#acctBar').textContent = a.email;
     $('#acctBody').innerHTML = `
 <dl class="kv">
   <dt>key</dt><dd><code id="acctKey">${reveal ? a.key : maskKey(a.key)}</code> <button class="copy" data-act="reveal">${reveal ? 'hide' : 'show'}</button><button class="copy" data-act="copy">copy</button></dd>
-  <dt>tier</dt><dd>${t.label}</dd>
+  <dt>tier</dt><dd>${esc(t.label)}</dd>
   <dt>status</dt><dd>${dead ? 'expired <span class="d">// the app stops working, your pc keeps its identity</span>' : 'active'}</dd>
   <dt>expires</dt><dd>${exp ? `${fmtDate(exp)} <span class="d">// ${left}d left</span>` : 'never'}</dd>
   <dt>machine</dt><dd>${a.machine ? `${esc(a.machine.name)} <span class="d">// id ${esc(a.machine.hwid)} · bound ${fmtDate(a.machine.at)}</span>` : '<span class="d">not bound yet. open Onyx on the PC and paste your key.</span>'}</dd>
-  <dt>resets</dt><dd>${resetsText(a.resets)}${a.resets === 0 ? ' <span class="d">// upgrade for resets</span>' : ''}</dd>
-  <dt>since</dt><dd>${fmtDate(a.created)}</dd>
+  <dt>resets</dt><dd>${resetsText(a.resets)}${coolDays ? ` <span class="d">// next reset in ${coolDays}d</span>` : ''}</dd>
+  <dt>since</dt><dd>${a.created ? fmtDate(a.created) : '-'}</dd>
 </dl>
 <div class="acct-actions">
-  ${dead ? `<a class="btn" href="checkout.html?tier=${a.tier}">re-buy ${t.label} -&gt;</a>` : `<a class="btn" href="/.netlify/functions/download?key=${encodeURIComponent(a.key)}">download loader</a>`}
-  ${a.machine ? `<button class="btn${dead ? ' ghost' : ''}" data-act="reset" ${canReset ? '' : 'disabled'}>move to another pc</button>` : `<button class="btn" data-act="bind">simulate activation</button>`}
-  ${!dead && t.label !== 'permanent' ? `<button class="btn ghost" data-act="upgrade">upgrade tier</button>` : ''}
+  ${dead ? `<a class="btn" href="checkout.html?tier=${encodeURIComponent(rebuy)}">re-buy ${esc(tierOf(rebuy).label)} -&gt;</a>` : `<a class="btn" href="/.netlify/functions/download?key=${encodeURIComponent(a.key)}">download loader</a>`}
+  ${a.machine ? `<button class="btn${dead ? ' ghost' : ''}" data-act="reset" ${canReset ? '' : 'disabled'}>move to another pc</button>` : ''}
+  ${!dead && UPGRADES[a.tier] ? `<button class="btn ghost" data-act="upgrade">upgrade tier</button>` : ''}
   <button class="btn ghost" data-act="gift">gift a key</button>
   <button class="btn ghost" data-act="referral">my referral code</button>
   <button class="btn ghost" data-act="resend">resend key</button>
@@ -432,61 +491,44 @@ function say(box, html) { box.insertAdjacentHTML('beforeend', `<div>${html}</div
       case 'copy':
         navigator.clipboard && navigator.clipboard.writeText(a.key).catch(() => {});
         b.textContent = 'copied'; setTimeout(() => { b.textContent = 'copy'; }, 1400); break;
-      case 'bind': {
-        // [real] happens in the CLI; the site only reads it
-        b.disabled = true; out.textContent = '';
-        await steps(out, ['opening Onyx', 'reading this pc', 'binding key']);
-        const machine = { name: 'DESKTOP-' + rand(6), hwid: rand(8, '0123456789abcdef'), at: Date.now() };
-        if (session.remote) {
-          const r = await post('account', { email: a.email, key: a.key, action: 'bind', machine });
-          if (r.offline || !r.ok) { say(out, humanError(r.error)); b.disabled = false; return; }
-          session.account = r.account;
-        } else {
-          a.machine = machine; saveAccount(a);
-        }
-        render(); say($('#acctStatus'), 'key bound to this machine.'); break;
-      }
       case 'reset': {
         if (!confirm('move this key to another PC? it unbinds from this one and activates on the next PC you open Onyx on.')) return;
         b.disabled = true; out.textContent = '';
         await steps(out, ['unbinding this pc', 'freeing the key']);
         if (session.remote) {
           const r = await post('account', { email: a.email, key: a.key, action: 'reset' });
-          if (r.offline || !r.ok) { say(out, humanError(r.error)); b.disabled = false; return; }
+          if (r.offline || !r.ok) {
+            say(out, r.error === 'reset_cooldown' && r.days ? `one reset every 7 days. the next one is available in ${Number(r.days)} day${Number(r.days) === 1 ? '' : 's'}.` : humanError(r.error));
+            b.disabled = false; return;
+          }
           session.account = r.account;
         } else {
-          a.machine = null; if (a.resets !== null && a.resets !== undefined) a.resets--;
+          a.machine = null; a.lastReset = Date.now(); if (a.resets !== null && a.resets !== undefined) a.resets--;
           saveAccount(a);
         }
-        render(); say($('#acctStatus'), `reset spent. ${resetsText(current() && current().resets)} left.`); break;
+        render(); say($('#acctStatus'), 'key freed. open Onyx on the new PC and paste your key.'); break;
       }
       case 'upgrade': {
-        const tiers = ['day', 'week', 'month', 'life'];
-        const cur = tiers.indexOf(a.tier.replace(/^(flint|bundle)-/, ''));
-        const next = tiers.slice(cur + 1);
-        if (!next.length) { say(out, 'already on the highest tier.'); break; }
-        const prefix = a.tier.startsWith('flint-') ? 'flint-' : a.tier.startsWith('bundle-') ? 'bundle-' : '';
-        const opts = next.map(t => {
-          const full = prefix + t;
-          const ti = TIERS[full] || TIERS[t];
-          if (!ti) return null;
-          const diff = (ti.price - TIERS[a.tier].price).toFixed(2);
-          return { tier: full || t, label: ti.label, diff };
-        }).filter(Boolean);
+        // only the moves upgrade.mjs accepts; the price is the difference
+        const next = UPGRADES[a.tier];
+        if (!next) { say(out, 'this key cannot be upgraded.'); break; }
+        const cur = tierOf(a.tier);
+        const opts = next.filter(k => TIERS[k]).map(k => ({ tier: k, label: TIERS[k].label, diff: (TIERS[k].price - cur.price).toFixed(2) }));
         const pick = prompt('upgrade to which tier? type the number:\n' + opts.map((o, i) => `${i + 1}. ${o.label} (+$${o.diff})`).join('\n'));
         const idx = parseInt(pick, 10) - 1;
         if (isNaN(idx) || !opts[idx]) break;
         b.disabled = true; out.textContent = '';
-        const r = await post('upgrade', { email: a.email, key: a.key, toTier: opts[idx].tier });
+        const r = await post('upgrade', { email: a.email, key: a.key, targetTier: opts[idx].tier });
         b.disabled = false;
         if (r.offline) { say(out, 'upgrade not available offline.'); break; }
         if (!r.ok) { say(out, humanError(r.error)); break; }
         if (r.url) { say(out, 'redirecting to payment...'); location.href = r.url; break; }
-        say(out, 'upgrade complete.');
+        // ok without a payment url: no provider is live, nothing was charged
+        say(out, 'upgrades cannot be paid online right now. nothing was charged. try again later or open a ticket.');
         break;
       }
       case 'gift': {
-        location.href = `checkout.html?tier=${a.tier}&gift=1`;
+        location.href = `checkout.html?tier=${encodeURIComponent(TIERS[a.tier] && !TIERS[a.tier].retired ? a.tier : 'month')}&gift=1`;
         break;
       }
       case 'referral': {
@@ -496,21 +538,25 @@ function say(box, html) { box.insertAdjacentHTML('beforeend', `<div>${html}</div
         b.disabled = false;
         if (r.offline) { say(out, 'referrals not available offline.'); break; }
         if (!r.ok) { say(out, humanError(r.error)); break; }
-        say(out, `your referral code: <b>${esc(r.code)}</b><br>share it and get 3 days added per use (max 10 uses).<br>used: ${r.uses || 0} / ${r.maxUses || 10}`);
+        const max = Number(r.max || r.maxUses) || 10;
+        say(out, `your referral code: <b>${esc(r.code)}</b><br>share it and get 3 days added per use (max ${max} uses).<br>used: ${Number(r.uses) || 0} / ${max}`);
         break;
       }
       case 'resend': {
         b.disabled = true; out.textContent = '';
         const r = await post('resend', { email: a.email });
         if (r.offline) await steps(out, ['queueing email']);
-        say(out, `key re-sent to ${esc(a.email)}.`); b.disabled = false; break;
+        else if (!r.ok) { say(out, humanError(r.error)); b.disabled = false; break; }
+        say(out, `key sent to ${esc(a.email)}. check spam too.`); b.disabled = false; break;
       }
       case 'out': signOut(); break;
     }
   });
 
-  // resume a demo session on reload
-  if (db.get('session') && findAccount(db.get('session'))) {
+  // resume a demo session on reload (local preview only; on the real site
+  // clear anything an older build left behind)
+  if (!LOCAL) { db.del('session'); db.del('accounts'); }
+  else if (db.get('session') && findAccount(db.get('session'))) {
     session = { email: db.get('session'), key: findAccount(db.get('session')).key, remote: false };
     openLock(); showAccount();
   }

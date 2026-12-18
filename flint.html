@@ -6,9 +6,9 @@
 <title>Flint - Rust Recoil Scripts by Slate</title>
 <meta name="description" content="Flint is a kernel-level recoil script for Rust by Slate. Per-weapon profiles, attachment-aware modifiers, works with the aim cone system. Pairs with Onyx for a clean HWID.">
 <meta name="theme-color" content="#000000">
-<link rel="canonical" href="https://useslate.net/flint.html">
+<link rel="canonical" href="https://useslate.net/flint">
 <meta property="og:type" content="website">
-<meta property="og:url" content="https://useslate.net/flint.html">
+<meta property="og:url" content="https://useslate.net/flint">
 <meta property="og:title" content="Flint - Rust Recoil Scripts by Slate">
 <meta property="og:description" content="Kernel-level recoil control for Rust. Per-weapon profiles, attachment modifiers, aim cone compensation. Pairs with Onyx.">
 <meta property="og:site_name" content="Slate">
@@ -18,8 +18,8 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;700&family=VT323&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/style.css?v=20261218">
-<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Flint","applicationCategory":"GameApplication","operatingSystem":"Windows","description":"Kernel-level recoil scripts for Rust with per-weapon profiles and attachment modifiers.","offers":{"@type":"AggregateOffer","lowPrice":"6.99","highPrice":"69.99","priceCurrency":"USD"},"publisher":{"@type":"Organization","name":"Slate","url":"https://useslate.net"}}</script>
+<link rel="stylesheet" href="assets/style.css?v=20261219">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Flint","applicationCategory":"GameApplication","operatingSystem":"Windows","description":"Kernel-level recoil scripts for Rust with per-weapon profiles and attachment modifiers.","publisher":{"@type":"Organization","name":"Slate","url":"https://useslate.net"}}</script>
 <script>document.documentElement.className='js';try{if(localStorage.getItem('slate:still')==='1')document.documentElement.classList.add('still')}catch(e){}</script>
 </head>
 <body>
@@ -33,7 +33,7 @@
     <span class="tb-right">
       <span class="d">existing user?</span>
       <a href="login.html">sign in</a>
-      <a class="tb-cta" href="checkout.html?product=flint">buy a key</a>
+      <a class="tb-cta" href="#pricing">coming soon</a>
     </span>
   </div>
 </div>
@@ -235,7 +235,7 @@
     <div class="faq" data-rise>
       <details open>
         <summary>How do I get started?</summary>
-        <p>Buy a key, download the installer, paste your key, pick your weapon. That is it. Key arrives by email in under a minute.</p>
+        <p>Flint is in development and not on sale yet. Once it is: buy a key, download the installer, paste your key, pick your weapon. The key arrives by email in under a minute.</p>
       </details>
       <details>
         <summary>Is this a macro or a script?</summary>
@@ -330,75 +330,7 @@
 </footer>
 
 <div class="progress" id="progress" aria-hidden="true"></div>
-<script src="assets/ascii3d.js"></script>
-<script src="assets/app.js?v=20261218"></script>
-<script>
-(function(){
-  var mock=document.querySelector('.flint-mock');
-  if(!mock)return;
-  mock.querySelectorAll('.fm-dd').forEach(function(dd){
-    dd.addEventListener('click',function(e){
-      e.stopPropagation();
-      var key=dd.getAttribute('data-dd');
-      var list=mock.querySelector('.fm-dd-list[data-for="'+key+'"]');
-      var arrow=dd.querySelector('.fm-dd-arrow');
-      var open=list.style.maxHeight&&list.style.maxHeight!=='0px';
-      mock.querySelectorAll('.fm-dd-list').forEach(function(l){l.style.maxHeight='0';});
-      mock.querySelectorAll('.fm-dd-arrow').forEach(function(a){a.style.transform='';});
-      mock.querySelectorAll('.fm-dd').forEach(function(d){d.style.borderColor='';});
-      if(!open){
-        list.style.maxHeight=list.scrollHeight+'px';
-        arrow.style.transform='rotate(180deg)';
-        dd.style.borderColor='#f59e0b';
-        dd.style.borderRadius='6px 6px 0 0';
-      }else{
-        dd.style.borderRadius='';
-      }
-    });
-  });
-  mock.querySelectorAll('.fm-opt').forEach(function(opt){
-    opt.addEventListener('click',function(e){
-      e.stopPropagation();
-      var list=opt.closest('.fm-dd-list');
-      var key=list.getAttribute('data-for');
-      var dd=mock.querySelector('.fm-dd[data-dd="'+key+'"]');
-      var label=dd.querySelector('.fm-dd-label');
-      var arrow=dd.querySelector('.fm-dd-arrow');
-      list.querySelectorAll('.fm-opt').forEach(function(o){
-        o.classList.remove('fm-opt-active');
-        o.style.color='#9898a0';
-      });
-      opt.classList.add('fm-opt-active');
-      opt.style.color='#fff';
-      label.textContent=opt.getAttribute('data-val');
-      if(opt.getAttribute('data-desc')){
-        var desc=mock.querySelector('.fm-dd-desc');
-        if(desc)desc.textContent=opt.getAttribute('data-desc');
-      }
-      list.style.maxHeight='0';
-      arrow.style.transform='';
-      dd.style.borderColor='';
-      dd.style.borderRadius='';
-      var w=mock.querySelector('.fm-dd[data-dd="weapon"] .fm-dd-label');
-      var s=mock.querySelector('.fm-dd[data-dd="scope"] .fm-dd-label');
-      var b=mock.querySelector('.fm-dd[data-dd="barrel"] .fm-dd-label');
-      var foot=mock.querySelector('[style*="ACTIVE"]');
-      if(foot){
-        var sibling=foot.nextElementSibling||foot.parentElement.querySelector('span:last-child');
-        if(sibling&&w)sibling.textContent=w.textContent+' · '+(b?b.textContent.toLowerCase():'muzzle brake')+' · '+(s?s.textContent.toLowerCase():'holo sight');
-      }
-    });
-  });
-  mock.querySelectorAll('.fm-opt').forEach(function(opt){
-    opt.addEventListener('mouseenter',function(){opt.style.background='#1e1e24';});
-    opt.addEventListener('mouseleave',function(){opt.style.background='';});
-  });
-  document.addEventListener('click',function(){
-    mock.querySelectorAll('.fm-dd-list').forEach(function(l){l.style.maxHeight='0';});
-    mock.querySelectorAll('.fm-dd-arrow').forEach(function(a){a.style.transform='';});
-    mock.querySelectorAll('.fm-dd').forEach(function(d){d.style.borderColor='';d.style.borderRadius='';});
-  });
-})();
-</script>
+<script src="assets/ascii3d.js?v=20261219"></script>
+<script src="assets/app.js?v=20261219"></script>
 </body>
 </html>

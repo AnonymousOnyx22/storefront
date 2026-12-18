@@ -6,9 +6,9 @@
 <title>Slate - Privacy Policy</title>
 <meta name="description" content="What Slate collects when you buy a Slate key, why, how long it is kept, and how to have it deleted. Plain words, no legal fog.">
 <meta name="theme-color" content="#000000">
-<link rel="canonical" href="https://useslate.net/privacy.html">
+<link rel="canonical" href="https://useslate.net/privacy">
 <meta property="og:type" content="website">
-<meta property="og:url" content="https://useslate.net/privacy.html">
+<meta property="og:url" content="https://useslate.net/privacy">
 <meta property="og:title" content="Slate - Privacy">
 <meta property="og:description" content="Privacy policy for Slate purchases.">
 <meta property="og:site_name" content="Slate">
@@ -18,7 +18,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/style.css?v=20261218">
+<link rel="stylesheet" href="assets/style.css?v=20261219">
 <script>document.documentElement.className='js';try{if(localStorage.getItem('slate:still')==='1')document.documentElement.classList.add('still')}catch(e){}</script>
 </head>
 <body>
@@ -83,19 +83,21 @@
 ██╔═══╝ ██╔══██╗██║╚██╗ ██╔╝██╔══██║██║       ╚██╔╝
 ██║     ██║  ██║██║ ╚████╔╝ ██║  ██║╚██████╗   ██║
 ╚═╝     ╚═╝  ╚═╝╚═╝  ╚═══╝  ╚═╝  ╚═╝ ╚═════╝   ╚═╝</pre>
-    <p data-rise>Last updated 13 December 2026. This page says what we keep, why we keep it, and how to make us stop. It is short on purpose.</p>
+    <p data-rise>Last updated 18 December 2026. This page says what we keep, why we keep it, and how to make us stop. It is short on purpose.</p>
   </div>
 
   <article class="wrap doc" style="padding-bottom:56px">
     <h2 id="short">The short version</h2>
-    <p>We keep the email address you bought with, the key we issued, and a hash of which PC that key is activated on. That is what a licence needs to work. We do not know your name, we do not store your card details, and Slate products do not report anything back to us after activation.</p>
+    <p>We keep the email address you bought with, the key we issued, and a hash of which PC that key is activated on. That is what a licence needs to work. We do not know your name and we do not store your card details. After activation, Slate apps send us nothing but anonymous crash reports, described below.</p>
 
     <h2 id="what">What we collect</h2>
-    <p><b>At checkout.</b> Your email address, the product and tier you bought, the amount, and the time of purchase. Payment is processed by our payment provider for the method you choose (PayPal, or NOWPayments for crypto). We never receive or store your full card number, bank account, or crypto wallet address. We receive only a confirmation from the payment provider.</p>
-    <p><b>When you activate.</b> Your license key and a one-way hardware fingerprint hash. The hash is derived from your machine's hardware identifiers (MachineGuid, hostname, MAC address), run through SHA-256 and truncated. We store only the hash, not the raw identifiers. This hash is used solely to bind your key to one PC.</p>
+    <p><b>At checkout.</b> Your email address, the product and tier you bought, the amount, and the time of purchase. If you fill them in, your Discord username and a referral code. Payment is processed by our payment provider for the method you choose (PayPal, or NOWPayments for crypto). We never receive or store your full card number, bank account, or crypto wallet address. We receive only a confirmation from the payment provider.</p>
+    <p><b>When you activate.</b> Your license key and a one-way hardware fingerprint hash. The hash is derived from your machine's hardware identifiers (MachineGuid, hostname, MAC address), run through SHA-256 and truncated. We store the hash, not the raw identifiers, plus the PC name Windows reports so the my key page can show which PC the key is on. These are used solely to bind your key to one PC.</p>
+    <p><b>If you open a ticket.</b> Your email address, your key if you add it, and your message.</p>
     <p><b>If you link Discord.</b> Your Discord user ID, only if you verify your key in our Discord server. We do not access your Discord messages, friends list, or any other Discord data.</p>
-    <p><b>When you use the site.</b> Standard web server logs: page requested, time, IP address, browser type. These exist so the site works and stays up. Netlify (our hosting provider) processes these logs.</p>
-    <p><b>What we never collect.</b> Your name, address, phone number, date of birth, browsing history, files, screenshots, keystrokes, game activity, or anything about what you run on your PC. Slate products do not have telemetry and do not phone home after activation.</p>
+    <p><b>When you use the site.</b> Standard web server logs: page requested, time, IP address, browser type. These exist so the site works and stays up. Netlify (our hosting provider) processes these logs. We also count page views per page per day, with no IP address, cookie or fingerprint attached. Your IP address is used for rate limiting, and those counters are deleted within a day.</p>
+    <p><b>Crash reports.</b> When a Slate app crashes or hits an error it can send a report with the product, version, event type, error message, Windows version and CPU type. No email, key, hardware ID or IP address is stored with it. Reports are deleted after 7 days.</p>
+    <p><b>What we never collect.</b> Your name, address, phone number, date of birth, browsing history, files, screenshots, keystrokes, game activity, or anything about what you run on your PC.</p>
 
     <h2 id="why">Why we keep it</h2>
     <p>To deliver your key. To let you sign in and use a reset. To answer support mail. To prevent one key being shared across dozens of PCs. To meet tax and accounting obligations. Nothing else.</p>
@@ -104,11 +106,11 @@
     <p>Key and activation records are kept for as long as your licence is active. Order records are kept for as long as Canadian tax law requires, currently seven years. If you ask us to delete your account, we remove the email and activation data and keep only the minimum order record the law requires, with the email replaced by a reference number.</p>
 
     <h2 id="who">Who else sees it</h2>
-    <p><b>PayPal</b> or <b>NOWPayments</b> to process the payment (which one depends on your chosen payment method). If we add another payment provider, it is listed here before it is used. <b>Resend</b> to deliver your key by email. <b>Netlify</b> to host the site and run the backend. <b>Discord</b> if you link your key in our server. Each one sees only what its job needs.</p>
+    <p><b>PayPal</b> or <b>NOWPayments</b> to process the payment (which one depends on your chosen payment method). If we add another payment provider, it is listed here before it is used. <b>Resend</b> to deliver your key by email. <b>Netlify</b> to host the site and run the backend. <b>Discord</b> if you link your key in our server. <b>Google Fonts</b> serves the site's font, so Google sees your IP address and browser when a page loads. Each one sees only what its job needs.</p>
     <p>We do not sell your data to anyone. We do not share it with advertisers. We do not run third party analytics, tracking pixels, or ad networks on this site.</p>
 
     <h2 id="cookies">Cookies and local storage</h2>
-    <p>No advertising cookies. No tracking cookies. The site stores a few preferences in your browser's local storage: whether you turned animations off, and your install checklist progress. Those never leave your machine. Signing in uses one session cookie so you stay signed in while you use the page. That is the only cookie.</p>
+    <p>The site sets no cookies. It stores a few preferences in your browser's local storage: whether you turned animations off, whether you flipped the colours, and whether you have seen the keyboard hint. Those never leave your machine. Signing in on the my key page keeps you signed in only in that tab, in memory; reloading or closing it signs you out. The reseller portal keeps its sign-in in the tab's session storage until the tab closes.</p>
 
     <h2 id="pipeda">Canadian privacy law</h2>
     <p>Slate operates from Ontario, Canada. We comply with the Personal Information Protection and Electronic Documents Act (PIPEDA). You have the right to access, correct, or delete the personal information we hold about you. You have the right to withdraw consent for us to use your data, subject to legal or contractual restrictions. To exercise any of these rights, contact us at <a href="mailto:support@useslate.net">support@useslate.net</a>.</p>
@@ -166,7 +168,7 @@
 </footer>
 
 <div class="progress" id="progress" aria-hidden="true"></div>
-<script src="assets/ascii3d.js"></script>
-<script src="assets/app.js?v=20261218"></script>
+<script src="assets/ascii3d.js?v=20261219"></script>
+<script src="assets/app.js?v=20261219"></script>
 </body>
 </html>

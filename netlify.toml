@@ -134,9 +134,10 @@
     cache-control = "public, max-age=86400, stale-while-revalidate=3600"
 
 # legacy download path -> gated download function
+# the query string (?key=) is passed through; the splat keeps the file name.
 [[redirects]]
   from = "/dl/*"
-  to = "/.netlify/functions/download"
+  to = "/.netlify/functions/download/:splat"
   status = 302
   force = true
 
@@ -214,6 +215,48 @@
   status = 404
   force = true
 
+[[redirects]]
+  from = "/test/*"
+  to = "/404.html"
+  status = 404
+  force = true
+
+[[redirects]]
+  from = "/.env"
+  to = "/404.html"
+  status = 404
+  force = true
+
+[[redirects]]
+  from = "/.env.example"
+  to = "/404.html"
+  status = 404
+  force = true
+
+[[redirects]]
+  from = "/.env.local"
+  to = "/404.html"
+  status = 404
+  force = true
+
+[[redirects]]
+  from = "/.gitignore"
+  to = "/404.html"
+  status = 404
+  force = true
+
+[[redirects]]
+  from = "/render.yaml"
+  to = "/404.html"
+  status = 404
+  force = true
+
+[[redirects]]
+  from = "/.git/*"
+  to = "/404.html"
+  status = 404
+  force = true
+
 # block direct access to artifacts. the download function validates the key
 # and issues a short-lived redirect; serving the files statically bypasses
 # that gate entirely. a 404 is better than a login wall because it does not
@@ -253,7 +296,49 @@
     cache-control = "no-store"
 
 [[headers]]
+  for = "/admin"
+  [headers.values]
+    x-robots-tag = "noindex, nofollow"
+    cache-control = "no-store"
+
+[[headers]]
+  for = "/reseller"
+  [headers.values]
+    x-robots-tag = "noindex, nofollow"
+    cache-control = "no-store"
+
+# sign-in and post-purchase pages: the pretty paths are rewrites, so list them too.
+[[headers]]
   for = "/login.html"
   [headers.values]
     x-robots-tag = "noindex"
     referrer-policy = "no-referrer"
+
+[[headers]]
+  for = "/login"
+  [headers.values]
+    x-robots-tag = "noindex"
+    referrer-policy = "no-referrer"
+
+[[headers]]
+  for = "/my-key"
+  [headers.values]
+    x-robots-tag = "noindex"
+    referrer-policy = "no-referrer"
+
+[[headers]]
+  for = "/keys"
+  [headers.values]
+    x-robots-tag = "noindex"
+    referrer-policy = "no-referrer"
+
+[[headers]]
+  for = "/welcome.html"
+  [headers.values]
+    x-robots-tag = "noindex"
+
+[[headers]]
+  for = "/welcome"
+  [headers.values]
+    x-robots-tag = "noindex"
+
