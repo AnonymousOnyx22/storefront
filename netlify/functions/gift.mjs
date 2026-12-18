@@ -1,7 +1,7 @@
 // POST /gift { senderEmail, recipientEmail, tier, provider? }
 // gift key flow: buy a key for someone else. the sender pays, the recipient gets the key email.
 import {
-  sellableTier, canonEmail, json, readBody, isEmail, normEmail, limited, putPending, originOf,
+  sellableTier, canonEmail, json, readBody, isEmail, normEmail, limited, putPending, originOf, clientIp,
 } from '../lib/core.mjs';
 import { chooseProvider } from '../lib/payments.mjs';
 
@@ -19,6 +19,7 @@ const handle = async event => {
   const tierDef = sellableTier(tier);
   if (!tierDef) return json(400, { error: 'bad_tier' });
   if (await limited(`gift:${sender}`, 10)) return json(429, { error: 'rate_limited' });
+  if (await limited(`gift:ip:${clientIp(event)}`, 20, 600_000)) return json(429, { error: 'rate_limited' });
 
   const provider = chooseProvider(body.provider);
   if (!provider) return json(503, { error: 'no_payment' });

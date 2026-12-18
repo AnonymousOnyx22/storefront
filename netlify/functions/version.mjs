@@ -5,7 +5,7 @@
 import { json, store, limited } from '../lib/core.mjs';
 
 const PRODUCTS = {
-  onyx:  { version: '1.0.0', notes: '' },
+  onyx:  { version: '1.2.0', notes: '' },
   flint: { version: '1.0.0', notes: '' },
 };
 

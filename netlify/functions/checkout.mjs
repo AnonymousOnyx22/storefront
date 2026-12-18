@@ -6,7 +6,7 @@
 // and checkout starts using it.
 import {
   sellableTier, json, readBody, isEmail, normEmail, getOrder, issueKey,
-  sendKeyEmail, originOf, limited, putPending, rlHeaders,
+  sendKeyEmail, originOf, limited, putPending, rlHeaders, clientIp,
 } from '../lib/core.mjs';
 import { available, chooseProvider, methodList } from '../lib/payments.mjs';
 
@@ -37,6 +37,7 @@ const handle = async event => {
   if (!tierDef) return json(400, { error: 'bad_tier' });
   if (!isEmail(email)) return json(400, { error: 'invalid_email' });
   if (await limited(`checkout:${email}`)) return json(429, { error: 'rate_limited' }, rlHeaders(12, 0, 60));
+  if (await limited(`checkout:ip:${clientIp(event)}`, 20, 600_000)) return json(429, { error: 'rate_limited' }, rlHeaders(20, 0, 600));
 
   const provider = chooseProvider(body.provider);
 

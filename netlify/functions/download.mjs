@@ -98,23 +98,23 @@ const handle = async event => {
   const blobKey = BLOB_KEYS[product] || BLOB_KEYS.onyx;
   const filename = FILENAMES[product] || FILENAMES.onyx;
 
-  // same-origin or no URL: serve from blob storage
+  // same-origin or no URL: stream from blob storage. a buffered function
+  // response tops out near 6 MB once base64 encoded, and the zip is bigger,
+  // so the blob is piped straight through as a stream instead.
   try {
-    const blob = await store().get(blobKey, { type: 'arrayBuffer' });
-    if (!blob) return page(503, 'download not ready', 'no artifact has been uploaded yet. open a ticket and we will send it directly.');
-    const buf = Buffer.from(blob);
-    return {
-      statusCode: 200,
-      headers: {
-        'content-type': 'application/zip',
-        'content-disposition': `attachment; filename="${filename}"`,
-        'content-length': String(buf.length),
-        'cache-control': 'no-store',
-        'x-robots-tag': 'noindex',
-      },
-      body: buf.toString('base64'),
-      isBase64Encoded: true,
+    const stream = await store().get(blobKey, { type: 'stream' });
+    if (!stream) return page(503, 'download not ready', 'no artifact has been uploaded yet. open a ticket and we will send it directly.');
+    const headers = {
+      'content-type': 'application/zip',
+      'content-disposition': `attachment; filename="${filename}"`,
+      'cache-control': 'no-store',
+      'x-robots-tag': 'noindex',
     };
+    if (event.httpMethod === 'HEAD') {
+      if (stream.cancel) stream.cancel().catch(() => {});
+      return new Response(null, { status: 200, headers });
+    }
+    return new Response(stream, { status: 200, headers });
   } catch (e) {
     console.error('download: blob read failed', e && e.message);
     return page(503, 'download not ready', 'the artifact store is not reachable right now. try again in a few minutes, or open a ticket.');

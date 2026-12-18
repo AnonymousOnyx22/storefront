@@ -49,10 +49,17 @@ function renderHistory(purchases) {
   el.innerHTML = `<table><thead><tr><th>date</th><th>tier</th><th>qty</th><th>total</th><th>discount</th></tr></thead><tbody>${rows}</tbody></table>`;
 }
 
+// quote every cell and neutralize spreadsheet formulas (=, +, -, @ at the start).
+function csvCell(v) {
+  let s = String(v == null ? '' : v);
+  if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
+  return '"' + s.replace(/"/g, '""') + '"';
+}
+
 function exportKeys() {
   if (!DATA || !DATA.keys || !DATA.keys.length) return;
   const csv = 'key,tier,email,date\n' + DATA.keys.map(k =>
-    `${k.key},${k.tier},${k.email || ''},${new Date(k.issued).toISOString().slice(0,10)}`
+    [k.key, k.tier, k.email || '', new Date(k.issued).toISOString().slice(0,10)].map(csvCell).join(',')
   ).join('\n');
   const blob = new Blob([csv], { type: 'text/csv' });
   const a = document.createElement('a');

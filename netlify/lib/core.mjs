@@ -810,6 +810,13 @@ export async function sendEmail(to, subject, text, html) {
 
    fails open: if the store is unreachable, let the request through rather
    than lock out a paying buyer over blob-store trouble. */
+/* the caller's address as netlify reports it. used to key per-ip rate limits. */
+export function clientIp(event) {
+  const h = (event && event.headers) || {};
+  const ip = h['x-nf-client-connection-ip'] || String(h['x-forwarded-for'] || '').split(',')[0].trim();
+  return /^[0-9a-f:.]{3,45}$/i.test(ip) ? ip : 'unknown';
+}
+
 export async function limited(key, max = 12, windowMs = 60_000) {
   const id = `rl:${key}`;
   const now = Date.now();

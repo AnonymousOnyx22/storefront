@@ -1,7 +1,7 @@
 // POST /account { email, key, action: "bind" | "reset", machine? }
 // binding happens in the CLI in production; this endpoint is what the keys page
 // calls for the simulate-activation and reset-hwid buttons.
-import { json, readBody, isEmail, normEmail, normKey, isKey, getOrder, getOrderByKey, saveOrder, publicAccount, isRevoked, touch, limited, safeEq, normHwid, normMachineName } from '../lib/core.mjs';
+import { json, readBody, isEmail, normEmail, normKey, isKey, getOrder, getOrderByKey, saveOrder, publicAccount, isRevoked, touch, limited, safeEq, normHwid, normMachineName, clientIp } from '../lib/core.mjs';
 
 const handle = async event => {
   if (event.httpMethod !== 'POST') return json(405, { error: 'method_not_allowed' });
@@ -14,6 +14,7 @@ const handle = async event => {
   if (!isEmail(email)) return json(400, { error: 'invalid_email' });
   if (!isKey(key)) return json(400, { error: 'invalid_key' });
   if (await limited(`account:${email}`, 20)) return json(429, { error: 'rate_limited' });
+  if (await limited(`account:ip:${clientIp(event)}`, 60, 600_000)) return json(429, { error: 'rate_limited' });
 
   let acct = await getOrder(email);
   if (!acct || !safeEq(acct.key, key)) {

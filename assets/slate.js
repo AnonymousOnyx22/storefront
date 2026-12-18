@@ -203,7 +203,6 @@ function say(box, html) { box.insertAdjacentHTML('beforeend', `<div>${html}</div
           ltc: ['LTC', '<svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="10" fill="#345d9d"/><path d="M10.5 6h2l-1.8 6.5h2.5l-.5 1.8H9.5l.5-1.8h1.3L13 6h-1L10.5 6zM9 14.5l1.5-5" stroke="#fff" stroke-width="1" fill="none" stroke-linecap="round"/></svg>'],
           xmr: ['XMR', '<svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="10" fill="#ff6600"/><path d="M6 16V9l6 5 6-5v7" stroke="#fff" stroke-width="1.5" fill="none" stroke-linejoin="round"/><path d="M4 16h4v-1H4zm12 0h4v-1h-4z" fill="#fff"/></svg>'],
           trx: ['TRX', '<svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="10" fill="#ef0027"/><path d="M8 7h8l-2 10-4-3z" fill="#fff" opacity=".9"/></svg>'],
-          interac: ['Interac', '<svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="10" fill="#ffcf4a"/><circle cx="12" cy="12" r="3" fill="#1a1a1a"/><path d="M12 5v4m0 6v4M5 12h4m6 0h4" stroke="#1a1a1a" stroke-width="1.5" stroke-linecap="round"/></svg>'],
         };
         const icons = j.methods.map(m => { const p = PAY_ICON[m]; return p ? `<span class="pay-icon" data-pay="${esc(m)}">${p[1]}${p[0]}</span>` : `<span class="pay-icon" data-pay="${esc(m)}">${esc(m)}</span>`; }).join('');
         methods.innerHTML = `<div class="co-pay-track">${icons}${icons}</div>`;
