@@ -7,8 +7,8 @@ import {
   VIEW_CHANNEL, SEND_MESSAGES, READ_HISTORY,
 } from '../lib/discord.mjs';
 import {
-  TIERS, getOrderByKey, isKey, normKey, json, serve, expiresAt,
-  normEmail, isEmail, siteUrl, saveOrder, touch,
+  TIERS, sellableTier, getOrderByKey, isKey, normKey, json, serve, expiresAt,
+  normEmail, isEmail, siteUrl, saveOrder, touch, store, limited, notify,
 } from '../lib/core.mjs';
 
 const PUBLIC_KEY = () => process.env.DISCORD_APP_PUBLIC_KEY || '';
@@ -49,8 +49,24 @@ async function followup(token, data) {
   return api('POST', `/webhooks/${appId}/${token}`, data);
 }
 
-const ticketTimes = new Map();
-const TICKET_COOLDOWN = 60_000;
+/* per-user ticket state lives in blobs: an in-memory map reset on every cold
+   start and was not shared between instances, so the cooldown did nothing. */
+const userTicketId = id => `dticket:user:${id}`;
+async function ticketGate(user) {
+  if (await limited(`dticket:${user.id}`, 1, 60_000)) return 'Wait a minute before opening another ticket.';
+  try {
+    const open = await store().get(userTicketId(user.id), { type: 'json' });
+    if (open && open.channelId) return `You already have an open ticket: <#${open.channelId}>`;
+  } catch (e) { /* store trouble: let them open one */ }
+  return null;
+}
+async function rememberTicket(user, channelId) {
+  try { await store().setJSON(userTicketId(user.id), { channelId, at: Date.now() }); } catch (e) {}
+}
+function ticketFailed(label) {
+  notify('DISCORD TICKET FAILED', [`could not create a ${label} ticket channel. the open tickets category may be full (discord allows 50 channels per category) or the bot lost Manage Channels.`], 'error').catch(() => {});
+  return ephemeral('Could not open a ticket right now. Try again in a few minutes, or message staff directly.');
+}
 
 async function createTicketChannel(prefix, label, user) {
   const openCat = OPEN_CAT();
@@ -81,14 +97,13 @@ async function handlePurchaseButton(interaction) {
   const user = interaction.member?.user || interaction.user;
   if (!user) return ephemeral('Could not identify you.');
 
-  const last = ticketTimes.get(user.id) || 0;
-  if (Date.now() - last < TICKET_COOLDOWN) {
-    return ephemeral('Wait a minute before opening another ticket.');
-  }
-  ticketTimes.set(user.id, Date.now());
+  const gate = await ticketGate(user);
+  if (gate) return ephemeral(gate);
+  if (!OPEN_CAT()) return ephemeral('Ticket system is not configured. Contact staff directly.');
 
   const ch = await createTicketChannel('purchase', 'Purchase', user);
-  if (!ch) return ephemeral('Ticket system is not configured. Contact staff directly.');
+  if (!ch) return ticketFailed('purchase');
+  await rememberTicket(user, ch.id);
 
   const tierOptions = Object.entries(TIERS)
     .filter(([, t]) => !t.retired)
@@ -102,7 +117,7 @@ async function handlePurchaseButton(interaction) {
     content: `<@${user.id}>`,
     embeds: [{
       title: 'Purchase',
-      description: 'Select a tier below to get started. You will pay via PayPal and receive your key by email.',
+      description: 'Select a tier below to get started. You pay on the checkout page and your key arrives by email.',
       color: 0xffffff,
       timestamp: new Date().toISOString(),
     }],
@@ -133,9 +148,9 @@ async function handlePurchaseButton(interaction) {
 
 async function handleTierSelect(interaction) {
   const tier = interaction.data?.values?.[0];
-  if (!tier || !TIERS[tier] || TIERS[tier].retired) return ephemeral('Invalid tier.');
+  const t = sellableTier(tier);
+  if (!t) return ephemeral('Invalid tier.');
 
-  const t = TIERS[tier];
   return respond(MODAL, {
     title: `Purchase: ${t.label} - $${t.price}`,
     custom_id: `purchase:email:${tier}`,
@@ -166,11 +181,12 @@ async function handlePurchaseEmail(interaction, tier) {
 
   if (!isEmail(email)) return ephemeral('Invalid email address. Try again.');
 
-  const t = TIERS[tier];
-  if (!t || t.retired) return ephemeral('Invalid tier.');
+  const t = sellableTier(tier);
+  if (!t) return ephemeral('Invalid tier.');
 
   const site = siteUrl();
-  const checkoutUrl = `${site}/checkout.html?tier=${tier}`;
+  // the email rides along so the buyer does not have to type it twice
+  const checkoutUrl = `${site}/checkout.html?tier=${encodeURIComponent(tier)}&email=${encodeURIComponent(email)}`;
 
   const channelId = interaction.channel_id || interaction.channel?.id;
   if (channelId) {
@@ -207,20 +223,19 @@ async function handlePurchaseEmail(interaction, tier) {
 async function handleTicketButton(customId, interaction) {
   if (customId === 'ticket:purchase') return handlePurchaseButton(interaction);
 
-  const cat = TICKET_CATEGORIES[customId];
+  const cat = Object.hasOwn(TICKET_CATEGORIES, customId) ? TICKET_CATEGORIES[customId] : null;
   if (!cat) return ephemeral('Unknown ticket type.');
 
   const user = interaction.member?.user || interaction.user;
   if (!user) return ephemeral('Could not identify you.');
 
-  const last = ticketTimes.get(user.id) || 0;
-  if (Date.now() - last < TICKET_COOLDOWN) {
-    return ephemeral('Wait a minute before opening another ticket.');
-  }
-  ticketTimes.set(user.id, Date.now());
+  const gate = await ticketGate(user);
+  if (gate) return ephemeral(gate);
+  if (!OPEN_CAT()) return ephemeral('Ticket system is not configured. Contact staff directly.');
 
   const ch = await createTicketChannel(cat.prefix, cat.label, user);
-  if (!ch) return ephemeral('Ticket system is not configured. Contact staff directly.');
+  if (!ch) return ticketFailed(cat.label);
+  await rememberTicket(user, ch.id);
 
   await sendMessage(ch.id, {
     content: `<@${user.id}>`,
@@ -259,27 +274,43 @@ async function handleTicketClose(interaction) {
   const closedCat = CLOSED_CAT();
   if (!closedCat) return ephemeral('Closed tickets category is not configured.');
 
-  await moveChannel(channelId, closedCat);
+  /* discord gives an interaction 3 seconds, so the reads run together, then
+     the writes run together, and the closing note is the interaction reply. */
+  const [ch, msgs] = await Promise.all([
+    api('GET', `/channels/${channelId}`),
+    api('GET', `/channels/${channelId}/messages?limit=100`),
+  ]);
+  const overwrites = (ch && ch.permission_overwrites) || [];
+  const members = overwrites.filter(ow => ow.type === 1).map(ow => ow.id);
+  const locked = overwrites.map(ow => (ow.type === 1
+    ? { id: ow.id, type: 1, allow: '0', deny: String(VIEW_CHANNEL) }
+    : ow));
 
-  const ch = await api('GET', `/channels/${channelId}`);
-  if (ch && ch.permission_overwrites) {
-    for (const ow of ch.permission_overwrites) {
-      if (ow.type === 1) {
-        await editChannelPerms(channelId, ow.id, 0, Number(VIEW_CHANNEL), 1);
-      }
-    }
-  }
+  // transcript: kept for 180 days as evidence for disputes and refunds
+  const transcript = (Array.isArray(msgs) ? msgs : []).slice().reverse().map(m => ({
+    at: m.timestamp, author: m.author?.username || '?', authorId: m.author?.id || null,
+    content: String(m.content || '').slice(0, 2000),
+    embeds: (m.embeds || []).map(e => [e.title, e.description].filter(Boolean).join(': ')).slice(0, 3),
+  }));
+  const s = store();
+  await Promise.all([
+    api('PATCH', `/channels/${channelId}`, { parent_id: closedCat, permission_overwrites: locked }),
+    s.setJSON(`transcript:${channelId}`, {
+      channelId, name: ch?.name || null, closedBy: user.id, closedAt: Date.now(), members, messages: transcript,
+    }).catch(() => {}),
+    s.setJSON(`dticket:closed:${channelId}`, { channelId, closedAt: Date.now() }).catch(() => {}),
+    ...members.map(id => s.delete(userTicketId(id)).catch(() => {})),
+  ]);
 
-  await sendMessage(channelId, {
+  return respond(CHANNEL_MSG, {
     embeds: [{
       title: 'Ticket Closed',
-      description: `Closed by <@${user.id}>.`,
+      description: `Closed by <@${user.id}>. A transcript was saved. This channel is deleted after 7 days.`,
       color: 0x8c8c8c,
       timestamp: new Date().toISOString(),
     }],
+    allowed_mentions: { parse: [] },
   });
-
-  return ephemeral('Ticket closed.');
 }
 
 async function handleVerifyStart() {
@@ -315,6 +346,7 @@ async function handleVerifySubmit(interaction) {
   const key = normKey(rawKey);
 
   if (!isKey(key)) return ephemeral('Invalid key format. Keys look like SLT-XXXX-XXXX-XXXX-XXXX.');
+  if (await limited(`dverify:${user.id}`, 5, 600_000)) return ephemeral('Too many tries. Wait 10 minutes and try again.');
 
   const order = await getOrderByKey(key);
   if (!order) return ephemeral('Key not found. Check the key and try again.');
@@ -332,7 +364,11 @@ async function handleVerifySubmit(interaction) {
     await saveOrder(order);
   }
 
-  await assignRole(user.id, roleId);
+  const ok = await assignRole(user.id, roleId);
+  if (!ok) {
+    notify('DISCORD ROLE FAILED', ['could not give Verified Buyer. check the bot role sits above Verified Buyer and DISCORD_VERIFIED_ROLE_ID is right.'], 'error').catch(() => {});
+    return ephemeral('Your key is valid, but the role could not be added right now. Staff have been told.');
+  }
 
   return ephemeral('Key verified. You now have the Verified Buyer role.');
 }
@@ -358,7 +394,7 @@ async function handle(event) {
   const customId = body.data?.custom_id || '';
 
   if (body.type === COMPONENT) {
-    if (customId in TICKET_CATEGORIES) return handleTicketButton(customId, body);
+    if (Object.hasOwn(TICKET_CATEGORIES, customId)) return handleTicketButton(customId, body);
     if (customId === 'ticket:close') return handleTicketClose(body);
     if (customId === 'verify:start') return handleVerifyStart();
     if (customId === 'purchase:tier') return handleTierSelect(body);

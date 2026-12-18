@@ -31,12 +31,27 @@ export async function api(method, path, body, _retries = 0) {
 
 export const guildId = () => GUILD();
 
+/* like api() but answers true/false, for calls whose success matters to
+   what we tell the user (a 204 and an error both come back null from api()). */
+export async function apiOk(method, path, body) {
+  const opts = { method, headers: { authorization: `Bot ${TOKEN()}`, 'content-type': 'application/json' } };
+  if (body !== undefined && body !== null) opts.body = JSON.stringify(body);
+  try {
+    const r = await fetch(`https://discord.com/api/v10${path}`, opts);
+    if (!r.ok) console.error(`discord ${method} ${path} ${r.status}: ${(await r.text()).slice(0, 200)}`);
+    return r.ok;
+  } catch (e) {
+    console.error(`discord ${method} ${path}:`, e && e.message);
+    return false;
+  }
+}
+
 export async function assignRole(userId, roleId) {
-  return api('PUT', `/guilds/${GUILD()}/members/${userId}/roles/${roleId}`, {});
+  return apiOk('PUT', `/guilds/${GUILD()}/members/${userId}/roles/${roleId}`, {});
 }
 
 export async function removeRole(userId, roleId) {
-  return api('DELETE', `/guilds/${GUILD()}/members/${userId}/roles/${roleId}`);
+  return apiOk('DELETE', `/guilds/${GUILD()}/members/${userId}/roles/${roleId}`);
 }
 
 export async function getMember(userId) {
@@ -64,7 +79,7 @@ export async function moveChannel(channelId, parentId) {
 }
 
 export async function sendMessage(channelId, data) {
-  return api('POST', `/channels/${channelId}/messages`, data);
+  return api('POST', `/channels/${channelId}/messages`, { allowed_mentions: { parse: ['users'] }, ...data });
 }
 
 export async function deleteChannel(channelId) {
