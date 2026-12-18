@@ -21,3 +21,6 @@ AGENTS.md
 
 # Impeccable build cache
 .impeccable/
+
+# Build artifacts (upload with scripts/upload-artifact.mjs, never commit)
+artifacts/
