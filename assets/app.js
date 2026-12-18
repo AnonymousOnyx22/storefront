@@ -1442,7 +1442,6 @@ per key     $${(PRICE[plan] * disc).toFixed(2)}`;
     });
   });
 })();
-})();
 
 /* ============ FLINT: interactive mockup dropdowns ============ */
 (function flintMock() {
@@ -1772,4 +1771,5 @@ per key     $${(PRICE[plan] * disc).toFixed(2)}`;
       btn.disabled = false;
     });
   });
+})();
 })();
