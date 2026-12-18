@@ -262,3 +262,40 @@ test('weekly summary counts the week of sales', async () => {
   assert.ok(out.sum.gross > 0);
   assert.ok(out.lines.length >= 4);
 });
+
+test('opening a ticket answers discord at once and finishes in a follow-up', async () => {
+  const { generateKeyPairSync, sign } = await import('node:crypto');
+  const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+  const raw = publicKey.export({ format: 'der', type: 'spki' }).subarray(-32);
+  Object.assign(process.env, {
+    DISCORD_APP_PUBLIC_KEY: raw.toString('hex'), DISCORD_APP_ID: '111', DISCORD_BOT_TOKEN: 'bot',
+    DISCORD_OPEN_TICKETS_CATEGORY: '222', DISCORD_GUILD_ID: '333',
+  });
+  const posted = [];
+  const real = globalThis.fetch;
+  globalThis.fetch = (url, opts = {}) => {
+    if (!String(url).startsWith('https://discord.com')) return real(url, opts);
+    posted.push([opts.method || 'GET', String(url)]);
+    const body = String(url).includes('/guilds/') && opts.method === 'POST' ? { id: '444' } : { id: '555' };
+    return Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } }));
+  };
+  try {
+    const interaction = JSON.stringify({ type: 3, token: 'tok', data: { custom_id: 'ticket:hardware' }, member: { user: { id: '999', username: 'buyer' } } });
+    const ts = String(Math.floor(Date.now() / 1000));
+    const sig = sign(null, Buffer.from(ts + interaction), privateKey).toString('hex');
+    const handler = (await import('../netlify/functions/discord-interactions.mjs')).default;
+    const later = [];
+    const res = await handler(new Request('https://useslate.net/.netlify/functions/discord-interactions', {
+      method: 'POST', body: interaction,
+      headers: { 'content-type': 'application/json', 'x-signature-ed25519': sig, 'x-signature-timestamp': ts },
+    }), { waitUntil: p => later.push(p) });
+    const data = await res.json();
+    assert.equal(data.type, 5);
+    assert.equal(later.length, 1);
+    await Promise.all(later);
+    assert.ok(posted.some(([m, u]) => m === 'POST' && u.includes('/webhooks/111/tok')));
+  } finally {
+    globalThis.fetch = real;
+    for (const k of ['DISCORD_APP_PUBLIC_KEY', 'DISCORD_APP_ID', 'DISCORD_BOT_TOKEN', 'DISCORD_OPEN_TICKETS_CATEGORY', 'DISCORD_GUILD_ID']) delete process.env[k];
+  }
+});

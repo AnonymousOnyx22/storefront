@@ -49,6 +49,28 @@ async function followup(token, data) {
   return api('POST', `/webhooks/${appId}/${token}`, data);
 }
 
+/* slow work (making or closing a ticket channel) can pass discord's 3 second
+   limit on a cold start, which shows "This interaction failed" and makes
+   buyers click again. when the platform lets work continue after the reply,
+   answer "thinking" at once and send the real answer as a follow-up. */
+function makeDefer(context, token) {
+  return (work, hidden) => {
+    if (!context || typeof context.waitUntil !== 'function' || !token || !process.env.DISCORD_APP_ID) return work();
+    context.waitUntil((async () => {
+      let res;
+      try { res = await work(); } catch (e) {
+        console.error('discord: deferred work failed', e && e.message);
+        res = respond(CHANNEL_MSG, { content: 'Something went wrong. Try again, or message staff directly.' });
+      }
+      let data = {};
+      try { data = JSON.parse(res.body).data || {}; } catch {}
+      if (hidden) data.flags = 64;
+      await followup(token, data);
+    })());
+    return respond(DEFERRED_MSG, hidden ? { flags: 64 } : {});
+  };
+}
+
 /* per-user ticket state lives in blobs: an in-memory map reset on every cold
    start and was not shared between instances, so the cooldown did nothing. */
 const userTicketId = id => `dticket:user:${id}`;
@@ -220,7 +242,7 @@ async function handlePurchaseEmail(interaction, tier) {
   return ephemeral(`Checkout link posted in the ticket. Pay there and your key emails automatically.`);
 }
 
-async function handleTicketButton(customId, interaction) {
+async function handleTicketButton(customId, interaction, defer = work => work()) {
   if (customId === 'ticket:purchase') return handlePurchaseButton(interaction);
 
   const cat = Object.hasOwn(TICKET_CATEGORIES, customId) ? TICKET_CATEGORIES[customId] : null;
@@ -233,6 +255,7 @@ async function handleTicketButton(customId, interaction) {
   if (gate) return ephemeral(gate);
   if (!OPEN_CAT()) return ephemeral('Ticket system is not configured. Contact staff directly.');
 
+  return defer(async () => {
   const ch = await createTicketChannel(cat.prefix, cat.label, user);
   if (!ch) return ticketFailed(cat.label);
   await rememberTicket(user, ch.id);
@@ -257,9 +280,10 @@ async function handleTicketButton(customId, interaction) {
   });
 
   return ephemeral(`Ticket created: <#${ch.id}>`);
+  }, true);
 }
 
-async function handleTicketClose(interaction) {
+async function handleTicketClose(interaction, defer = work => work()) {
   const channelId = interaction.channel_id || interaction.channel?.id;
   if (!channelId) return ephemeral('Could not identify channel.');
 
@@ -274,6 +298,7 @@ async function handleTicketClose(interaction) {
   const closedCat = CLOSED_CAT();
   if (!closedCat) return ephemeral('Closed tickets category is not configured.');
 
+  return defer(async () => {
   /* discord gives an interaction 3 seconds, so the reads run together, then
      the writes run together, and the closing note is the interaction reply. */
   const [ch, msgs] = await Promise.all([
@@ -311,6 +336,7 @@ async function handleTicketClose(interaction) {
     }],
     allowed_mentions: { parse: [] },
   });
+  }, false);
 }
 
 async function handleVerifyStart() {
@@ -373,7 +399,7 @@ async function handleVerifySubmit(interaction) {
   return ephemeral('Key verified. You now have the Verified Buyer role.');
 }
 
-async function handle(event) {
+async function handle(event, context) {
   if (event.httpMethod !== 'POST') {
     return json(405, { error: 'method not allowed' });
   }
@@ -392,10 +418,11 @@ async function handle(event) {
   if (body.type === PING) return respond(PONG);
 
   const customId = body.data?.custom_id || '';
+  const defer = makeDefer(context, body.token);
 
   if (body.type === COMPONENT) {
-    if (Object.hasOwn(TICKET_CATEGORIES, customId)) return handleTicketButton(customId, body);
-    if (customId === 'ticket:close') return handleTicketClose(body);
+    if (Object.hasOwn(TICKET_CATEGORIES, customId)) return handleTicketButton(customId, body, defer);
+    if (customId === 'ticket:close') return handleTicketClose(body, defer);
     if (customId === 'verify:start') return handleVerifyStart();
     if (customId === 'purchase:tier') return handleTierSelect(body);
     return ephemeral('Unknown action.');

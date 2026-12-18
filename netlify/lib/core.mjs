@@ -84,7 +84,7 @@ const tooLarge = () => new Response(JSON.stringify({ error: 'too_large' }), {
   headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
 });
 
-export const serve = handler => async request => {
+export const serve = handler => async (request, context) => {
   const url = new URL(request.url);
   const method = request.method.toUpperCase();
   const declared = Number(request.headers.get('content-length') || 0);
@@ -104,7 +104,7 @@ export const serve = handler => async request => {
   };
   let result;
   try {
-    result = await handler(event);
+    result = await handler(event, context);
   } catch (e) {
     console.error('serve: unhandled', e);
     return new Response(JSON.stringify({ error: 'internal' }), {
