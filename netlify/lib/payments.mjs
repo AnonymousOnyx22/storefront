@@ -11,6 +11,8 @@
 // code change. no sdk, no npm install, plain fetch.
 import { createHmac, createHash, timingSafeEqual, randomBytes } from 'node:crypto';
 import { TIERS, tierOf } from './core.mjs';
+// every outside call gets a 15 second limit, so a hung provider cannot stall a function.
+const fetch = (url, opts = {}) => globalThis.fetch(url, { signal: AbortSignal.timeout(15000), ...opts });
 
 /* the amount sent to a processor: the server-computed price when one was
    passed (crypto discount, upgrade difference), otherwise the tier price.
@@ -261,13 +263,33 @@ const paypal = {
     const result = await r.json();
     return result.verification_status === 'SUCCESS';
   },
+  // the request id makes a repeated capture return the first result instead
+  // of failing. an order that was already captured (a retry after a crash)
+  // is read back so the webhook can still finish the sale.
   async capture(paypalOrderId) {
     const token = await paypalAuth();
-    const r = await fetch(`${paypalBase()}/v2/checkout/orders/${paypalOrderId}/capture`, {
+    const id = encodeURIComponent(paypalOrderId);
+    const r = await fetch(`${paypalBase()}/v2/checkout/orders/${id}/capture`, {
       method: 'POST',
-      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      headers: {
+        authorization: `Bearer ${token}`,
+        'content-type': 'application/json',
+        'paypal-request-id': `slate-capture-${paypalOrderId}`,
+      },
+      signal: AbortSignal.timeout(15000),
     });
-    return r.json();
+    const data = await r.json().catch(() => ({}));
+    if (r.ok) return data;
+    const already = (data.details || []).some(d => d.issue === 'ORDER_ALREADY_CAPTURED');
+    if (already) {
+      const g = await fetch(`${paypalBase()}/v2/checkout/orders/${id}`, {
+        headers: { authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(15000),
+      });
+      const order = await g.json().catch(() => ({}));
+      if (g.ok) return order;
+    }
+    return { status: data.name || `http_${r.status}` };
   },
 };
 

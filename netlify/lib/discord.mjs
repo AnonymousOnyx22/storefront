@@ -1,6 +1,8 @@
 // discord REST helpers for the storefront. no gateway, no sdk, plain fetch.
 // used by the interactions endpoint and the payment webhook for role assignment.
 import { verify as cryptoVerify } from 'node:crypto';
+// every outside call gets a 15 second limit, so a hung provider cannot stall a function.
+const fetch = (url, opts = {}) => globalThis.fetch(url, { signal: AbortSignal.timeout(15000), ...opts });
 
 const TOKEN = () => process.env.DISCORD_BOT_TOKEN || '';
 const GUILD = () => process.env.DISCORD_GUILD_ID || '';

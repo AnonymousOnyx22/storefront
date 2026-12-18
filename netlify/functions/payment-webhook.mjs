@@ -4,7 +4,7 @@
 // or inferred from the body. each signature is checked with that provider's
 // own scheme before anything is issued.
 import {
-  TIERS, maskKey, json, getOrder, getOrderByKey, issueKey, sendKeyEmail, takePending, normEmail, notify, siteUrl,
+  TIERS, maskKey, json, getOrder, getOrderByKey, issueKey, sendKeyEmail, peekPending, dropPending, claimPayment, normEmail, notify, siteUrl,
   alreadyFulfilled, markFulfilled, saveOrder, touch, giftEmail, upgradeEmail, sendEmail,
   store, limited, mdSafe,
 } from '../lib/core.mjs';
@@ -105,6 +105,17 @@ const handle = async event => {
   // always answer 200 to a verified callback the processor may retry, even if we ignore it
   if (!paid(provider.id, body)) return json(200, { ok: true, ignored: 'not_paid' });
 
+  // a reference already fulfilled is a retry or a replay: answer 200 before
+  // capturing or issuing anything. a delivery that loses the claim to a
+  // parallel one gets 503 so the processor tries again after it finishes.
+  const ref = refOf(provider.id, body);
+  if (ref && await alreadyFulfilled(provider.id, ref)) {
+    return json(200, { ok: true, ignored: 'duplicate', ref });
+  }
+  if (ref && !(await claimPayment(provider.id, ref))) {
+    return json(503, { error: 'busy', ref });
+  }
+
   // paypal: capture the approved order before issuing the key
   let captureEvidence = null;
   if (provider.id === 'paypal' && body.resource?.id) {
@@ -134,15 +145,7 @@ const handle = async event => {
     }
   }
 
-  const ref = refOf(provider.id, body);
-  const pending = ref ? await takePending(provider.id, ref) : null;
-
-  // duplicate delivery: the pending record is one-shot. a null read on a
-  // reference we have already fulfilled is a retry or a replay, not a first
-  // sale, so answer 200 without re-issuing the key or re-clocking the licence.
-  if (ref && !pending && await alreadyFulfilled(provider.id, ref)) {
-    return json(200, { ok: true, ignored: 'duplicate', ref });
-  }
+  const pending = ref ? await peekPending(provider.id, ref) : null;
 
   const email = normEmail(pending?.email);
   const tier = pending?.tier;
@@ -164,8 +167,14 @@ const handle = async event => {
       issuedAccounts.push(acct);
     }
   } else {
-    const existing = await getOrder(email);
-    const acct = await issueKey(email, tier, existing);
+    // an upgrade changes the exact key it was bought for.
+    let existing = null;
+    if (pending?.upgrade && pending?.key) {
+      const byKey = await getOrderByKey(pending.key);
+      if (byKey && normEmail(byKey.email) === email) existing = byKey;
+    }
+    if (!existing) existing = await getOrder(email);
+    const acct = await issueKey(email, tier, existing, { upgrade: Boolean(pending?.upgrade) });
     issuedAccounts.push(acct);
   }
 
@@ -184,6 +193,7 @@ const handle = async event => {
 
   // stamp before the side effects so a retry after a lost response is a no-op.
   await markFulfilled(provider.id, ref);
+  await dropPending(provider.id, ref);
   try {
     await store().setJSON(`paidref:${provider.id}:${ref}`, { keys: issuedAccounts.map(a => a.key), email });
   } catch (e) { console.error('slate: payment index failed', e && e.message); }

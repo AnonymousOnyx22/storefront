@@ -42,6 +42,11 @@ const saveAccount = a => { const all = accounts(); all[a.email] = a; db.set('acc
 const findAccount = email => accounts()[email.toLowerCase()] || null;
 
 /* ---------- api ---------- */
+/* the browser-only demo runs only on a local preview. on the real site a
+   failed call is shown as an error, never as a fake key. */
+const LOCAL = location.protocol === 'file:' || /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
+const offline = () => (LOCAL ? { offline: true } : { ok: false, error: 'unreachable' });
+
 async function post(name, body) {
   let r;
   try {
@@ -49,15 +54,16 @@ async function post(name, body) {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(body),
+      signal: AbortSignal.timeout ? AbortSignal.timeout(20000) : undefined,
     });
   } catch (e) {
-    return { offline: true };
+    return offline();
   }
   // 404/405/501 means the function is not deployed. Anything else is a real answer.
-  if (r.status === 404 || r.status === 405 || r.status === 501) return { offline: true };
+  if (r.status === 404 || r.status === 405 || r.status === 501) return offline();
   let data = null;
-  try { data = await r.json(); } catch (e) { return { offline: true }; }
-  if (!data || typeof data !== 'object') return { offline: true };
+  try { data = await r.json(); } catch (e) { return offline(); }
+  if (!data || typeof data !== 'object') return offline();
   if (!r.ok) return { ok: false, error: data.error || `http ${r.status}` };
   return data;
 }
@@ -80,7 +86,9 @@ const humanError = e => ({
   invalid_email: 'that email looks incomplete. the key goes there, so check it.',
   invalid_key: 'keys look like SLT-XXXX-XXXX-XXXX-XXXX.',
   no_order: 'no key matches that email. check the order email or use resend key.',
-  no_payment: 'payment is not configured on this deploy. set a processor key or SLATE_DEMO=1.',
+  no_payment: 'checkout is down for a moment. nothing was charged. try again in a few minutes or open a ticket.',
+  payment_failed: 'the payment provider did not answer. nothing was charged. try again in a minute.',
+  unreachable: 'could not reach the server. nothing was charged. check your connection and try again.',
   subject_too_short: 'give the ticket a subject.',
   body_too_short: 'a few more words about what happened.',
   email_failed: 'the key was created but the email failed to send. use resend key, or contact support.',
@@ -258,7 +266,7 @@ function say(box, html) { box.insertAdjacentHTML('beforeend', `<div>${html}</div
       submit.disabled = false;
       if (!res.ok) { say(status, humanError(res.error)); return; }
       if (res.url) { say(status, 'redirecting to payment...'); location.href = res.url; return; }
-      if (res.key) { inboxFor(res.key, email, false); }
+      if (res.key) { inboxFor({ key: res.key, tier, started: Date.now(), resets: null }, email, false); }
       say(status, `key sent to ${esc(email)}. <span class="d">account ready, sign in with the email and key.</span>`);
       return;
     }

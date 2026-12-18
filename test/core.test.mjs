@@ -1,0 +1,190 @@
+// unit tests for the shared backend and the input checks on public endpoints.
+// run with: npm test (node's built-in test runner, no extra packages).
+// blob storage runs against @netlify/blobs' local server in a temp folder.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { BlobsServer } from '@netlify/blobs/server';
+
+const dir = mkdtempSync(join(tmpdir(), 'slate-blobs-'));
+const token = 'test-token';
+const port = 18000 + Math.floor(Math.random() * 2000);
+const server = new BlobsServer({ directory: dir, token, port });
+let core;
+
+before(async () => {
+  await server.start();
+  process.env.NETLIFY_BLOBS_CONTEXT = Buffer.from(JSON.stringify({
+    siteID: 'test-site', token, edgeURL: `http://localhost:${port}`, uncachedEdgeURL: `http://localhost:${port}`,
+  })).toString('base64');
+  delete process.env.RESEND_API_KEY;
+  delete process.env.DISCORD_WEBHOOK_URL;
+  core = await import('../netlify/lib/core.mjs');
+});
+
+after(async () => {
+  await server.stop();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+const DAY = 864e5;
+const call = async (mod, body, { method = 'POST', headers = {}, query = '' } = {}) => {
+  const handler = (await import(mod)).default;
+  const init = { method, headers: { 'content-type': 'application/json', ...headers } };
+  if (method !== 'GET') init.body = typeof body === 'string' ? body : JSON.stringify(body);
+  const res = await handler(new Request('https://useslate.net/.netlify/functions/x' + query, init));
+  let data = null;
+  try { data = await res.json(); } catch {}
+  return { status: res.status, data };
+};
+
+test('email check refuses junk and markup', () => {
+  assert.equal(core.isEmail('a@b.co'), true);
+  assert.equal(core.isEmail('x@y'), false);
+  assert.equal(core.isEmail('<script>@x.com'), false);
+  assert.equal(core.isEmail('a'.repeat(250) + '@b.co'), false);
+  assert.equal(core.isEmail("o'neil@mail.com"), true);
+});
+
+test('canonEmail folds gmail dots and plus tags', () => {
+  assert.equal(core.canonEmail('J.o.e+1@GMail.com'), 'joe@gmail.com');
+  assert.equal(core.canonEmail('a.b+x@proton.me'), 'a.b@proton.me');
+});
+
+test('tier lookup ignores prototype keys and retired tiers', () => {
+  assert.equal(core.tierOf('__proto__'), null);
+  assert.equal(core.tierOf('constructor'), null);
+  assert.ok(core.tierOf('month'));
+  assert.equal(core.sellableTier('quarter'), null);
+  assert.equal(core.sellableTier('basalt-life'), null);
+});
+
+test('csv cells cannot run formulas', () => {
+  assert.equal(core.csvCell('=1+1'), "'=1+1");
+  assert.equal(core.csvCell('@SUM(A1)'), "'@SUM(A1)");
+  assert.equal(core.csvCell('a,b'), '"a,b"');
+});
+
+test('keys are masked and markdown is escaped for discord', () => {
+  assert.equal(core.maskKey('SLT-AAAA-BBBB-CCCC-DDDD'), 'SLT-****-****-****-DDDD');
+  assert.ok(!core.mdSafe('**bold** @everyone').includes('**bold**'));
+});
+
+test('client ip only accepts address characters', () => {
+  assert.equal(core.clientIp({ headers: { 'x-nf-client-connection-ip': '1.2.3.4' } }), '1.2.3.4');
+  assert.equal(core.clientIp({ headers: { 'x-nf-client-connection-ip': '<x>' } }), 'unknown');
+});
+
+test('new key, renewal stacks time, permanent never downgrades', async () => {
+  const email = 'renew@test.dev';
+  const a = await core.issueKey(email, 'week', null);
+  assert.match(a.key, /^SLT-/);
+  const exp1 = core.expiresAt(a);
+  const b = await core.issueKey(email, 'month', a);
+  assert.equal(b.key, a.key);
+  assert.ok(core.expiresAt(b) >= exp1 + 30 * DAY - 1000, 'renewal keeps the days left');
+  const c = await core.issueKey(email, 'life', b);
+  assert.equal(core.expiresAt(c), null);
+  const d = await core.issueKey(email, 'day', c);
+  assert.equal(d.tier, 'life', 'a permanent key is not cut down to a day');
+});
+
+test('upgrade starts now instead of stacking', async () => {
+  const email = 'upgrade@test.dev';
+  const a = await core.issueKey(email, 'week', null);
+  const b = await core.issueKey(email, 'month', a, { upgrade: true });
+  const exp = core.expiresAt(b);
+  assert.ok(exp <= Date.now() + 30 * DAY + 1000);
+});
+
+test('a different product gets its own key and keeps the first one', async () => {
+  const email = 'two@test.dev';
+  const onyx = await core.issueKey(email, 'life', null);
+  const flint = await core.issueKey(email, 'flint-day', onyx);
+  assert.notEqual(flint.key, onyx.key);
+  const rec = await core.getOrder(email);
+  assert.equal(rec.key, onyx.key, 'the email record still points at the permanent onyx key');
+  const byKey = await core.getOrderByKey(flint.key);
+  assert.equal(byKey.tier, 'flint-day');
+});
+
+test('repurchase clears a revoked key', async () => {
+  const email = 'revoked@test.dev';
+  const a = await core.issueKey(email, 'week', null);
+  const b = await core.issueKey(email, 'week', { ...a, revoked: true, revokedAt: Date.now() });
+  assert.equal(b.revoked, false);
+});
+
+test('only one webhook delivery can claim a payment', async () => {
+  assert.equal(await core.claimPayment('paypal', 'ref1'), true);
+  assert.equal(await core.claimPayment('paypal', 'ref1'), false, 'a fresh claim blocks the next delivery');
+});
+
+test('rate limiter blocks after the limit', async () => {
+  let blocked = false;
+  for (let i = 0; i < 5; i++) blocked = await core.limited('test:rl', 3, 60_000);
+  assert.equal(blocked, true);
+});
+
+test('oversized bodies are refused before parsing', async () => {
+  const r = await call('../netlify/functions/checkout.mjs', 'x'.repeat(70 * 1024));
+  assert.equal(r.status, 413);
+});
+
+test('checkout refuses bad tiers and emails', async () => {
+  assert.equal((await call('../netlify/functions/checkout.mjs', { tier: '__proto__', email: 'a@b.co' })).status, 400);
+  assert.equal((await call('../netlify/functions/checkout.mjs', { tier: 'quarter', email: 'a@b.co' })).status, 400);
+  assert.equal((await call('../netlify/functions/checkout.mjs', { tier: 'month', email: 'nope' })).status, 400);
+  assert.equal((await call('../netlify/functions/checkout.mjs', '{not json')).status, 400);
+});
+
+test('checkout with no live provider never hands out a key', async () => {
+  const r = await call('../netlify/functions/checkout.mjs', { tier: 'month', email: 'buyer@test.dev' });
+  assert.equal(r.status, 503);
+  assert.equal(r.data.key, undefined);
+});
+
+test('sign in with a wrong key fails', async () => {
+  const email = 'signin@test.dev';
+  await core.issueKey(email, 'week', null);
+  const r = await call('../netlify/functions/signin.mjs', { email, key: 'SLT-AAAA-AAAA-AAAA-AAAA' });
+  assert.notEqual(r.status, 200);
+});
+
+test('resend gives the same answer whether or not an order exists', async () => {
+  const a = await call('../netlify/functions/resend.mjs', { email: 'nobody@test.dev' });
+  const b = await call('../netlify/functions/resend.mjs', { email: 'renew@test.dev' });
+  assert.equal(a.status, 200);
+  assert.deepEqual(a.data, b.data);
+});
+
+test('payment webhook refuses an unsigned call', async () => {
+  const r = await call('../netlify/functions/payment-webhook.mjs', { payment_status: 'finished', order_id: 'x' }, { query: '?provider=nowpayments' });
+  assert.notEqual(r.status, 200);
+});
+
+test('a signed crypto payment issues one key, and a replay issues nothing', async () => {
+  const { createHmac } = await import('node:crypto');
+  process.env.NOWPAYMENTS_API_KEY = 'k';
+  process.env.NOWPAYMENTS_IPN_SECRET = 'ipn-secret';
+  const email = 'crypto@test.dev';
+  await core.putPending('nowpayments', 'order-123', { email, tier: 'month' });
+  const sortDeep = v => Array.isArray(v) ? v.map(sortDeep)
+    : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map(k => [k, sortDeep(v[k])])) : v;
+  const body = { order_id: 'order-123', payment_status: 'finished', price_amount: 29.99, price_currency: 'usd' };
+  const sig = createHmac('sha512', 'ipn-secret').update(JSON.stringify(sortDeep(body))).digest('hex');
+  const opts = { query: '?provider=nowpayments', headers: { 'x-nowpayments-sig': sig } };
+  const first = await call('../netlify/functions/payment-webhook.mjs', body, opts);
+  assert.equal(first.status, 200);
+  const acct = await core.getOrder(email);
+  assert.ok(acct && acct.tier === 'month', 'the key was issued');
+  const replay = await call('../netlify/functions/payment-webhook.mjs', body, opts);
+  assert.equal(replay.status, 200);
+  assert.equal(replay.data.ignored, 'duplicate');
+  const again = await core.getOrder(email);
+  assert.equal(again.orders, 1, 'the replay did not issue or extend anything');
+  delete process.env.NOWPAYMENTS_API_KEY;
+  delete process.env.NOWPAYMENTS_IPN_SECRET;
+});
