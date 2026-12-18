@@ -25,7 +25,9 @@ import { createServer } from 'node:http';
 const GUILD = process.env.DISCORD_GUILD_ID;
 const STATUS_CHANNEL = process.env.DISCORD_STATUS_CHANNEL;
 const LOG_CHANNEL = process.env.DISCORD_LOG_CHANNEL;
-const ALERT_WEBHOOK = process.env.DISCORD_WEBHOOK_SALES || process.env.ALERT_WEBHOOK;
+// outage alerts belong in #errors, not buried among sales
+const ALERT_WEBHOOK = process.env.DISCORD_WEBHOOK_ERRORS || process.env.ALERT_WEBHOOK || process.env.DISCORD_WEBHOOK_URL;
+const STARTED = Date.now();
 const CHECK_INTERVAL = 5 * 60 * 1000;
 const KEEPALIVE_INTERVAL = 4 * 60 * 1000;
 
@@ -168,7 +170,7 @@ class Watcher {
         await fetch(ALERT_WEBHOOK, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ embeds: [embed] }),
+          body: JSON.stringify({ embeds: [embed], allowed_mentions: { parse: [] } }),
         });
       } catch {}
     }
@@ -176,6 +178,7 @@ class Watcher {
 
   async checkAndUpdate() {
     const result = await runCheck(this.url, this.mode);
+    this.lastCheckAt = Date.now();
     this.sendPresence(result.ok);
 
     if (this.lastStatus !== null && this.lastStatus !== result.ok) {
@@ -204,7 +207,11 @@ class Watcher {
       op: 2,
       d: {
         token: this.token,
-        intents: (1 << 0) | (1 << 2) | (1 << 9),
+        // guilds, moderation (bans), guild messages, automod execution.
+        // server members (1 << 1) is privileged: it must be switched on in the
+        // developer portal first or discord refuses the connection, so it is
+        // only requested when LOG_MEMBERS=1.
+        intents: (1 << 0) | (1 << 2) | (1 << 9) | (1 << 21) | (process.env.LOG_MEMBERS === '1' ? (1 << 1) : 0),
         properties: { os: 'linux', browser: 'slate-bot', device: 'slate-bot' },
         presence: {
           activities: [{ name: `${this.name}: checking...`, type: 3 }],
@@ -251,6 +258,7 @@ class Watcher {
             this.sessionId = d.session_id;
             this.resumeUrl = d.resume_gateway_url;
             this.botUser = d.user;
+            this.gatewayUp = true;
             console.log(`[${this.name}] connected as ${d.user.username}`);
             await this.checkAndUpdate();
           }
@@ -270,9 +278,21 @@ class Watcher {
 
     this.ws.on('close', (code) => {
       if (this.heartbeatInterval) clearInterval(this.heartbeatInterval);
+      this.gatewayUp = false;
       const fatal = [4004, 4010, 4011, 4012, 4013, 4014].includes(code);
       if (fatal) {
         console.error(`[${this.name}] fatal close code ${code}, not reconnecting`);
+        this.fatal = code;
+        if (ALERT_WEBHOOK) {
+          fetch(ALERT_WEBHOOK, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+              allowed_mentions: { parse: [] },
+              embeds: [{ title: `${this.name} bot stopped`, description: `discord closed the connection with code ${code} (4004 bad token, 4014 intent not enabled). fix it and restart the service.`, color: 0xff0000 }],
+            }),
+          }).catch(() => {});
+        }
         return;
       }
       const resumable = code !== 4007 && code !== 4009 && this.sessionId;
@@ -376,13 +396,13 @@ if (extUrl) {
 
 // -- http health endpoint --
 const PORT = process.env.PORT || 3000;
+/* answers 503 when a bot has lost discord or stopped checking, so render and
+   uptimerobot see a dead bot as down instead of a happy 200. only up or down
+   is shown: no urls or bot names on a public page. */
 createServer((req, res) => {
-  const status = instances.map(w => ({
-    name: w.name,
-    url: w.url,
-    status: w.lastStatus === null ? 'starting' : w.lastStatus ? 'up' : 'down',
-    bot: w.botUser?.username || null,
-  }));
-  res.writeHead(200, { 'content-type': 'application/json' });
-  res.end(JSON.stringify(status));
+  const grace = Date.now() - STARTED < 3 * 60 * 1000;
+  const stale = w => !w.lastCheckAt || Date.now() - w.lastCheckAt > 12 * 60 * 1000;
+  const healthy = instances.every(w => !w.fatal && (grace || (w.gatewayUp && !stale(w))));
+  res.writeHead(healthy ? 200 : 503, { 'content-type': 'application/json' });
+  res.end(JSON.stringify({ ok: healthy }));
 }).listen(PORT, () => console.log(`[bot] http health on :${PORT}`));
