@@ -188,3 +188,37 @@ test('a signed crypto payment issues one key, and a replay issues nothing', asyn
   delete process.env.NOWPAYMENTS_API_KEY;
   delete process.env.NOWPAYMENTS_IPN_SECRET;
 });
+
+test('authenticator codes match the RFC 6238 test vector', () => {
+  assert.equal(core.totpCode('GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ', 59000), '287082');
+});
+
+test('admin console: token alone works until 2FA is on, then a code or session is needed', async () => {
+  process.env.ADMIN_TOKEN = 'admin-secret-token';
+  const admin = '../netlify/functions/admin.mjs';
+  const ok = await call(admin, { action: 'stats' }, { headers: { 'x-admin-token': 'admin-secret-token' } });
+  assert.equal(ok.status, 200);
+  const bad = await call(admin, { action: 'stats' }, { headers: { 'x-admin-token': 'wrong' } });
+  assert.equal(bad.status, 403);
+  process.env.ADMIN_TOTP_SECRET = 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ';
+  const noCode = await call(admin, { action: 'stats' }, { headers: { 'x-admin-token': 'admin-secret-token', 'x-nf-client-connection-ip': '9.9.9.9' } });
+  assert.equal(noCode.status, 403);
+  const code = core.totpCode(process.env.ADMIN_TOTP_SECRET);
+  const login = await call(admin, { action: 'login' }, { headers: { 'x-admin-token': 'admin-secret-token', 'x-admin-totp': code } });
+  assert.equal(login.status, 200);
+  assert.ok(login.data.session);
+  const withSession = await call(admin, { action: 'stats' }, { headers: { 'x-admin-token': 'admin-secret-token', 'x-admin-session': login.data.session } });
+  assert.equal(withSession.status, 200);
+  delete process.env.ADMIN_TOTP_SECRET;
+  delete process.env.ADMIN_TOKEN;
+});
+
+test('ten wrong admin tokens lock that address out', async () => {
+  process.env.ADMIN_TOKEN = 'admin-secret-token';
+  const admin = '../netlify/functions/admin.mjs';
+  const h = { 'x-admin-token': 'nope', 'x-nf-client-connection-ip': '7.7.7.7' };
+  for (let i = 0; i < 10; i++) await call(admin, { action: 'stats' }, { headers: h });
+  const r = await call(admin, { action: 'stats' }, { headers: { 'x-admin-token': 'admin-secret-token', 'x-nf-client-connection-ip': '7.7.7.7' } });
+  assert.equal(r.status, 429);
+  delete process.env.ADMIN_TOKEN;
+});

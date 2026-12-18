@@ -522,11 +522,53 @@ export function safeEq(a, b) {
   return timingSafeEqual(x, y);
 }
 
+/* optional second step for the seller console. set ADMIN_TOTP_SECRET (base32,
+   the same secret an authenticator app scans) and the console then asks for a
+   6 digit code at unlock. a good code buys a 12 hour session signed with the
+   admin token, so the code is not needed on every click. unset = token only. */
+function base32(s) {
+  const abc = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+  let bits = '';
+  for (const c of String(s).toUpperCase().replace(/[^A-Z2-7]/g, '')) bits += abc.indexOf(c).toString(2).padStart(5, '0');
+  const out = [];
+  for (let i = 0; i + 8 <= bits.length; i += 8) out.push(parseInt(bits.slice(i, i + 8), 2));
+  return Buffer.from(out);
+}
+export function totpCode(secret, t = Date.now()) {
+  const ctr = Buffer.alloc(8);
+  ctr.writeBigUInt64BE(BigInt(Math.floor(t / 30_000)));
+  const h = createHmac('sha1', base32(secret)).update(ctr).digest();
+  const o = h[h.length - 1] & 15;
+  return String((h.readUInt32BE(o) & 0x7fffffff) % 1_000_000).padStart(6, '0');
+}
+export function totpOk(code, secret = process.env.ADMIN_TOTP_SECRET) {
+  if (!secret) return true;
+  const c = String(code || '').replace(/\D/g, '');
+  if (c.length !== 6) return false;
+  return [-30_000, 0, 30_000].some(d => safeEq(totpCode(secret, Date.now() + d), c));
+}
+const sessionSig = exp => createHmac('sha256', String(process.env.ADMIN_TOKEN || '')).update(`admin-session:${exp}`).digest('hex');
+export const adminSession = () => { const exp = Date.now() + 12 * 3_600_000; return `${exp}.${sessionSig(exp)}`; };
+function sessionOk(v) {
+  const [exp, sig] = String(v || '').split('.');
+  return Number(exp) > Date.now() && Boolean(sig) && safeEq(sig, sessionSig(exp));
+}
+
 export function adminTokenOk(headers = {}) {
   const want = process.env.ADMIN_TOKEN;
   if (!want) return false;
   const got = headers['x-admin-token'] || headers['X-Admin-Token'] || '';
-  return got.length > 0 && safeEq(got, want);
+  if (!(got.length > 0 && safeEq(got, want))) return false;
+  if (!process.env.ADMIN_TOTP_SECRET) return true;
+  return sessionOk(headers['x-admin-session']) || totpOk(headers['x-admin-totp']);
+}
+
+/* read a rate counter without adding to it. */
+export async function overLimit(key, max, windowMs) {
+  try {
+    const rec = await store().get(`rl:${key}`, { type: 'json' });
+    return Boolean(rec && Date.now() - rec.t <= windowMs && Number(rec.n) >= max);
+  } catch (e) { return false; }
 }
 
 /* a stable, non-reversible id for a support ticket reference */

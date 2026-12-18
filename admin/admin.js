@@ -65,17 +65,19 @@
     var body = Object.assign({ action: action }, extra || {});
     return fetch(FN, {
       method: 'POST',
-      headers: {
+      headers: Object.assign({
         'content-type': 'application/json',
         'x-admin-token': state.token
-      },
+      }, state.session ? { 'x-admin-session': state.session } : {},
+         state.totp ? { 'x-admin-totp': state.totp } : {}),
       body: JSON.stringify(body)
     }).then(function (r) {
       return r.json().catch(function () { return {}; }).then(function (j) {
         if (r.status === 401 || r.status === 403) {
           if (j.error === 'no_admin_token') throw new Error('ADMIN_TOKEN is not set on the server');
-          throw new Error('token rejected');
+          throw new Error('token or code rejected');
         }
+        if (r.status === 429) throw new Error('too many tries. wait 15 minutes.');
         if (!r.ok) throw new Error(j.error || ('request failed: ' + r.status));
         return j;
       });
@@ -145,10 +147,14 @@
   }
 
   /* ==================== gate ==================== */
-  function unlock(token) {
+  function unlock(token, code, session) {
     state.token = token;
+    state.totp = code || '';
+    state.session = session || '';
     return call('login').then(function (j) {
-      sessionStorage.setItem(KEY, JSON.stringify({ token: token }));
+      state.totp = '';
+      if (j.session) state.session = j.session;
+      sessionStorage.setItem(KEY, JSON.stringify({ token: token, session: state.session }));
       gate.hidden = true;
       consoleBox.hidden = false;
       envEl.textContent = 'live';
@@ -167,10 +173,11 @@
   $('#gateForm').addEventListener('submit', function (e) {
     e.preventDefault();
     var token = $('#admToken').value.trim();
+    var code = ($('#admCode') || {}).value || '';
     var status = $('#gateStatus');
     if (!token) { status.textContent = 'token required'; return; }
     status.textContent = 'checking...';
-    unlock(token).then(function () {
+    unlock(token, code.trim()).then(function () {
       status.textContent = '';
     }).catch(function (err) {
       status.textContent = err.message;
@@ -181,6 +188,7 @@
   outBtn.addEventListener('click', function () {
     sessionStorage.removeItem(KEY);
     state.token = '';
+    state.session = '';
     state.selected = null;
     state.tsel = null;
     state.rows = [];
@@ -1035,11 +1043,51 @@
     }).join('');
   }
 
+  /* ==================== system and manifest ==================== */
+  function ago(t) {
+    if (!t) return 'never';
+    var ms = Date.now() - (typeof t === 'number' ? t : Date.parse(t));
+    if (!(ms >= 0)) return String(t);
+    var h = Math.floor(ms / 3600000);
+    return h < 1 ? Math.floor(ms / 60000) + ' min ago' : h < 48 ? h + ' h ago' : Math.floor(h / 24) + ' days ago';
+  }
+  var sysCheck = $('#sysCheck'), sysBackup = $('#sysBackup'), sysOut = $('#sysOut');
+  if (sysCheck) sysCheck.addEventListener('click', function () {
+    sysOut.textContent = 'checking...';
+    call('health').then(function (j) {
+      var b = j.backup || {}, r = j.reminders || {}, bot = j.bot || {};
+      sysOut.textContent = 'backup     ' + ago(b.ran || b.at) + '\n' +
+        'reminders  ' + ago(r.at || r.ran) + '\n' +
+        'bot        ' + ago(bot.pinged);
+    }).catch(function (e) { sysOut.textContent = e.message; });
+  });
+  if (sysBackup) sysBackup.addEventListener('click', function () {
+    sysBackup.disabled = true;
+    call('backup').then(function () { toast('backup saved'); })
+      .catch(function (e) { toast(e.message); })
+      .then(function () { sysBackup.disabled = false; });
+  });
+  var manBtn = $('#manBtn');
+  if (manBtn) manBtn.addEventListener('click', function () {
+    var body = {
+      product: $('#manProduct').value,
+      version: $('#manVer').value.trim(),
+      url: $('#manUrl').value.trim(),
+      hash: $('#manHash').value.trim(),
+      notes: $('#manNotes').value.trim()
+    };
+    if (!body.version) { toast('version required'); return; }
+    manBtn.disabled = true;
+    call('set-manifest', body).then(function () { toast('manifest saved'); })
+      .catch(function (e) { toast(e.message); })
+      .then(function () { manBtn.disabled = false; });
+  });
+
   /* ==================== resume ==================== */
   try {
     var saved = JSON.parse(sessionStorage.getItem(KEY) || 'null');
     if (saved && saved.token) {
-      unlock(saved.token).catch(function () {
+      unlock(saved.token, '', saved.session).catch(function () {
         sessionStorage.removeItem(KEY);
       });
     }

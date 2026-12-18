@@ -11,7 +11,7 @@
 import {
   TIERS, maskKey, json, readBody, normEmail, getOrder, saveOrder, issueKey,
   sendKeyEmail, expiresAt, isRevoked, touch, listOrders, searchOrders,
-  adminRow, adminTokenOk, toCsv, limited, refOf, store,
+  adminRow, adminTokenOk, adminSession, overLimit, toCsv, limited, refOf, store,
   notifyRelease, takePending, markFulfilled, notify, siteUrl,
 } from '../lib/core.mjs';
 import { listResellers, getReseller, saveReseller } from './reseller.mjs';
@@ -87,8 +87,13 @@ const handle = async event => {
   const ip = (event.headers || {})['x-nf-client-connection-ip'] || 'unknown';
   if (await limited(`admin:${ip}`, 300)) return json(429, { error: 'rate_limited' });
 
+  // ten wrong tokens or codes from one address lock it out for 15 minutes.
+  if (await overLimit(`admin:fail:${ip}`, 10, 900_000)) return json(429, { error: 'rate_limited' });
   const bad = auth(event);
-  if (bad) return json(403, { error: bad });
+  if (bad) {
+    if (bad === 'bad_token') await limited(`admin:fail:${ip}`, 10, 900_000);
+    return json(403, { error: bad });
+  }
 
   const body = readBody(event);
   const action = String(body.action || '');
@@ -99,6 +104,7 @@ const handle = async event => {
       const tickets = await ticketRows();
       return json(200, {
         ok: true,
+        session: process.env.ADMIN_TOTP_SECRET ? adminSession() : undefined,
         stats: { ...stats(rows), ticketsOpen: tickets.filter(t => t.status !== 'closed').length },
       });
     }
@@ -438,10 +444,16 @@ const handle = async event => {
       const product = String(body.product || 'onyx').toLowerCase();
       const version = String(body.version || '').trim();
       need(version, 'version_required');
+      need(/^\d+\.\d+\.\d+$/.test(version), 'bad_version');
+      need(['onyx', 'flint'].includes(product), 'bad_product');
+      const url = String(body.url || '').trim();
+      if (url) { let u = null; try { u = new URL(url); } catch {} need(u && u.protocol === 'https:', 'url_must_be_https'); }
+      const hash = String(body.hash || '').trim().toLowerCase();
+      if (hash) need(/^[0-9a-f]{64}$/.test(hash), 'bad_sha256');
       const manifest = {
         version,
-        url: body.url || null,
-        hash: body.hash || null,
+        url: url || null,
+        hash: hash || null,
         notes: String(body.notes || '').slice(0, 500),
         mandatory: Boolean(body.mandatory),
         updatedAt: Date.now(),

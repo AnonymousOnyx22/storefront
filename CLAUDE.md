@@ -9,6 +9,7 @@ Storefront for Slate products (useslate.net). Static HTML pages served by Netlif
 ## Run
 
 - Local dev: `npx netlify dev`
+- Tests: `npm test` (node's test runner, local blob server, no network). CI runs them on every push.
 - Preflight (validate API keys): `node scripts/preflight.mjs --live`
 - Deploy: `npx netlify deploy --prod --dir=.`
 
@@ -29,7 +30,11 @@ All backend logic is in Netlify Functions (ESM). Shared core in `netlify/lib/cor
 
 Payment flow: `checkout.mjs` creates an invoice with the first configured provider (paypal > payop > nowpayments > cryptomus > hosted) -> provider callback hits `payment-webhook.mjs` (or `stripe-webhook.mjs`) -> signature verified -> key issued -> email sent -> Discord sale notification.
 
-Admin console: `admin/index.html` (noindex, unlinked) calls `admin.mjs` with `x-admin-token` + optional TOTP.
+Admin console: `admin/index.html` (noindex, unlinked) calls `admin.mjs` with `x-admin-token`. If `ADMIN_TOTP_SECRET` is set, unlock also needs a 6 digit code and returns a 12 hour `x-admin-session`.
+
+Scheduled functions: `scheduled-uptime` (every 15 min, feeds the status page), `scheduled-discord` (daily role and ticket cleanup), `scheduled-cleanup` (daily pruning), `scheduled-backup`, `scheduled-reminders`.
+
+Root files that are not pages (`bot/`, `scripts/`, `netlify/`, `CLAUDE.md`, `package.json` and so on) are blocked by 404 rules in `netlify.toml`, because the site publishes the repo root.
 
 Discord interactions (`discord-interactions.mjs`): ticket panel buttons, key verification modal, guided purchase flow. Private ticket channels in OPEN/CLOSED TICKETS categories. REST helpers in `netlify/lib/discord.mjs`.
 
