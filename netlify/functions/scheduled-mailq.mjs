@@ -2,7 +2,7 @@
 // each record is mailq:<key>. tries wait 30, 60, 90... minutes apart. after
 // MAILQ_MAX_TRIES the record is dropped and the owner gets one alert with the
 // buyer and a masked key, so a resend can be done from the admin console.
-import { store, notify, getOrderByKey, deliverEmail, maskKey, MAILQ_MAX_TRIES } from '../lib/core.mjs';
+import { store, notify, getOrderByKey, deliverEmail, maskKey, maskEmail, mdSafe, MAILQ_MAX_TRIES } from '../lib/core.mjs';
 
 export const config = { schedule: '*/30 * * * *' };
 
@@ -28,8 +28,8 @@ export async function retryMail(now = Date.now()) {
         await s.delete(b.key).catch(() => {});
         out.gaveUp++;
         await notify('KEY EMAIL FAILED', [
-          `buyer: ${acct.email}`, `key: ${maskKey(acct.key)}`,
-          `reason: ${res.reason || 'unknown'}`, `gave up after ${MAILQ_MAX_TRIES} tries, resend it from the admin console`,
+          `buyer: ${maskEmail(acct.email)}`, `key: ${maskKey(acct.key)}`,
+          `reason: ${mdSafe(res.reason || 'unknown')}`, `gave up after ${MAILQ_MAX_TRIES} tries, resend it from the admin console`,
         ], 'error').catch(() => {});
         continue;
       }

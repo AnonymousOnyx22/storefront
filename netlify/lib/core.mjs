@@ -413,6 +413,20 @@ export async function getOrderByKey(key) {
   } catch (e) { return null; }
 }
 
+/* the same lookup as getOrderByKey, but a store error throws instead of
+   reading as "no such key". anything that writes on the answer (the
+   webhook's retry and refund paths) must use this one, or an outage looks
+   like a missing key and an old copy gets written over the live record. */
+export async function readKeyRecord(key) {
+  const s = store();
+  const specific = await s.get(orderKeyId(key), { type: 'json', consistency: 'strong' });
+  if (specific) return specific;
+  const email = await s.get(keyId(key), { type: 'text', consistency: 'strong' });
+  if (!email) return null;
+  const rec = await s.get(orderId(email), { type: 'json', consistency: 'strong' });
+  return rec && rec.key === key ? rec : null;
+}
+
 /* is this account still usable today: not revoked and not past its end. */
 export function isActive(acct) {
   if (!acct || acct.revoked || !TIERS[acct.tier]) return false;

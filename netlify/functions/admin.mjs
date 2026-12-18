@@ -19,8 +19,9 @@ import {
   sendKeyEmail, queueEmail, expiresAt, touch, listOrders, searchOrders,
   adminRow, adminTokenOk, adminSession, totpOk, overLimit, toCsv, limited, refOf, store,
   notifyRelease, peekPending, dropPending, claimPayment, releaseClaim, alreadyFulfilled, markFulfilled,
-  readIntent, writeIntent, planOrder, commitIssue, notify, clientIp, serve,
+  readIntent, writeIntent, planOrder, commitIssue, notify, clientIp, serve, readKeyRecord,
 } from '../lib/core.mjs';
+import { refreshPlan, applied } from './payment-webhook.mjs';
 import { listResellers, saveReseller, creditReseller, setResellerBanned } from './reseller.mjs';
 import { saveKeyRecord, loadByKey, keysForEmail } from '../lib/records.mjs';
 import { runBackup, listBackups, readBackup, restore } from '../lib/backup.mjs';
@@ -307,6 +308,7 @@ const handle = async event => {
       let lockedEmail = null;
       try {
         let intent = await readIntent(provider, ref);
+        const resumed = Boolean(intent);
         if (intent && !Array.isArray(intent.accts)) {
           // an index from an older run: the keys were issued
           await markFulfilled(provider, ref);
@@ -340,7 +342,8 @@ const handle = async event => {
           } else if (!td.bundle) {
             existing = await getOrder(email);
           }
-          const evidence = { provider, ref, paidAt: new Date().toISOString(), manual: true, ...(paid ? { price: paid } : {}) };
+          const evidence = { provider, ref, paidAt: new Date().toISOString(), manual: true, ...(paid ? { price: paid } : {}),
+            ...(pending.tos ? { tosAcceptedAt: pending.tos.at, tosUa: pending.tos.ua || null, tosIpHash: pending.tos.ipHash || null } : {}) };
           const accts = await planOrder(email, tier, existing, { upgrade: Boolean(pending.upgrade) && !td.bundle, renew: true, paid });
           for (const a of accts) {
             a.evidence = [{ ...evidence }, ...(Array.isArray(a.evidence) ? a.evidence : [])].slice(0, 10);
@@ -352,11 +355,18 @@ const handle = async event => {
 
         let issued;
         if (!intent.committed) {
-          for (const a of intent.accts) await commitIssue(a);
+          // a retry after a crash: the keys may have moved on since the plan
+          // was saved (another payment, a refund), so a slot not yet written
+          // is planned again from the live record, as the webhook does.
+          if (resumed && await refreshPlan(intent, provider, ref, paid)) await writeIntent(provider, ref, intent);
+          for (const a of intent.accts) {
+            if (resumed && applied(await readKeyRecord(a.key), a, provider, ref)) continue;
+            await commitIssue(a);
+          }
           intent.committed = true;
           intent.committedAt = Date.now();
           await writeIntent(provider, ref, intent);
-          issued = intent.accts;
+          issued = await Promise.all(intent.accts.map(async a => (await readKeyRecord(a.key)) || a));
         } else {
           // written by an earlier attempt: keep any change made since
           issued = await Promise.all(intent.accts.map(async a => (await loadByKey(a.key)) || a));

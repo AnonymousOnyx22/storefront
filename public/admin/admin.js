@@ -296,21 +296,40 @@
       dashPending.querySelectorAll('button[data-ref]').forEach(function (b) {
         b.addEventListener('click', function () {
           if (!confirm('confirm payment ' + b.dataset.ref + ' and issue the key? only after the money has arrived.')) return;
-          var done = function () {
-            toast('payment confirmed, key issued');
-            loadPending();
-            loadKeys();
-          };
-          call('confirm', { ref: b.dataset.ref, provider: 'paypal' }).then(done).catch(function (err) {
-            // a paypal checkout order: the webhook issues it once paypal has captured the money
-            if (err.message !== 'paypal_api_order') { toast(err.message); return; }
-            if (!confirm('this was a paypal checkout order, normally issued by the webhook after capture. check paypal shows it captured. issue anyway?')) return;
-            call('confirm', { ref: b.dataset.ref, provider: 'paypal', force: true }).then(done).catch(function (e2) { toast(e2.message); });
-          });
+          confirmOrder(b.dataset.ref, 'paypal');
         });
       });
     }).catch(function () {
       dashPending.innerHTML = '<span class="note">could not load pending</span>';
+    });
+  }
+
+  /* confirm a pending checkout by hand. same path from the pending list and
+     from settings, so a paypal api order can be forced from either. */
+  var CONFIRM_ERR = {
+    webhook_in_progress: 'the payment webhook already started this order. let its retry finish it.',
+    already_fulfilled: 'this order was already issued.',
+    no_pending_order: 'no pending checkout with that ref for that provider.',
+    busy: 'this order or buyer is being processed right now. try again in a minute.',
+    ref_required: 'payment ref required',
+    upgrade_key_missing: 'the key this upgrade was bought for is missing, revoked or another product.',
+    bad_pending_data: 'the pending order is incomplete. issue a key by hand instead.'
+  };
+  function confirmOrder(ref, provider, force) {
+    var body = { ref: ref, provider: provider };
+    if (force) body.force = true;
+    return call('confirm', body).then(function (j) {
+      toast('payment confirmed, key issued' + (j.emailed ? ' and emailed' : ''));
+      if ($('#confRef') && $('#confRef').value.trim() === ref) $('#confRef').value = '';
+      loadPending();
+      loadKeys();
+    }).catch(function (err) {
+      // a paypal checkout order: the webhook issues it once paypal has captured the money
+      if (err.message === 'paypal_api_order' && !force) {
+        if (!confirm('this was a paypal checkout order, normally issued by the webhook after capture. check paypal shows it captured. issue anyway?')) return;
+        return confirmOrder(ref, provider, true);
+      }
+      toast(CONFIRM_ERR[err.message] || err.message);
     });
   }
 
@@ -355,7 +374,7 @@
         '<span class="p">' + esc(prod) + '</span>' +
         '<span class="t">' + esc(tierLabel(r.tier)) + '</span>' +
         '<span class="x">' + (r.expires ? fmtDate(r.expires) : 'never') + '</span>' +
-        '<span class="r">' + (r.resets === null ? '&infin;' : r.resets) + '</span>' +
+        '<span class="r">' + (r.resets == null ? '&infin;' : esc(r.resets)) + '</span>' +
         '<span class="k" title="' + esc(r.machine ? r.machine.name : '') + '">' + esc(r.machine ? r.machine.name : '-') + '</span>' +
         '<span class="st ' + st[1] + '">' + st[0] + '</span>' +
         '</div>';
@@ -439,7 +458,7 @@
           '<span class="k">bought</span><span class="v">' + fmtDate(r.created) + '</span>' +
           '<span class="k">started</span><span class="v">' + fmtDate(r.started) + '</span>' +
           '<span class="k">expires</span><span class="v">' + (r.expires ? fmtDate(r.expires) + (dl !== null ? ' (' + dl + 'd left)' : '') : 'never') + '</span>' +
-          '<span class="k">resets left</span><span class="v">' + (r.resets === null ? 'unlimited' : r.resets) + '</span>' +
+          '<span class="k">resets left</span><span class="v">' + (r.resets == null ? 'unlimited' : esc(r.resets)) + '</span>' +
           '<span class="k">machine</span><span class="v">' + esc(r.machine ? (r.machine.name + '  ' + (r.machine.hwid || '')) : 'not bound') + '</span>' +
           '<span class="k">paid</span><span class="v">' + money(r.spent) + ' over ' + (r.orders || 1) + ' order' + ((r.orders || 1) === 1 ? '' : 's') + '</span>' +
           (others.length ? '<span class="k">other keys</span><span class="v">' + others.map(function (k) {
@@ -491,7 +510,7 @@
         /* set resets */
         '<div class="adm-inline">' +
           '<label>resets</label>' +
-          '<input id="detailResets" type="number" value="' + (r.resets === null ? '' : r.resets) + '" min="0" placeholder="blank = unlimited">' +
+          '<input id="detailResets" type="number" value="' + (r.resets == null ? '' : esc(r.resets)) + '" min="0" placeholder="blank = unlimited">' +
           '<button data-a="setresets">set resets</button>' +
         '</div>' +
 
@@ -792,13 +811,8 @@
     var ref = $('#confRef').value.trim();
     var provider = $('#confProvider').value;
     if (!ref) { toast('payment ref required'); return; }
-    if (!confirm('confirm payment ' + ref + ' and issue key?')) return;
-    call('confirm', { ref: ref, provider: provider }).then(function (j) {
-      toast('payment confirmed' + (j.emailed ? ', key emailed' : ''));
-      $('#confRef').value = '';
-      loadKeys();
-      loadPending();
-    }).catch(function (err) { toast(err.message); });
+    if (!confirm('confirm payment ' + ref + ' (' + provider + ') and issue key? only after the money has arrived.')) return;
+    confirmOrder(ref, provider);
   });
 
   $('#banwaveBtn').addEventListener('click', function () {

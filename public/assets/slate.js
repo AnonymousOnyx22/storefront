@@ -153,7 +153,7 @@ function say(box, html) { box.insertAdjacentHTML('beforeend', `<div>${html}</div
     box.innerHTML = paid
       ? `<div class="term-bar"><span>~/checkout</span><span>payment received</span></div>
 <div class="term-body"><p><b>payment received. check your email.</b></p>
-<p>your key goes to the email you entered as soon as the provider confirms the payment, usually within a few minutes. crypto can take longer. check spam too.</p>
+<p>the key goes to the email entered at checkout (the recipient, for a gift) as soon as the provider confirms the payment, usually within a few minutes. crypto can take longer. check spam too.</p>
 <p class="d">no need to pay again. no email after 30 minutes? use <a href="/help.html#resend">resend key</a> or <a href="/help.html#contact">open a ticket</a>.</p>
 <p><a class="btn ghost" href="/checkout.html">buy another key</a></p></div>`
       : `<div class="term-bar"><span>~/checkout</span><span>payment cancelled</span></div>
@@ -271,6 +271,29 @@ function say(box, html) { box.insertAdjacentHTML('beforeend', `<div>${html}</div
         methods.innerHTML = `<div class="co-pay-track">${icons}${icons}</div>`;
       }
       provider = j.live[0];
+      /* more than one processor live: let the buyer pick, otherwise every
+         order goes to the first one and the other methods shown above are
+         never offered. the server takes `provider` and checks it is live. */
+      const PROVIDER_LABEL = { paypal: 'PayPal', payop: 'card', nowpayments: 'crypto', cryptomus: 'crypto' };
+      const seen = new Set();
+      const choices = j.live.filter(id => {
+        const l = PROVIDER_LABEL[id] || id;
+        if (seen.has(l)) return false;
+        seen.add(l); return true;
+      });
+      if (methods && choices.length > 1) {
+        const pick = document.createElement('div');
+        pick.className = 'toggle';
+        pick.setAttribute('role', 'group');
+        pick.setAttribute('aria-label', 'Pay with');
+        pick.style.marginTop = '8px';
+        pick.innerHTML = choices.map(id => `<button type="button" data-pay-provider="${esc(id)}" aria-pressed="${id === provider}">pay with ${esc(PROVIDER_LABEL[id] || id)}</button>`).join('');
+        $$('[data-pay-provider]', pick).forEach(b => b.addEventListener('click', () => {
+          provider = b.dataset.payProvider;
+          $$('[data-pay-provider]', pick).forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+        }));
+        methods.after(pick);
+      }
     })
     .catch(() => {});
 
@@ -543,7 +566,8 @@ function say(box, html) { box.insertAdjacentHTML('beforeend', `<div>${html}</div
         if (r.offline) { say(out, 'referrals not available offline.'); break; }
         if (!r.ok) { say(out, humanError(r.error)); break; }
         const max = Number(r.max || r.maxUses) || 10;
-        say(out, `your referral code: <b>${esc(r.code)}</b><br>share it and get 3 days added per use (max ${max} uses).<br>used: ${Number(r.uses) || 0} / ${max}`);
+        // referral.mjs: +3 days per new buyer, each buyer counted once; a permanent key only counts the use
+        say(out, `your referral code: <b>${esc(r.code)}</b><br>share it and get 3 days added to your key for each new buyer who uses it (max ${max} uses). a permanent key counts the use but gets no days.<br>used: ${Number(r.uses) || 0} / ${max}`);
         break;
       }
       case 'resend': {

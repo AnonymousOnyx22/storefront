@@ -74,34 +74,39 @@ const handle = async event => {
   return json(400, { error: 'bad_action' });
 };
 
-// called by payment-webhook when a referral code is on the pending record
+// called by payment-webhook when a referral code is on the pending record.
+// the caller must not hold any address lock: this takes the referrer's.
+// answers { busy: true } when the referrer's address stays locked, so the
+// caller can retry; nothing is written then.
 export async function redeemReferral(code, buyerEmail) {
   if (!code || !/^[A-Z0-9]{4,16}$/.test(code)) return null;
   const s = store();
   const referrerEmail = await s.get(`ref:${code}`, { type: 'text' });
   if (!referrerEmail) return null;
-  const referrer = await getOrder(referrerEmail);
-  if (!referrer || isRevoked(referrer)) return null;
-  if ((referrer.referralUses || 0) >= MAX_USES) return null;
   // no self-referral through +aliases or gmail dots
   if (canonEmail(referrerEmail) === canonEmail(buyerEmail)) return null;
   // each buyer counts once per code, so repeat purchases cannot farm days
   const usedId = `refused:${code}:${canonEmail(buyerEmail)}`;
-  if (await s.get(usedId, { type: 'text' })) return null;
-  await s.set(usedId, String(Date.now()));
+  if (await s.get(usedId, { type: 'text', consistency: 'strong' })) return null;
 
   // the referrer may be paying for a renewal right now: hold their address
-  // like the webhook does, so neither write erases the other.
+  // like the webhook does, so neither write erases the other. without the
+  // lock nothing is written.
   const rk = normEmail(referrerEmail);
   let locked = false;
   for (let i = 0; i < 3 && !locked; i++) {
     locked = await claimPayment('email', rk);
-    if (!locked) await new Promise(r => setTimeout(r, 1000));
+    if (!locked && i < 2) await new Promise(r => setTimeout(r, 1000));
   }
+  if (!locked) return { busy: true };
   try {
-    return await rewardReferrer(code, referrerEmail, buyerEmail);
+    // checked again under the lock, so two buyers at once cannot pass the cap
+    if (await s.get(usedId, { type: 'text', consistency: 'strong' })) return null;
+    const out = await rewardReferrer(code, referrerEmail, buyerEmail);
+    if (out) await s.set(usedId, String(Date.now()), { consistency: 'strong' });
+    return out;
   } finally {
-    if (locked) await releaseClaim('email', rk);
+    await releaseClaim('email', rk);
   }
 }
 
@@ -109,6 +114,7 @@ async function rewardReferrer(code, referrerEmail, buyerEmail) {
   // re-read under the lock so a renewal that just landed is kept
   const referrer = await getOrder(referrerEmail);
   if (!referrer || isRevoked(referrer)) return null;
+  if ((referrer.referralUses || 0) >= MAX_USES) return null;
   const t = TIERS[referrer.tier];
   if (!t || t.days == null) {
     // permanent keys: just log the referral, no time extension

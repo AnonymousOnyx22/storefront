@@ -18,6 +18,15 @@ async function call(body) {
   }
 }
 
+// server error codes the dashboard can hit, in words. anything else shows the
+// server's own message.
+const ERR = {
+  rate_limited: 'too many requests. wait a few minutes and try again.',
+  bad_tier: 'that tier is not on sale right now. pick another one.',
+  busy: 'another order is still running. try again in a moment.',
+};
+const errText = res => res.message || ERR[res.error] || res.error || 'error';
+
 function note(msg) {
   const el = document.getElementById('r-note');
   if (el) el.textContent = msg || '';
@@ -48,7 +57,8 @@ async function login() {
   const res = await call({ action: 'info' });
   if (!res.ok) {
     TOKEN = '';
-    document.getElementById('login-error').textContent = res.error === 'network' ? res.message : 'invalid token';
+    document.getElementById('login-error').textContent = res.error === 'network' ? res.message
+      : res.error === 'rate_limited' ? 'too many tries. wait 15 minutes and try again.' : 'invalid token';
     return;
   }
   DATA = res;
@@ -132,7 +142,7 @@ async function preview() {
   document.getElementById('buy-error').textContent = '';
   const res = await call({ action: 'buy', tier, qty });
   if (!res.ok) {
-    document.getElementById('buy-error').textContent = res.message || res.error || 'error';
+    document.getElementById('buy-error').textContent = errText(res);
     document.getElementById('buy-preview').innerHTML = '';
     return;
   }
@@ -153,7 +163,7 @@ async function confirmBuy(tier, qty) {
   document.getElementById('buy-error').textContent = '';
   const res = await call({ action: 'buy', tier, qty, confirm: true });
   if (!res.ok) {
-    document.getElementById('buy-error').textContent = res.message || res.error || 'error';
+    document.getElementById('buy-error').textContent = errText(res);
     return;
   }
   document.getElementById('buy-preview').innerHTML =
