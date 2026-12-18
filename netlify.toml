@@ -1,7 +1,7 @@
 # slate storefront on netlify
 
 [build]
-  publish = "."
+  publish = "public"
   functions = "netlify/functions"
 
 [functions]

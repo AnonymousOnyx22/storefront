@@ -11,13 +11,11 @@ Storefront for Slate products (useslate.net). Static HTML pages served by Netlif
 - Local dev: `npx netlify dev`
 - Tests: `npm test` (node's test runner, local blob server, no network). CI runs them on every push.
 - Preflight (validate API keys): `node scripts/preflight.mjs --live`
-- Deploy: `npx netlify deploy --prod --dir=.`
+- Deploy: from git. A manual `npx netlify deploy --prod` publishes `public/` only.
 
 ## Folder map
 
-- Root HTML files -- public storefront pages
-- `admin/` -- seller console (index.html, admin.js, admin.css); noindex, unlinked
-- `assets/` -- CSS, JS, SVG
+- `public/` -- the published site: HTML pages, `assets/` (CSS, JS, SVG), `admin/` seller console and `reseller/` console (noindex, unlinked)
 - `netlify/functions/` -- Netlify serverless functions (ESM)
 - `netlify/lib/` -- shared backend: core.mjs (key issuance, tiers, blobs, email, rate limiting), discord.mjs (REST helpers), payments.mjs (provider adapters)
 - `bot/` -- Discord admin bot for Render deployment
@@ -30,11 +28,11 @@ All backend logic is in Netlify Functions (ESM). Shared core in `netlify/lib/cor
 
 Payment flow: `checkout.mjs` creates an invoice with the first configured provider (paypal > payop > nowpayments > cryptomus > hosted) -> provider callback hits `payment-webhook.mjs` (or `stripe-webhook.mjs`) -> signature verified -> key issued -> email sent -> Discord sale notification.
 
-Admin console: `admin/index.html` (noindex, unlinked) calls `admin.mjs` with `x-admin-token`. If `ADMIN_TOTP_SECRET` is set, unlock also needs a 6 digit code and returns a 12 hour `x-admin-session`.
+Admin console: `public/admin/index.html` (noindex, unlinked) calls `admin.mjs` with `x-admin-token`. If `ADMIN_TOTP_SECRET` is set, unlock also needs a 6 digit code and returns a 12 hour `x-admin-session`.
 
 Scheduled functions: `scheduled-uptime` (every 15 min, feeds the status page), `scheduled-discord` (daily role and ticket cleanup), `scheduled-cleanup` (daily pruning), `scheduled-mailq` (every 30 min, retries failed key emails up to 6 times, then alerts), `scheduled-weekly` (Monday 8 AM Toronto summary to Discord), `scheduled-backup`, `scheduled-reminders`.
 
-Root files that are not pages (`bot/`, `scripts/`, `netlify/`, `CLAUDE.md`, `package.json` and so on) are blocked by 404 rules in `netlify.toml`, because the site publishes the repo root.
+Netlify publishes `public/` only, so `bot/`, `scripts/`, `netlify/`, docs and config are never served. The 404 rules in `netlify.toml` for those paths stay as a second guard.
 
 Discord interactions (`discord-interactions.mjs`): ticket panel buttons, key verification modal, guided purchase flow. Private ticket channels in OPEN/CLOSED TICKETS categories. REST helpers in `netlify/lib/discord.mjs`.
 
@@ -46,4 +44,4 @@ Status bot (`bot/`): Node.js app using `ws` for Discord gateway. Health-checks u
 - **Never commit:** `node_modules/`, `.env.local`, `dl/` contents.
 - **No AI slop in prose or UI copy.** No emojis, no em dashes. Keep text minimal and direct.
 
-Assets are cached for a day. After changing anything in `assets/`, bump the `?v=` date on its links in every page (one sed across `*.html`), or buyers keep the old file.
+Assets are cached for a day. After changing anything in `assets/`, bump the `?v=` date on its links in every page (one sed across `public/*.html`), or buyers keep the old file.
