@@ -10,7 +10,16 @@
 // the point of the registry is that swapping processors is an env change, not a
 // code change. no sdk, no npm install, plain fetch.
 import { createHmac, createHash, timingSafeEqual, randomBytes } from 'node:crypto';
-import { TIERS } from './core.mjs';
+import { TIERS, tierOf } from './core.mjs';
+
+/* the amount sent to a processor: the server-computed price when one was
+   passed (crypto discount, upgrade difference), otherwise the tier price.
+   anything that is not a positive finite number is a bug, so refuse it. */
+const amountFor = (price, t) => {
+  const n = price === undefined || price === null ? t.price : Number(price);
+  if (!Number.isFinite(n) || n <= 0 || n > t.price) throw new Error('bad_amount');
+  return Math.round(n * 100) / 100;
+};
 
 /* every provider must key its pending order on the reference the processor will
    echo back in the callback, not on the processor's own invoice id. nowpayments
@@ -57,10 +66,11 @@ const nowpayments = {
   // callback, so an invoice could be created and paid but never fulfilled.
   configured: () => Boolean(process.env.NOWPAYMENTS_API_KEY && process.env.NOWPAYMENTS_IPN_SECRET),
   async create({ tier, email, origin, price }) {
-    const t = TIERS[tier];
+    const t = tierOf(tier);
+    if (!t) throw new Error('bad_tier');
     const order = newOrder(tier);
     const data = await post('https://api.nowpayments.io/v1/invoice', JSON.stringify({
-      price_amount: price || t.price,
+      price_amount: amountFor(price, t),
       price_currency: 'usd',
       order_id: order,
       order_description: `${t.product ? t.product[0].toUpperCase() + t.product.slice(1) : 'Onyx'} ${t.label}`,
@@ -97,11 +107,12 @@ const payop = {
   methods: ['visa', 'mastercard', 'paypal', 'crypto'],
   configured: () => Boolean(process.env.PAYOP_PUBLIC_KEY && process.env.PAYOP_SECRET),
   async create({ tier, email, origin, price }) {
-    const t = TIERS[tier];
+    const t = tierOf(tier);
+    if (!t) throw new Error('bad_tier');
     const order = newOrder(tier);
     const data = await post('https://api.payop.com/v1/invoices/create', JSON.stringify({
       publicKey: process.env.PAYOP_PUBLIC_KEY,
-      order: { id: order, amount: price || t.price, currency: 'USD', description: `${t.product ? t.product[0].toUpperCase() + t.product.slice(1) : 'Onyx'} ${t.label}` },
+      order: { id: order, amount: amountFor(price, t), currency: 'USD', description: `${t.product ? t.product[0].toUpperCase() + t.product.slice(1) : 'Onyx'} ${t.label}` },
       payerEmail: email,
       language: 'en',
       resultUrl: `${origin}/checkout.html?paid=1`,
@@ -129,10 +140,11 @@ const cryptomus = {
   methods: ['btc', 'eth', 'usdt', 'trx', 'ltc'],
   configured: () => Boolean(process.env.CRYPTOMUS_MERCHANT && process.env.CRYPTOMUS_KEY),
   async create({ tier, email, origin, price }) {
-    const t = TIERS[tier];
+    const t = tierOf(tier);
+    if (!t) throw new Error('bad_tier');
     const order = newOrder(tier);
     const body = JSON.stringify({
-      amount: String(price || t.price),
+      amount: String(amountFor(price, t)),
       currency: 'USD',
       order_id: order,
       url_return: `${origin}/checkout.html?paid=1`,
@@ -195,12 +207,15 @@ const paypal = {
   id: 'paypal',
   label: 'paypal',
   methods: ['paypal'],
-  configured: () => Boolean(process.env.PAYPAL_CLIENT_ID && process.env.PAYPAL_SECRET),
+  // the webhook id is required too: without it verify() refuses every
+  // callback, so buyers would pay and never get a key.
+  configured: () => Boolean(process.env.PAYPAL_CLIENT_ID && process.env.PAYPAL_SECRET && process.env.PAYPAL_WEBHOOK_ID),
   async create({ tier, email, origin, price }) {
-    const t = TIERS[tier];
+    const t = tierOf(tier);
+    if (!t) throw new Error('bad_tier');
     const order = newOrder(tier);
     const token = await paypalAuth();
-    const finalPrice = price || t.price;
+    const finalPrice = amountFor(price, t);
     const data = await post(`${paypalBase()}/v2/checkout/orders`, JSON.stringify({
       intent: 'CAPTURE',
       purchase_units: [{

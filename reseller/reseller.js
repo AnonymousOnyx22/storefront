@@ -103,7 +103,7 @@ async function preview() {
       <div class="r-preview">
         ${esc(res.qty)}x ${esc(res.tier)} at $${esc(res.unitPrice)} each (${esc(res.discount)} off)<br>
         <span class="total">total: $${esc(res.total)}</span><br>
-        <span style="color:#888">payment: crypto only. contact admin to arrange payment before confirming.</span>
+        <span style="color:#888">paid from your prepaid balance ($${esc((res.balance || 0).toFixed(2))}). contact admin to top up.</span>
         <br><button class="r-confirm" id="confirm-btn">confirm order</button>
       </div>`;
     document.getElementById('confirm-btn').addEventListener('click', () => confirmBuy(tier, qty));

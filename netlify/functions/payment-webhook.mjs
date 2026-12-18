@@ -6,9 +6,10 @@
 import {
   TIERS, maskKey, json, getOrder, getOrderByKey, issueKey, sendKeyEmail, takePending, normEmail, notify, siteUrl,
   alreadyFulfilled, markFulfilled, saveOrder, touch, giftEmail, upgradeEmail, sendEmail,
+  store, limited, mdSafe,
 } from '../lib/core.mjs';
 import { providerById, available, PROVIDERS } from '../lib/payments.mjs';
-import { searchMembers, assignRole } from '../lib/discord.mjs';
+import { removeRole } from '../lib/discord.mjs';
 import { redeemReferral } from './referral.mjs';
 
 const PAID = {
@@ -74,12 +75,32 @@ const handle = async event => {
   }
   if (!valid) {
     console.error('slate webhook: bad signature from', provider.id);
-    notify('WEBHOOK ERROR: bad signature', [`provider: ${provider.id}`], 'error').catch(() => {});
+    // anyone can post junk here, so alert at most once per 10 minutes per provider.
+    if (!(await limited(`badsig:${provider.id}`, 1, 600_000))) {
+      notify('WEBHOOK ERROR: bad signature', [`provider: ${provider.id}`, 'further bad-signature alerts muted for 10 minutes'], 'error').catch(() => {});
+    }
     return json(400, { error: 'bad_signature' });
   }
 
   let body;
   try { body = JSON.parse(raw); } catch (e) { return json(400, { error: 'bad_json' }); }
+
+  // money taken back: revoke the key it paid for.
+  const clawback = clawbackOf(provider.id, body);
+  if (clawback) return handleClawback(provider.id, clawback, body);
+
+  // underpaid crypto: never issue, but tell the owner so it can be settled by hand.
+  if (provider.id === 'nowpayments' && (body.payment_status === 'partially_paid')) {
+    const r = String(body.order_id || '');
+    if (!(await limited(`partial:${r}`, 1, 86_400_000))) {
+      notify('UNDERPAID CRYPTO ORDER', [
+        `order: ${mdSafe(r)}`,
+        `paid: ${mdSafe(body.actually_paid)} ${mdSafe(body.pay_currency || '')} of ${mdSafe(body.pay_amount)}`,
+        'no key issued. refund the difference or ask the buyer to pay the rest.',
+      ], 'error').catch(() => {});
+    }
+    return json(200, { ok: true, ignored: 'partially_paid' });
+  }
 
   // always answer 200 to a verified callback the processor may retry, even if we ignore it
   if (!paid(provider.id, body)) return json(200, { ok: true, ignored: 'not_paid' });
@@ -163,6 +184,14 @@ const handle = async event => {
 
   // stamp before the side effects so a retry after a lost response is a no-op.
   await markFulfilled(provider.id, ref);
+  try {
+    await store().setJSON(`paidref:${provider.id}:${ref}`, { keys: issuedAccounts.map(a => a.key), email });
+  } catch (e) { console.error('slate: payment index failed', e && e.message); }
+  if (captureEvidence?.captureId) {
+    try {
+      await store().setJSON(`cap:${captureEvidence.captureId}`, { keys: issuedAccounts.map(a => a.key), email });
+    } catch (e) { console.error('slate: capture index failed', e && e.message); }
+  }
 
   let allEmailed = true;
   for (const acct of issuedAccounts) {
@@ -189,21 +218,11 @@ const handle = async event => {
   evidence.downloadUrl = `${siteUrl()}/.netlify/functions/download?key=${encodeURIComponent(primaryAcct.key)}`;
   await saveOrder(primaryAcct);
 
-  // try to assign verified buyer role if a discord username was provided at checkout
+  /* the buyer role is no longer handed out by searching the server for the
+     name typed at checkout: discord's search matches name prefixes, so it gave
+     the role to whoever matched first. buyers get it from the verify button in
+     discord, which ties the key to the account that clicks it. */
   const discordTag = pending?.discord || '';
-  const verifiedRole = process.env.DISCORD_VERIFIED_ROLE_ID || '';
-  let roleAssigned = false;
-  if (discordTag && verifiedRole) {
-    try {
-      const members = await searchMembers(discordTag, 1);
-      if (members && members.length && members[0].user) {
-        await assignRole(members[0].user.id, verifiedRole);
-        roleAssigned = true;
-      }
-    } catch (e) {
-      console.error('slate: discord role assignment failed', e && e.message);
-    }
-  }
 
   // referral: reward the referrer if a code was used at checkout
   if (pending?.referralCode) {
@@ -220,12 +239,81 @@ const handle = async event => {
     { name: 'buyer', value: primaryAcct.email },
     { name: 'provider', value: provider.id },
     { name: 'email', value: allEmailed ? 'delivered' : 'PARTIAL OR FAILED' },
-    ...(discordTag ? [{ name: 'discord', value: `${discordTag}${roleAssigned ? ' (role assigned)' : ' (not found in server)'}` }] : []),
+    ...(discordTag ? [{ name: 'discord', value: `${mdSafe(discordTag)} (gets the role via the verify button)` }] : []),
     { name: 'admin', value: `[open console](${siteUrl()}/admin)`, inline: false },
   ]).catch(() => {});
 
   return json(200, { ok: true, issued: true, provider: provider.id, emailed: allEmailed, keys: issuedAccounts.length });
 };
+
+/* ---------- refunds, reversals, chargebacks ----------
+   paypal sends these once the webhook is subscribed to PAYMENT.CAPTURE.REFUNDED,
+   PAYMENT.CAPTURE.REVERSED and CUSTOMER.DISPUTE.CREATED. nowpayments sends
+   payment_status "refunded". the key that money paid for is revoked and the
+   owner is told; a dispute only flags (the owner may win it), a refund or
+   reversal revokes. */
+function clawbackOf(providerId, body) {
+  if (providerId === 'paypal') {
+    const t = body.event_type || '';
+    const r = body.resource || {};
+    if (t === 'PAYMENT.CAPTURE.REVERSED') return { kind: 'reversal', captureId: r.id, revoke: true };
+    if (t === 'PAYMENT.CAPTURE.REFUNDED') {
+      const up = (r.links || []).find(l => l.rel === 'up');
+      const captureId = up?.href ? up.href.split('/').pop() : null;
+      return { kind: 'refund', captureId, revoke: true };
+    }
+    if (t === 'CUSTOMER.DISPUTE.CREATED') {
+      const tx = (r.disputed_transactions || [])[0] || {};
+      return { kind: 'dispute', captureId: tx.seller_transaction_id, revoke: false };
+    }
+    return null;
+  }
+  if (providerId === 'nowpayments' && body.payment_status === 'refunded') {
+    return { kind: 'refund', orderRef: String(body.order_id || ''), revoke: true };
+  }
+  return null;
+}
+
+async function handleClawback(providerId, c, body) {
+  let keys = [];
+  try {
+    if (c.captureId) {
+      const idx = await store().get(`cap:${c.captureId}`, { type: 'json' });
+      keys = idx?.keys || [];
+    } else if (c.orderRef) {
+      const idx = await store().get(`paidref:${providerId}:${c.orderRef}`, { type: 'json' });
+      keys = idx?.keys || [];
+    }
+  } catch (e) { /* fall through to the owner alert */ }
+
+  const done = [];
+  for (const key of keys) {
+    const acct = await getOrderByKey(key);
+    if (!acct) continue;
+    if (c.revoke && !acct.revoked) {
+      acct.revoked = true;
+      acct.revokedAt = Date.now();
+      touch(acct, 'revoked', `${providerId} ${c.kind}`);
+      await saveOrder(acct);
+      const roleId = process.env.DISCORD_VERIFIED_ROLE_ID || '';
+      if (acct.discordId && roleId) removeRole(acct.discordId, roleId).catch(() => {});
+    } else {
+      touch(acct, 'flagged', `${providerId} ${c.kind} opened`);
+      await saveOrder(acct);
+    }
+    done.push(maskKey(key));
+  }
+
+  notify(`PAYMENT ${c.kind.toUpperCase()}`, [
+    `provider: ${providerId}`,
+    done.length
+      ? `${c.revoke ? 'revoked' : 'flagged'}: ${done.join(', ')}`
+      : `no matching key found automatically (ref ${mdSafe(c.captureId || c.orderRef || 'none')}). check the admin console.`,
+    c.kind === 'dispute' ? 'answer the dispute with the evidence saved on the order.' : '',
+  ], 'error').catch(() => {});
+
+  return json(200, { ok: true, clawback: c.kind, keys: done.length });
+}
 
 // v1 handler shim loses the blob context; serve() runs it as a v2 function.
 import { serve } from '../lib/core.mjs';
