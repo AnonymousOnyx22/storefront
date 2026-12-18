@@ -4,8 +4,17 @@
 import {
   json, readBody, isEmail, normEmail, normKey, isKey,
   getOrder, getOrderByKey, saveOrder, expiresAt, isRevoked, touch,
-  limited, store, TIERS, notify, safeEq,
+  limited, store, TIERS, notify, safeEq, canonEmail,
 } from '../lib/core.mjs';
+import { randomBytes } from 'node:crypto';
+
+const CODE_ABC = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const newCode = () => {
+  const b = randomBytes(8);
+  let s = '';
+  for (let i = 0; i < 8; i++) s += CODE_ABC[b[i] % CODE_ABC.length];
+  return s;
+};
 
 const MAX_USES = 10;
 const REWARD_DAYS = 3;
@@ -36,7 +45,13 @@ const handle = async event => {
   if (action === 'create') {
     const existing = acct.referralCode;
     if (existing) return json(200, { ok: true, code: existing, uses: acct.referralUses || 0, max: MAX_USES });
-    const code = email.split('@')[0].slice(0, 6).toUpperCase().replace(/[^A-Z0-9]/g, '') + Math.random().toString(36).slice(2, 6).toUpperCase();
+    // random and unguessable, and never written over someone else's code.
+    let code = null;
+    for (let i = 0; i < 5 && !code; i++) {
+      const c = newCode();
+      if (!(await s.get(`ref:${c}`, { type: 'text' }))) code = c;
+    }
+    if (!code) return json(503, { error: 'try_again' });
     acct.referralCode = code;
     acct.referralUses = 0;
     await saveOrder(acct);
@@ -59,14 +74,19 @@ const handle = async event => {
 
 // called by payment-webhook when a referral code is on the pending record
 export async function redeemReferral(code, buyerEmail) {
-  if (!code) return null;
+  if (!code || !/^[A-Z0-9]{4,16}$/.test(code)) return null;
   const s = store();
   const referrerEmail = await s.get(`ref:${code}`, { type: 'text' });
   if (!referrerEmail) return null;
   const referrer = await getOrder(referrerEmail);
   if (!referrer || isRevoked(referrer)) return null;
   if ((referrer.referralUses || 0) >= MAX_USES) return null;
-  if (referrerEmail === buyerEmail) return null;
+  // no self-referral through +aliases or gmail dots
+  if (canonEmail(referrerEmail) === canonEmail(buyerEmail)) return null;
+  // each buyer counts once per code, so repeat purchases cannot farm days
+  const usedId = `refused:${code}:${canonEmail(buyerEmail)}`;
+  if (await s.get(usedId, { type: 'text' })) return null;
+  await s.set(usedId, String(Date.now()));
 
   const t = TIERS[referrer.tier];
   if (!t || t.days == null) {
