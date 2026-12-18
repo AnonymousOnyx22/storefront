@@ -70,14 +70,14 @@ const handle = async event => {
   try { valid = Boolean(await provider.verify(raw, headers)); } catch (e) { verifyError = e; }
   if (verifyError) {
     console.error('slate webhook: verify network error from', provider.id, verifyError.message);
-    notify('WEBHOOK ERROR: verify failed', [`provider: ${provider.id}`, `error: ${verifyError.message}`], 'error').catch(() => {});
+    await notify('WEBHOOK ERROR: verify failed', [`provider: ${provider.id}`, `error: ${verifyError.message}`], 'error').catch(() => {});
     return json(500, { error: 'verify_failed' });
   }
   if (!valid) {
     console.error('slate webhook: bad signature from', provider.id);
     // anyone can post junk here, so alert at most once per 10 minutes per provider.
     if (!(await limited(`badsig:${provider.id}`, 1, 600_000))) {
-      notify('WEBHOOK ERROR: bad signature', [`provider: ${provider.id}`, 'further bad-signature alerts muted for 10 minutes'], 'error').catch(() => {});
+      await notify('WEBHOOK ERROR: bad signature', [`provider: ${provider.id}`, 'further bad-signature alerts muted for 10 minutes'], 'error').catch(() => {});
     }
     return json(400, { error: 'bad_signature' });
   }
@@ -93,7 +93,7 @@ const handle = async event => {
   if (provider.id === 'nowpayments' && (body.payment_status === 'partially_paid')) {
     const r = String(body.order_id || '');
     if (!(await limited(`partial:${r}`, 1, 86_400_000))) {
-      notify('UNDERPAID CRYPTO ORDER', [
+      await notify('UNDERPAID CRYPTO ORDER', [
         `order: ${mdSafe(r)}`,
         `paid: ${mdSafe(body.actually_paid)} ${mdSafe(body.pay_currency || '')} of ${mdSafe(body.pay_amount)}`,
         'no key issued. refund the difference or ask the buyer to pay the rest.',
@@ -123,7 +123,7 @@ const handle = async event => {
       const capture = await provider.capture(body.resource.id);
       if (capture.status !== 'COMPLETED') {
         console.error('slate webhook: paypal capture not completed', capture.status);
-        notify('WEBHOOK ERROR: PayPal capture incomplete', [`status: ${capture.status}`, `order: ${body.resource.id}`], 'error').catch(() => {});
+        await notify('WEBHOOK ERROR: PayPal capture incomplete', [`status: ${capture.status}`, `order: ${body.resource.id}`], 'error').catch(() => {});
         return json(200, { ok: true, ignored: 'capture_incomplete', status: capture.status });
       }
       const cap = capture.purchase_units?.[0]?.payments?.captures?.[0];
@@ -140,7 +140,7 @@ const handle = async event => {
       };
     } catch (e) {
       console.error('slate webhook: paypal capture failed', e && e.message);
-      notify('WEBHOOK ERROR: PayPal capture failed', [`error: ${e && e.message}`, `order: ${body.resource?.id || 'unknown'}`], 'error').catch(() => {});
+      await notify('WEBHOOK ERROR: PayPal capture failed', [`error: ${e && e.message}`, `order: ${body.resource?.id || 'unknown'}`], 'error').catch(() => {});
       return json(500, { error: 'capture_failed' });
     }
   }
@@ -152,7 +152,7 @@ const handle = async event => {
 
   if (!email || !TIERS[tier]) {
     console.error('slate webhook: no pending order for', provider.id, ref);
-    notify('WEBHOOK WARNING: unknown order', [`provider: ${provider.id}`, `ref: ${ref || 'none'}`], 'error').catch(() => {});
+    await notify('WEBHOOK WARNING: unknown order', [`provider: ${provider.id}`, `ref: ${ref || 'none'}`], 'error').catch(() => {});
     return json(200, { ok: true, ignored: 'unknown_order', ref });
   }
 
@@ -218,7 +218,7 @@ const handle = async event => {
     if (!sent.emailed) {
       allEmailed = false;
       console.error('slate: key email failed', sent.reason, acct.email);
-      notify('KEY EMAIL FAILED', [`buyer: ${acct.email}`, `key: ${maskKey(acct.key)}`, `reason: ${sent.reason || 'unknown'}`], 'error').catch(() => {});
+      await notify('KEY EMAIL FAILED', [`buyer: ${acct.email}`, `key: ${maskKey(acct.key)}`, `reason: ${sent.reason || 'unknown'}`], 'error').catch(() => {});
     }
   }
 
@@ -236,13 +236,13 @@ const handle = async event => {
 
   // referral: reward the referrer if a code was used at checkout
   if (pending?.referralCode) {
-    redeemReferral(pending.referralCode, email).catch(e =>
+    await redeemReferral(pending.referralCode, email).catch(e =>
       console.error('slate: referral redeem error', e && e.message)
     );
   }
 
   const keyList = issuedAccounts.map(a => `${maskKey(a.key)} (${TIERS[a.tier]?.product || 'onyx'})`).join('\n');
-  notify(isBundle ? 'BUNDLE SALE' : 'SALE', [], 'sale', [
+  await notify(isBundle ? 'BUNDLE SALE' : 'SALE', [], 'sale', [
     { name: 'key(s)', value: keyList },
     { name: 'tier', value: TIERS[tier].label },
     { name: 'price', value: `$${TIERS[tier].price}` },
@@ -314,7 +314,7 @@ async function handleClawback(providerId, c, body) {
     done.push(maskKey(key));
   }
 
-  notify(`PAYMENT ${c.kind.toUpperCase()}`, [
+  await notify(`PAYMENT ${c.kind.toUpperCase()}`, [
     `provider: ${providerId}`,
     done.length
       ? `${c.revoke ? 'revoked' : 'flagged'}: ${done.join(', ')}`

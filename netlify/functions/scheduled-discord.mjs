@@ -69,7 +69,7 @@ export default async () => {
   try { out.roles = await sweepRoles(); } catch (e) { out.roles = { error: String(e && e.message || e) }; }
   try { out.tickets = await cleanTickets(); } catch (e) { out.tickets = { error: String(e && e.message || e) }; }
   if (out.roles?.error || out.tickets?.error || out.roles?.failed) {
-    notify('DISCORD HOUSEKEEPING PROBLEM', [JSON.stringify(out).slice(0, 900)], 'error').catch(() => {});
+    await notify('DISCORD HOUSEKEEPING PROBLEM', [JSON.stringify(out).slice(0, 900)], 'error').catch(() => {});
   }
   console.log('scheduled-discord', JSON.stringify(out));
   return new Response(JSON.stringify(out), { headers: { 'content-type': 'application/json' } });

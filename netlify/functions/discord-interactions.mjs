@@ -63,8 +63,8 @@ async function ticketGate(user) {
 async function rememberTicket(user, channelId) {
   try { await store().setJSON(userTicketId(user.id), { channelId, at: Date.now() }); } catch (e) {}
 }
-function ticketFailed(label) {
-  notify('DISCORD TICKET FAILED', [`could not create a ${label} ticket channel. the open tickets category may be full (discord allows 50 channels per category) or the bot lost Manage Channels.`], 'error').catch(() => {});
+async function ticketFailed(label) {
+  await notify('DISCORD TICKET FAILED', [`could not create a ${label} ticket channel. the open tickets category may be full (discord allows 50 channels per category) or the bot lost Manage Channels.`], 'error').catch(() => {});
   return ephemeral('Could not open a ticket right now. Try again in a few minutes, or message staff directly.');
 }
 
@@ -366,7 +366,7 @@ async function handleVerifySubmit(interaction) {
 
   const ok = await assignRole(user.id, roleId);
   if (!ok) {
-    notify('DISCORD ROLE FAILED', ['could not give Verified Buyer. check the bot role sits above Verified Buyer and DISCORD_VERIFIED_ROLE_ID is right.'], 'error').catch(() => {});
+    await notify('DISCORD ROLE FAILED', ['could not give Verified Buyer. check the bot role sits above Verified Buyer and DISCORD_VERIFIED_ROLE_ID is right.'], 'error').catch(() => {});
     return ephemeral('Your key is valid, but the role could not be added right now. Staff have been told.');
   }
 

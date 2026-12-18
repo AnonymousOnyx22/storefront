@@ -214,7 +214,6 @@ mmenu && $('.close', mmenu).addEventListener('click', () => { closeMenu(); menuB
 const PAL_ITEMS = [
   { k: 'home', d: 'back to the start', go: 'index.html' },
   { k: 'products', d: 'everything we ship', go: 'products.html' },
-  { k: 'basalt', d: 'Rust External with ESP and Aimbot', go: 'basalt.html' },
   { k: 'install', d: 'step by step setup guide', go: 'guide.html' },
   { k: 'help', d: 'activation, resets, refunds', go: 'help.html' },
   { k: 'pricing', d: 'tiers and what you get', go: 'index.html#pricing' },
@@ -572,7 +571,7 @@ old setup traces        ${spoofed ? '[OK]' : '[--]'}</pre>
             <pre><a href="guide.html">install guide</a>       step by step, with pictures
 <a href="help.html">help &amp; faq</a>          activation, resets, refunds
 <a href="login.html">my key</a>             your account and resets
-<a href="pricing.html">pricing</a>            which tier fits</pre>
+<a href="index.html#pricing">pricing</a>            which tier fits</pre>
           </div>
           <div class="hud-sub-actions">
             <button type="button" class="primary" data-sub="menu">[1] &lt;&lt; BACK TO MENU</button>
@@ -791,6 +790,7 @@ per key     $${(PRICE[plan] * disc).toFixed(2)}`;
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ page }),
+    keepalive: true,
   }).catch(() => {});
 })();
 

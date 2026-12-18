@@ -266,7 +266,7 @@ const handle = async event => {
       await saveOrder(acct);
       await markFulfilled(provider, ref);
       const sent = await sendKeyEmail(acct);
-      notify('SALE', [], 'sale', [
+      await notify('SALE', [], 'sale', [
         { name: 'key', value: maskKey(acct.key) },
         { name: 'tier', value: TIERS[tier].label },
         { name: 'price', value: `$${TIERS[tier].price}` },
@@ -372,7 +372,7 @@ const handle = async event => {
         at: Date.now(), amount, note: String(body.note || '').slice(0, 120), after: reseller.balance,
       }];
       await saveReseller(reseller);
-      notify('RESELLER BALANCE', [], 'sale', [
+      await notify('RESELLER BALANCE', [], 'sale', [
         { name: 'reseller', value: reseller.name },
         { name: 'change', value: `${amount > 0 ? '+' : ''}$${amount.toFixed(2)}` },
         { name: 'balance', value: `$${reseller.balance.toFixed(2)}` },

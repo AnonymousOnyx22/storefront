@@ -20,6 +20,7 @@ const handle = async event => {
   if (!tierDef) return json(400, { error: 'bad_tier' });
   if (await limited(`gift:${sender}`, 10)) return json(429, { error: 'rate_limited' });
   if (await limited(`gift:ip:${clientIp(event)}`, 20, 600_000)) return json(429, { error: 'rate_limited' });
+  if (await limited(`gift:to:${canonEmail(recipient)}`, 5, 3_600_000)) return json(429, { error: 'rate_limited' });
 
   const provider = chooseProvider(body.provider);
   if (!provider) return json(503, { error: 'no_payment' });
@@ -28,20 +29,22 @@ const handle = async event => {
   const basePrice = tierDef.price;
   const price = isCrypto ? Math.round(basePrice * 0.95 * 100) / 100 : basePrice;
 
-  const session = await provider.create({
-    tier,
-    email: recipient,
-    origin: originOf(event),
-    price,
-  });
-
-  await putPending(provider.id, session.id, {
-    email: recipient,
-    tier,
-    gift: true,
-    senderEmail: sender,
-    cryptoDiscount: isCrypto || undefined,
-  });
+  // the payer is the sender, so receipts and any dispute go to them. the key
+  // still goes to the recipient (pending.email).
+  let session;
+  try {
+    session = await provider.create({ tier, email: sender, origin: originOf(event), price });
+    await putPending(provider.id, session.id, {
+      email: recipient,
+      tier,
+      gift: true,
+      senderEmail: sender,
+      cryptoDiscount: isCrypto || undefined,
+    });
+  } catch (e) {
+    console.error('slate gift:', provider.id, e && e.message);
+    return json(502, { error: 'payment_failed', provider: provider.id });
+  }
 
   return json(200, { ok: true, url: session.url, provider: provider.id, ref: session.id, price });
 };

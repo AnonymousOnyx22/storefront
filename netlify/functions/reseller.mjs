@@ -153,7 +153,7 @@ const handle = async event => {
     reseller.lastOrder = Date.now();
     await saveReseller(reseller);
 
-    notify('RESELLER BULK ORDER', [], 'sale', [
+    await notify('RESELLER BULK ORDER', [], 'sale', [
       { name: 'reseller', value: reseller.name },
       { name: 'tier', value: tierDef.label },
       { name: 'qty', value: String(qty) },

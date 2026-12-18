@@ -35,7 +35,7 @@ const handle = async event => {
   let acct = await getOrder(email);
   if (!acct || !safeEq(acct.key, key)) {
     const byKey = await getOrderByKey(key);
-    if (byKey && safeEq(byKey.email, email)) acct = byKey;
+    if (byKey && safeEq(normEmail(byKey.email), email)) acct = byKey;
     else return json(401, { error: 'no_order' });
   }
   if (isRevoked(acct)) return json(403, { error: 'revoked' });

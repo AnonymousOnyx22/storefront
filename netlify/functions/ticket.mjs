@@ -45,7 +45,7 @@ const handle = async event => {
 
   /* the ticket is already safe in blobs. a dead webhook must never cost the
      buyer their submission, so this is fire and forget. */
-  notify(`TICKET #${id.slice(-6)}`, [mdSafe(subject)], 'warn', [
+  await notify(`TICKET #${id.slice(-6)}`, [mdSafe(subject)], 'warn', [
     { name: 'from', value: email },
     ...(rec.key ? [{ name: 'key', value: maskKey(rec.key) }] : []),
     { name: 'message', value: mdSafe(text.slice(0, 800)), inline: false },

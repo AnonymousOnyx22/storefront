@@ -23,7 +23,7 @@ const handle = async event => {
   const entry = {
     product, version, event: ev, error: error || null,
     os: os || null, arch: arch || null,
-    at: Date.now(), ip: ip.slice(0, 15),
+    at: Date.now(),
   };
 
   // store under a time-partitioned key for easy cleanup
@@ -37,8 +37,10 @@ const handle = async event => {
   }
 
   // alert on crashes
-  if (ev === 'crash' || ev === 'fatal') {
-    notify('CLIENT CRASH', [
+  // one alert per product, version and error per hour, so a crash loop on
+  // many pcs does not flood #errors. raw ips are never stored.
+  if ((ev === 'crash' || ev === 'fatal') && !(await limited(`telemetry:alert:${product}:${version}:${error.slice(0, 60)}`, 1, 3_600_000))) {
+    await notify('CLIENT CRASH', [
       `product: ${product} v${version}`,
       `error: ${error || 'none'}`,
       `os: ${os || 'unknown'}`,
