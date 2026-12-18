@@ -781,6 +781,37 @@ need recoil scripts? check out Flint at ${siteUrl()}/flint
   return { subject: `your ${prodName} key`, text, html };
 }
 
+/* key email retry queue. a failed delivery is saved as mailq:<key> and the
+   scheduled-mailq function retries it every 30 minutes, waiting longer each
+   time. the owner is alerted only when the last try fails. */
+export const MAILQ_MAX_TRIES = 6;
+
+export async function deliverEmail(acct, job = {}) {
+  if (job.kind === 'gift' && job.senderEmail) {
+    const { subject, text, html } = giftEmail(acct, job.senderEmail);
+    return sendEmail(acct.email, subject, text, html);
+  }
+  if (job.kind === 'upgrade' && job.fromTier) {
+    const { subject, text, html } = upgradeEmail(acct, job.fromTier);
+    return sendEmail(acct.email, subject, text, html);
+  }
+  return sendKeyEmail(acct);
+}
+
+export async function queueEmail(acct, job, reason) {
+  try {
+    await store().setJSON(`mailq:${acct.key}`, {
+      key: acct.key, email: acct.email, kind: job.kind || 'key',
+      senderEmail: job.senderEmail || null, fromTier: job.fromTier || null,
+      tries: 1, next: Date.now() + 30 * 60e3, reason: String(reason || '').slice(0, 300), at: Date.now(),
+    });
+    return true;
+  } catch (e) {
+    console.error('slate: mail queue write failed', e && e.message);
+    return false;
+  }
+}
+
 export async function sendKeyEmail(acct) {
   const apiKey = process.env.RESEND_API_KEY;
   if (!apiKey) return { emailed: false, reason: 'RESEND_API_KEY not set' };

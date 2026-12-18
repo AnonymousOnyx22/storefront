@@ -3,12 +3,42 @@ let TOKEN = '';
 let DATA = null;
 
 async function call(body) {
-  const r = await fetch(API, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ ...body, token: TOKEN }),
-  });
-  return r.json();
+  try {
+    const r = await fetch(API, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ...body, token: TOKEN }),
+      signal: AbortSignal.timeout(20000),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (r.status === 401) { logout('signed out, token no longer valid'); }
+    return j;
+  } catch (e) {
+    return { ok: false, error: 'network', message: 'could not reach the server, try again' };
+  }
+}
+
+function note(msg) {
+  const el = document.getElementById('r-note');
+  if (el) el.textContent = msg || '';
+}
+
+function logout(msg) {
+  TOKEN = '';
+  DATA = null;
+  sessionStorage.removeItem('reseller_token');
+  document.getElementById('dash').style.display = 'none';
+  document.getElementById('login').style.display = '';
+  document.getElementById('token-input').value = '';
+  document.getElementById('login-error').textContent = typeof msg === 'string' ? msg : '';
+}
+
+// one click at a time: disable the button while the request runs.
+async function busy(id, fn) {
+  const b = document.getElementById(id);
+  if (b && b.disabled) return;
+  if (b) b.disabled = true;
+  try { return await fn(); } finally { if (b) b.disabled = false; }
 }
 
 async function login() {
@@ -17,7 +47,8 @@ async function login() {
   TOKEN = t;
   const res = await call({ action: 'info' });
   if (!res.ok) {
-    document.getElementById('login-error').textContent = 'invalid token';
+    TOKEN = '';
+    document.getElementById('login-error').textContent = res.error === 'network' ? res.message : 'invalid token';
     return;
   }
   DATA = res;
@@ -66,14 +97,15 @@ function exportKeys() {
   a.href = URL.createObjectURL(blob);
   a.download = `slate-reseller-keys-${new Date().toISOString().slice(0,10)}.csv`;
   a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
 function copyAllKeys() {
   if (!DATA || !DATA.keys || !DATA.keys.length) return;
   const text = DATA.keys.map(k => k.key).join('\n');
-  navigator.clipboard.writeText(text).then(() => {
-    alert(DATA.keys.length + ' keys copied to clipboard');
-  });
+  navigator.clipboard.writeText(text).then(
+    () => note(DATA.keys.length + ' keys copied to clipboard'),
+    () => note('copy failed, use export CSV instead'));
 }
 
 function renderKeys(keys) {
@@ -113,7 +145,7 @@ async function preview() {
         <span style="color:#888">paid from your prepaid balance ($${esc((res.balance || 0).toFixed(2))}). contact admin to top up.</span>
         <br><button class="r-confirm" id="confirm-btn">confirm order</button>
       </div>`;
-    document.getElementById('confirm-btn').addEventListener('click', () => confirmBuy(tier, qty));
+    document.getElementById('confirm-btn').addEventListener('click', () => busy('confirm-btn', () => confirmBuy(tier, qty)));
   }
 }
 
@@ -131,8 +163,9 @@ async function confirmBuy(tier, qty) {
 }
 
 (function() {
-  document.getElementById('login-btn').addEventListener('click', login);
-  document.getElementById('preview-btn').addEventListener('click', preview);
+  document.getElementById('login-btn').addEventListener('click', () => busy('login-btn', login));
+  document.getElementById('preview-btn').addEventListener('click', () => busy('preview-btn', preview));
+  document.getElementById('logout-btn').addEventListener('click', () => logout());
   document.getElementById('export-btn').addEventListener('click', exportKeys);
   document.getElementById('copy-btn').addEventListener('click', copyAllKeys);
   document.getElementById('token-input').addEventListener('keydown', e => { if (e.key === 'Enter') login(); });

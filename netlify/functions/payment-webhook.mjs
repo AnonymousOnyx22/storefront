@@ -5,7 +5,7 @@
 // own scheme before anything is issued.
 import {
   TIERS, maskKey, json, getOrder, getOrderByKey, issueKey, sendKeyEmail, peekPending, dropPending, claimPayment, normEmail, notify, siteUrl,
-  alreadyFulfilled, markFulfilled, saveOrder, touch, giftEmail, upgradeEmail, sendEmail,
+  alreadyFulfilled, markFulfilled, saveOrder, touch, deliverEmail, queueEmail,
   store, limited, mdSafe,
 } from '../lib/core.mjs';
 import { providerById, available, PROVIDERS } from '../lib/payments.mjs';
@@ -205,20 +205,18 @@ const handle = async event => {
 
   let allEmailed = true;
   for (const acct of issuedAccounts) {
-    let sent;
-    if (pending?.gift && pending?.senderEmail) {
-      const { subject, text, html } = giftEmail(acct, pending.senderEmail);
-      sent = await sendEmail(acct.email, subject, text, html);
-    } else if (pending?.upgrade && pending?.fromTier) {
-      const { subject, text, html } = upgradeEmail(acct, pending.fromTier);
-      sent = await sendEmail(acct.email, subject, text, html);
-    } else {
-      sent = await sendKeyEmail(acct);
-    }
+    const job = pending?.gift && pending?.senderEmail ? { kind: 'gift', senderEmail: pending.senderEmail }
+      : pending?.upgrade && pending?.fromTier ? { kind: 'upgrade', fromTier: pending.fromTier }
+      : { kind: 'key' };
+    const sent = await deliverEmail(acct, job);
     if (!sent.emailed) {
       allEmailed = false;
       console.error('slate: key email failed', sent.reason, acct.email);
-      await notify('KEY EMAIL FAILED', [`buyer: ${acct.email}`, `key: ${maskKey(acct.key)}`, `reason: ${sent.reason || 'unknown'}`], 'error').catch(() => {});
+      const queued = await queueEmail(acct, job, sent.reason);
+      // a queued email retries by itself; only tell the owner now if it could not be queued
+      if (!queued) {
+        await notify('KEY EMAIL FAILED', [`buyer: ${acct.email}`, `key: ${maskKey(acct.key)}`, `reason: ${sent.reason || 'unknown'}`, 'not queued for retry'], 'error').catch(() => {});
+      }
     }
   }
 

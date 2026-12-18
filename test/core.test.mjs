@@ -222,3 +222,34 @@ test('ten wrong admin tokens lock that address out', async () => {
   assert.equal(r.status, 429);
   delete process.env.ADMIN_TOKEN;
 });
+
+test('failed key emails retry, then alert once after the last try', async () => {
+  const { retryMail } = await import('../netlify/functions/scheduled-mailq.mjs');
+  const acct = await core.issueKey('retry@example.com', 'month', null);
+  assert.ok(await core.queueEmail(acct, { kind: 'key' }, 'resend 500'));
+  // no RESEND_API_KEY: every try fails until it gives up
+  let now = Date.now();
+  let gaveUp = 0;
+  for (let i = 0; i < core.MAILQ_MAX_TRIES + 1; i++) {
+    now += 10 * 3600e3;
+    gaveUp += (await retryMail(now)).gaveUp;
+  }
+  // earlier tests also queued emails (no email key in tests), so at least this one gave up
+  assert.ok(gaveUp >= 1);
+  assert.equal(await core.store().get(`mailq:${acct.key}`), null);
+
+  // with email working, the next run sends it and clears the record
+  await core.queueEmail(acct, { kind: 'key' }, 'resend 500');
+  process.env.RESEND_API_KEY = 'test';
+  const real = globalThis.fetch;
+  globalThis.fetch = (url, opts) => String(url).startsWith('https://api.resend.com')
+    ? Promise.resolve(new Response('{}', { status: 200 })) : real(url, opts);
+  try {
+    const r = await retryMail(Date.now() + 3600e3);
+    assert.ok(r.sent >= 1);
+  } finally {
+    globalThis.fetch = real;
+    delete process.env.RESEND_API_KEY;
+  }
+  assert.equal(await core.store().get(`mailq:${acct.key}`), null);
+});
