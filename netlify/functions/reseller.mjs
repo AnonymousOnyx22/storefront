@@ -3,7 +3,7 @@
 // auth is a reseller token stored in the blob store. crypto-only for bulk.
 import {
   json, readBody, store, limited, issueKey, sendKeyEmail, notify,
-  TIERS, normEmail, isEmail, touch, serve,
+  sellableTier, normEmail, isEmail, touch, serve, getOrder,
 } from '../lib/core.mjs';
 
 const VOLUME_TIERS = [
@@ -68,6 +68,7 @@ const handle = async event => {
       stats: {
         totalKeys: (reseller.keys || []).length,
         totalSpent: reseller.totalSpent || 0,
+        balance: Number(reseller.balance || 0),
       },
       volumeTiers: VOLUME_TIERS,
     });
@@ -76,14 +77,15 @@ const handle = async event => {
   if (action === 'buy') {
     const tier = body.tier;
     const qty = Math.min(Math.max(parseInt(body.qty, 10) || 0, 1), 100);
-    const emails = (body.emails || []).slice(0, qty).map(e => normEmail(e)).filter(isEmail);
+    const emails = (Array.isArray(body.emails) ? body.emails : []).slice(0, qty).map(e => normEmail(e)).filter(isEmail);
 
-    if (!TIERS[tier] || TIERS[tier].retired) return json(400, { error: 'bad_tier' });
-    if (TIERS[tier].bundle) return json(400, { error: 'no_bundle', message: 'Bundle tiers cannot be purchased through the reseller portal. Buy individual product tiers instead.' });
+    const tierDef = sellableTier(tier);
+    if (!tierDef) return json(400, { error: 'bad_tier' });
+    if (tierDef.bundle) return json(400, { error: 'no_bundle', message: 'Bundle tiers cannot be purchased through the reseller portal. Buy individual product tiers instead.' });
     if (qty < 5) return json(400, { error: 'min_5_keys', message: 'Minimum bulk order is 5 keys.' });
 
     const discount = discountFor(qty);
-    const unitPrice = Math.round(TIERS[tier].price * (1 - discount) * 100) / 100;
+    const unitPrice = Math.round(tierDef.price * (1 - discount) * 100) / 100;
     const total = Math.round(unitPrice * qty * 100) / 100;
 
     if (body.confirm !== true) {
@@ -96,14 +98,45 @@ const handle = async event => {
         unitPrice,
         total,
         currency: 'USD',
-        paymentMethod: 'crypto only',
+        paymentMethod: 'prepaid balance',
+        balance: Number(reseller.balance || 0),
       });
     }
 
-    // confirmed purchase: generate keys
+    /* confirmed purchase. keys are only minted against prepaid balance that
+       the owner loaded after a real payment (admin action reseller-credit).
+       without this check anyone holding a reseller token could mint unlimited
+       free keys. */
+    if (await limited(`reseller:buy:${reseller.token}`, 1, 10_000)) {
+      return json(429, { error: 'rate_limited', message: 'Wait a few seconds between orders.' });
+    }
+    const fresh = await getReseller(token);
+    if (!fresh || fresh.banned) return json(401, { error: 'invalid_token' });
+    const balance = Math.round(Number(fresh.balance || 0) * 100) / 100;
+    if (balance < total) {
+      return json(402, {
+        error: 'insufficient_balance',
+        message: `This order is $${total.toFixed(2)} and your balance is $${balance.toFixed(2)}. Top up your balance first.`,
+        balance,
+        total,
+      });
+    }
+    // an email that already has a customer account would be overwritten by a
+    // fresh key, so those are refused rather than silently replaced.
+    for (const e of emails) {
+      if (await getOrder(e)) {
+        return json(409, { error: 'email_has_account', message: `${e} already has a Slate account. Remove it from the list.` });
+      }
+    }
+    // take the money before minting, so a failure mid-way never leaves free keys.
+    fresh.balance = Math.round((balance - total) * 100) / 100;
+    await saveReseller(fresh);
+    Object.assign(reseller, fresh);
+
     const keys = [];
     for (let i = 0; i < qty; i++) {
-      const email = emails[i] || `reseller+${reseller.name}+${Date.now()}+${i}@useslate.net`;
+      const slug = String(reseller.name || 'r').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 20) || 'r';
+      const email = emails[i] || `reseller+${slug}-${Date.now()}-${i}@useslate.net`;
       const acct = await issueKey(email, tier);
       keys.push({ key: acct.key, email, tier, issued: Date.now() });
       if (emails[i]) {
@@ -122,13 +155,14 @@ const handle = async event => {
 
     notify('RESELLER BULK ORDER', [], 'sale', [
       { name: 'reseller', value: reseller.name },
-      { name: 'tier', value: TIERS[tier].label },
+      { name: 'tier', value: tierDef.label },
       { name: 'qty', value: String(qty) },
       { name: 'discount', value: `${Math.round(discount * 100)}%` },
       { name: 'total', value: `$${total}` },
+      { name: 'balance left', value: `$${reseller.balance.toFixed(2)}` },
     ]).catch(() => {});
 
-    return json(200, { ok: true, keys, total, discount: `${Math.round(discount * 100)}%` });
+    return json(200, { ok: true, keys, total, balance: reseller.balance, discount: `${Math.round(discount * 100)}%` });
   }
 
   return json(400, { error: 'bad_action' });

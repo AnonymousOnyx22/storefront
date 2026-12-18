@@ -1,7 +1,7 @@
 // POST /gift { senderEmail, recipientEmail, tier, provider? }
 // gift key flow: buy a key for someone else. the sender pays, the recipient gets the key email.
 import {
-  TIERS, json, readBody, isEmail, normEmail, limited, putPending, originOf,
+  sellableTier, canonEmail, json, readBody, isEmail, normEmail, limited, putPending, originOf,
 } from '../lib/core.mjs';
 import { chooseProvider } from '../lib/payments.mjs';
 
@@ -15,15 +15,16 @@ const handle = async event => {
 
   if (!isEmail(sender)) return json(400, { error: 'invalid_sender_email' });
   if (!isEmail(recipient)) return json(400, { error: 'invalid_recipient_email' });
-  if (sender === recipient) return json(400, { error: 'cannot_gift_self' });
-  if (!TIERS[tier] || TIERS[tier].retired) return json(400, { error: 'bad_tier' });
+  if (canonEmail(sender) === canonEmail(recipient)) return json(400, { error: 'cannot_gift_self' });
+  const tierDef = sellableTier(tier);
+  if (!tierDef) return json(400, { error: 'bad_tier' });
   if (await limited(`gift:${sender}`, 10)) return json(429, { error: 'rate_limited' });
 
   const provider = chooseProvider(body.provider);
   if (!provider) return json(503, { error: 'no_payment' });
 
   const isCrypto = provider.id === 'nowpayments' || provider.id === 'cryptomus';
-  const basePrice = TIERS[tier].price;
+  const basePrice = tierDef.price;
   const price = isCrypto ? Math.round(basePrice * 0.95 * 100) / 100 : basePrice;
 
   const session = await provider.create({

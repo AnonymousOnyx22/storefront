@@ -74,10 +74,21 @@ function blobContext() {
 // process.env, and the blob context is one of them. a v2 function (default
 // export) keeps the full environment. this adapts a v1-style handler into a v2
 // entry so the handlers stay plain objects and still get their credentials.
+/* no endpoint takes more than a few kb: refuse anything bigger before
+   parsing it, so a huge body cannot burn function time or memory. */
+const MAX_BODY = 64 * 1024;
+const tooLarge = () => new Response(JSON.stringify({ error: 'too_large' }), {
+  status: 413,
+  headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
+});
+
 export const serve = handler => async request => {
   const url = new URL(request.url);
   const method = request.method.toUpperCase();
+  const declared = Number(request.headers.get('content-length') || 0);
+  if (declared > MAX_BODY) return tooLarge();
   const body = method === 'GET' || method === 'HEAD' ? '' : await request.text();
+  if (body.length > MAX_BODY) return tooLarge();
   const event = {
     httpMethod: method,
     path: url.pathname,
@@ -131,7 +142,33 @@ export function readBody(event) {
   try { return JSON.parse(raw); } catch (e) { return {}; }
 }
 
-export const isEmail = s => typeof s === 'string' && /^\S+@\S+\.\S+$/.test(s);
+/* strict on purpose: emails become blob keys and show up in the admin panel,
+   discord and outgoing mail, so anything outside plain address characters is
+   refused here rather than escaped later. */
+export const isEmail = s => typeof s === 'string' && s.length <= 254
+  && /^[a-z0-9._%+'-]{1,64}@[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,24}$/i.test(s);
+/* one person, one identity: strips +tags and, for gmail, dots, so an alias
+   cannot be used to refer or gift yourself. only used for comparisons. */
+export const canonEmail = s => {
+  const e = normEmail(s);
+  const at = e.lastIndexOf('@');
+  if (at < 1) return e;
+  let local = e.slice(0, at).split('+')[0];
+  let domain = e.slice(at + 1);
+  if (domain === 'googlemail.com') domain = 'gmail.com';
+  if (domain === 'gmail.com') local = local.replace(/\./g, '');
+  return `${local}@${domain}`;
+};
+/* own-property lookup: TIERS['__proto__'] or TIERS['constructor'] must never
+   resolve to something truthy. use this for every tier id that came from a
+   request. */
+export const tierOf = id => (typeof id === 'string' && Object.hasOwn(TIERS, id) ? TIERS[id] : null);
+export const sellableTier = id => { const t = tierOf(id); return t && !t.retired ? t : null; };
+/* the last 4 characters only: full keys never go to discord or logs. */
+/* customer text going into a discord embed: escape markdown so it cannot
+   fake a link, heading or bold alert line. */
+export const mdSafe = v => String(v == null ? '' : v).replace(/([\\`*_~|>\[\]()#])/g, '\\$1');
+export const maskKey = k => { const s = String(k || ''); return s.length > 4 ? `SLT-****-****-****-${s.slice(-4)}` : '****'; };
 export const normEmail = s => String(s || '').trim().toLowerCase();
 export const normKey = s => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/^SLT/, '').slice(0, 16)
   .replace(/(.{4})(?=.)/g, '$1-').replace(/^/, 'SLT-');
@@ -200,7 +237,7 @@ export async function notify(title, lines = [], level = 'info', fields = []) {
     const r = await fetch(hook, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ username: 'Slate', avatar_url: 'https://useslate.net/assets/og.svg', embeds: [embed] }),
+      body: JSON.stringify({ username: 'Slate', avatar_url: 'https://useslate.net/assets/og.svg', embeds: [embed], allowed_mentions: { parse: [] } }),
     });
     return { sent: r.ok, reason: r.ok ? null : `discord ${r.status}` };
   } catch (e) {
@@ -420,8 +457,11 @@ export function adminTokenOk(headers = {}) {
 export const refOf = email => createHash('sha256').update(String(email)).digest('hex').slice(0, 8);
 
 /* ---------- csv ---------- */
-const csvCell = v => {
-  const s = v == null ? '' : String(v);
+/* a leading = + - @ (or tab/cr) makes excel and sheets run the cell as a
+   formula, so those get a leading apostrophe. */
+export const csvCell = v => {
+  let s = v == null ? '' : String(v);
+  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
   return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 };
 export const toCsv = (rows, cols) =>

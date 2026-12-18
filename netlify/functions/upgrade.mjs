@@ -2,7 +2,7 @@
 // key upgrade path: pay the difference to move to a higher tier.
 // returns the price difference and a checkout URL if a provider is available.
 import {
-  TIERS, json, readBody, isEmail, normEmail, normKey, isKey,
+  TIERS, tierOf, json, readBody, isEmail, normEmail, normKey, isKey,
   getOrder, getOrderByKey, isRevoked, limited, putPending, originOf, safeEq,
 } from '../lib/core.mjs';
 import { chooseProvider } from '../lib/payments.mjs';
@@ -40,7 +40,7 @@ const handle = async event => {
   if (isRevoked(acct)) return json(403, { error: 'revoked' });
 
   const current = TIERS[acct.tier];
-  const targetDef = TIERS[target];
+  const targetDef = tierOf(target);
   if (!current || !targetDef) return json(400, { error: 'bad_tier' });
   if (targetDef.retired) return json(400, { error: 'tier_retired' });
 

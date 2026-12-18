@@ -4,7 +4,7 @@
 // or inferred from the body. each signature is checked with that provider's
 // own scheme before anything is issued.
 import {
-  TIERS, json, getOrder, getOrderByKey, issueKey, sendKeyEmail, takePending, normEmail, notify, siteUrl,
+  TIERS, maskKey, json, getOrder, getOrderByKey, issueKey, sendKeyEmail, takePending, normEmail, notify, siteUrl,
   alreadyFulfilled, markFulfilled, saveOrder, touch, giftEmail, upgradeEmail, sendEmail,
 } from '../lib/core.mjs';
 import { providerById, available, PROVIDERS } from '../lib/payments.mjs';
@@ -179,7 +179,7 @@ const handle = async event => {
     if (!sent.emailed) {
       allEmailed = false;
       console.error('slate: key email failed', sent.reason, acct.email);
-      notify('KEY EMAIL FAILED', [`buyer: ${acct.email}`, `key: \`${acct.key}\``, `reason: ${sent.reason || 'unknown'}`], 'error').catch(() => {});
+      notify('KEY EMAIL FAILED', [`buyer: ${acct.email}`, `key: ${maskKey(acct.key)}`, `reason: ${sent.reason || 'unknown'}`], 'error').catch(() => {});
     }
   }
 
@@ -212,7 +212,7 @@ const handle = async event => {
     );
   }
 
-  const keyList = issuedAccounts.map(a => `\`${a.key}\` (${TIERS[a.tier]?.product || 'onyx'})`).join('\n');
+  const keyList = issuedAccounts.map(a => `${maskKey(a.key)} (${TIERS[a.tier]?.product || 'onyx'})`).join('\n');
   notify(isBundle ? 'BUNDLE SALE' : 'SALE', [], 'sale', [
     { name: 'key(s)', value: keyList },
     { name: 'tier', value: TIERS[tier].label },

@@ -31,6 +31,8 @@ function render() {
   document.getElementById('r-name').textContent = DATA.name;
   document.getElementById('s-keys').textContent = DATA.stats.totalKeys;
   document.getElementById('s-spent').textContent = '$' + (DATA.stats.totalSpent || 0).toFixed(2);
+  var balEl = document.getElementById('s-balance');
+  if (balEl) balEl.textContent = '$' + (DATA.stats.balance || 0).toFixed(2);
   renderKeys(DATA.keys || []);
   renderHistory(DATA.purchases || []);
 }

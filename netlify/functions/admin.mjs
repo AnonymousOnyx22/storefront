@@ -9,7 +9,7 @@
 // nothing here is reachable from the storefront: admin/index.html is noindex
 // and nothing links to it. the token is the only door.
 import {
-  TIERS, json, readBody, normEmail, getOrder, saveOrder, issueKey,
+  TIERS, maskKey, json, readBody, normEmail, getOrder, saveOrder, issueKey,
   sendKeyEmail, expiresAt, isRevoked, touch, listOrders, searchOrders,
   adminRow, adminTokenOk, toCsv, limited, refOf, store,
   notifyRelease, takePending, markFulfilled, notify, siteUrl,
@@ -267,7 +267,7 @@ const handle = async event => {
       await markFulfilled(provider, ref);
       const sent = await sendKeyEmail(acct);
       notify('SALE', [], 'sale', [
-        { name: 'key', value: `\`${acct.key}\`` },
+        { name: 'key', value: maskKey(acct.key) },
         { name: 'tier', value: TIERS[tier].label },
         { name: 'price', value: `$${TIERS[tier].price}` },
         { name: 'buyer', value: email },
@@ -353,8 +353,30 @@ const handle = async event => {
       need(name, 'name_required');
       const { randomBytes: rb } = await import('node:crypto');
       const token = rb(24).toString('base64url');
-      const reseller = { name, token, created: Date.now(), keys: [], totalSpent: 0, banned: false };
+      const reseller = { name, token, created: Date.now(), keys: [], totalSpent: 0, balance: 0, banned: false };
       await saveReseller(reseller);
+      return json(200, { ok: true, reseller });
+    }
+
+    /* load prepaid balance after the reseller has actually paid you. bulk keys
+       can only be bought against this balance. a negative amount takes it back. */
+    if (action === 'reseller-credit') {
+      const token = String(body.token || '').trim();
+      const amount = Math.round(Number(body.amount) * 100) / 100;
+      need(Number.isFinite(amount) && amount !== 0 && Math.abs(amount) <= 10000, 'bad_amount');
+      const reseller = await getReseller(token);
+      need(reseller, 'no_reseller');
+      const before = Number(reseller.balance || 0);
+      reseller.balance = Math.max(0, Math.round((before + amount) * 100) / 100);
+      reseller.credits = [...(reseller.credits || []), {
+        at: Date.now(), amount, note: String(body.note || '').slice(0, 120), after: reseller.balance,
+      }];
+      await saveReseller(reseller);
+      notify('RESELLER BALANCE', [], 'sale', [
+        { name: 'reseller', value: reseller.name },
+        { name: 'change', value: `${amount > 0 ? '+' : ''}$${amount.toFixed(2)}` },
+        { name: 'balance', value: `$${reseller.balance.toFixed(2)}` },
+      ]).catch(() => {});
       return json(200, { ok: true, reseller });
     }
 

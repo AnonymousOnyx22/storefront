@@ -810,10 +810,11 @@
       resRows.innerHTML = list.map(function (r) {
         var status = r.banned ? '<span style="color:#c0464f">banned</span>' : '<span style="color:#4a4">active</span>';
         var keys = (r.keys || []).length;
-        var spent = money(r.totalSpent || 0);
+        var spent = money(r.totalSpent || 0) + ' · bal ' + money(r.balance || 0);
         var actions = r.banned
           ? '<button class="btn ghost" data-res-token="' + esc(r.token) + '" data-res-act="unban">unban</button>'
           : '<button class="btn ghost" data-res-token="' + esc(r.token) + '" data-res-act="ban">ban</button>';
+        actions += ' <button class="btn ghost" data-res-token="' + esc(r.token) + '" data-res-act="credit">credit</button>';
         return '<div class="adm-row resellers" data-token="' + esc(r.token) + '">' +
           '<span>' + esc(r.name) + '</span>' +
           '<span>' + keys + '</span>' +
@@ -832,6 +833,16 @@
     if (!btn) return;
     var token = btn.dataset.resToken;
     var action = btn.dataset.resAct;
+    if (action === 'credit') {
+      var amt = prompt('add balance in USD (negative to take back). only after you have been paid:');
+      if (!amt) return;
+      var note = prompt('note (payment reference):') || '';
+      call('reseller-credit', { token: token, amount: Number(amt), note: note }).then(function (d) {
+        toast('balance now ' + money(d.reseller.balance || 0));
+        loadResellers();
+      }).catch(function (err) { toast(err.message); });
+      return;
+    }
     call('reseller-' + action, { token: token }).then(function () {
       toast(action === 'ban' ? 'reseller banned' : 'reseller unbanned');
       loadResellers();

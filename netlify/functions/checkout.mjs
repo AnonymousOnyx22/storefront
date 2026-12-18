@@ -5,7 +5,7 @@
 // payop (cards + local rails), nowpayments or cryptomus (crypto),
 // and checkout starts using it.
 import {
-  TIERS, json, readBody, isEmail, normEmail, getOrder, issueKey,
+  sellableTier, json, readBody, isEmail, normEmail, getOrder, issueKey,
   sendKeyEmail, originOf, limited, putPending, rlHeaders,
 } from '../lib/core.mjs';
 import { available, chooseProvider, methodList } from '../lib/payments.mjs';
@@ -29,9 +29,12 @@ const handle = async event => {
   const body = readBody(event);
   const tier = body.tier;
   const email = normEmail(body.email);
-  const discord = String(body.discord || '').trim().slice(0, 80) || '';
+  // discord usernames: 2-32 of a-z 0-9 . _ (anything else is dropped, not stored)
+  const discordRaw = String(body.discord || '').trim().toLowerCase().replace(/^@/, '');
+  const discord = /^[a-z0-9._]{2,32}$/.test(discordRaw) ? discordRaw : '';
 
-  if (!TIERS[tier] || TIERS[tier].retired) return json(400, { error: 'bad_tier' });
+  const tierDef = sellableTier(tier);
+  if (!tierDef) return json(400, { error: 'bad_tier' });
   if (!isEmail(email)) return json(400, { error: 'invalid_email' });
   if (await limited(`checkout:${email}`)) return json(429, { error: 'rate_limited' }, rlHeaders(12, 0, 60));
 
@@ -40,14 +43,14 @@ const handle = async event => {
   if (provider) {
     try {
       const isCrypto = provider.id === 'nowpayments' || provider.id === 'cryptomus';
-      const basePrice = TIERS[tier].price;
+      const basePrice = tierDef.price;
       const price = isCrypto ? Math.round(basePrice * 0.95 * 100) / 100 : basePrice;
       const session = await provider.create({ tier, email, origin: originOf(event), price });
       const pending = { email, tier };
       if (discord) pending.discord = discord;
       if (isCrypto) pending.cryptoDiscount = true;
       const refCode = String(body.referral || '').trim().toUpperCase();
-      if (refCode) pending.referralCode = refCode;
+      if (/^[A-Z0-9]{4,16}$/.test(refCode)) pending.referralCode = refCode;
       if (session.paypalOrderId) pending.paypalOrderId = session.paypalOrderId;
       await putPending(provider.id, session.id, pending);
 

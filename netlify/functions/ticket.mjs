@@ -3,7 +3,7 @@
 // no email is sent anywhere: nothing about this path needs a domain, a DNS
 // record or a provider account, which is the point.
 import { randomBytes } from 'node:crypto';
-import { json, readBody, isEmail, normEmail, normKey, isKey, store, limited, notify, siteUrl } from '../lib/core.mjs';
+import { json, readBody, isEmail, normEmail, normKey, isKey, store, limited, notify, siteUrl, maskKey, mdSafe } from '../lib/core.mjs';
 
 export const ticketId = () => randomBytes(4).toString('hex').toUpperCase();
 
@@ -45,10 +45,10 @@ const handle = async event => {
 
   /* the ticket is already safe in blobs. a dead webhook must never cost the
      buyer their submission, so this is fire and forget. */
-  notify(`TICKET #${id.slice(-6)}`, [subject], 'warn', [
+  notify(`TICKET #${id.slice(-6)}`, [mdSafe(subject)], 'warn', [
     { name: 'from', value: email },
-    ...(rec.key ? [{ name: 'key', value: `\`${rec.key}\`` }] : []),
-    { name: 'message', value: text.slice(0, 800), inline: false },
+    ...(rec.key ? [{ name: 'key', value: maskKey(rec.key) }] : []),
+    { name: 'message', value: mdSafe(text.slice(0, 800)), inline: false },
     { name: 'admin', value: `[open console](${siteUrl()}/admin)`, inline: false },
   ]).catch(() => {});
 
