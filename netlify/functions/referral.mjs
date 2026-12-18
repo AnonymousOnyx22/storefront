@@ -4,7 +4,7 @@
 import {
   json, readBody, isEmail, normEmail, normKey, isKey,
   getOrder, getOrderByKey, expiresAt, isRevoked, touch,
-  limited, store, TIERS, safeEq, canonEmail, clientIp,
+  limited, store, TIERS, safeEq, canonEmail, clientIp, claimPayment, releaseClaim,
 } from '../lib/core.mjs';
 import { saveKeyRecord } from '../lib/records.mjs';
 import { randomBytes } from 'node:crypto';
@@ -90,6 +90,25 @@ export async function redeemReferral(code, buyerEmail) {
   if (await s.get(usedId, { type: 'text' })) return null;
   await s.set(usedId, String(Date.now()));
 
+  // the referrer may be paying for a renewal right now: hold their address
+  // like the webhook does, so neither write erases the other.
+  const rk = normEmail(referrerEmail);
+  let locked = false;
+  for (let i = 0; i < 3 && !locked; i++) {
+    locked = await claimPayment('email', rk);
+    if (!locked) await new Promise(r => setTimeout(r, 1000));
+  }
+  try {
+    return await rewardReferrer(code, referrerEmail, buyerEmail);
+  } finally {
+    if (locked) await releaseClaim('email', rk);
+  }
+}
+
+async function rewardReferrer(code, referrerEmail, buyerEmail) {
+  // re-read under the lock so a renewal that just landed is kept
+  const referrer = await getOrder(referrerEmail);
+  if (!referrer || isRevoked(referrer)) return null;
   const t = TIERS[referrer.tier];
   if (!t || t.days == null) {
     // permanent keys: just log the referral, no time extension

@@ -1,0 +1,203 @@
+// second-round tests for the admin console, backups, restore and reminders.
+// run with: npm test
+import { test, before } from 'node:test';
+import assert from 'node:assert/strict';
+
+let core, backup, records;
+const DAY = 864e5;
+const ADMIN = '../netlify/functions/admin.mjs';
+
+before(async () => {
+  delete process.env.NETLIFY_BLOBS_CONTEXT;
+  delete process.env.RESEND_API_KEY;
+  delete process.env.DISCORD_WEBHOOK_URL;
+  delete process.env.ADMIN_TOTP_SECRET;
+  for (const k of ['BACKUP_S3_ENDPOINT', 'BACKUP_S3_BUCKET', 'BACKUP_S3_KEY_ID', 'BACKUP_S3_SECRET']) delete process.env[k];
+  process.env.ADMIN_TOKEN = 'admin-secret-token';
+  core = await import('../netlify/lib/core.mjs');
+  backup = await import('../netlify/lib/backup.mjs');
+  records = await import('../netlify/lib/records.mjs');
+});
+
+let ipN = 0;
+const call = async (mod, body, headers = {}) => {
+  const handler = (await import(mod)).default;
+  const res = await handler(new Request('https://useslate.net/.netlify/functions/x', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-nf-client-connection-ip': `10.1.0.${++ipN % 250}`, ...headers },
+    body: JSON.stringify(body),
+  }));
+  let data = null;
+  try { data = await res.json(); } catch {}
+  return { status: res.status, data };
+};
+const admin = (body, headers = {}) => call(ADMIN, body, { 'x-admin-token': 'admin-secret-token', ...headers });
+
+/* ---------- backup and restore ---------- */
+
+test('the product build is not backed up and a restore never writes it', async () => {
+  const s = core.store();
+  const bin = Buffer.from([0xff, 0xfe, 0x00, 0x80, 0x4d, 0x5a]);
+  await s.set('artifact:latest', bin, { metadata: { contentType: 'application/zip' } });
+  const out = await backup.runBackup({ reason: 'test' });
+  assert.equal(out.ok, true);
+  const snap = await backup.readBackup(out.name);
+  assert.ok(!('artifact:latest' in snap.data));
+
+  // an older snapshot that did carry it (mangled as text) must not be written back
+  const old = { version: 2, data: { 'artifact:flint:latest': 'mangled' } };
+  const r = await backup.restore(old, { apply: true });
+  assert.equal(r.total, 0);
+  assert.equal(await s.get('artifact:flint:latest'), null);
+  assert.deepEqual(Buffer.from(await s.get('artifact:latest', { type: 'arrayBuffer' })), bin);
+});
+
+test('a future start date in a backup does not beat a later edit', async () => {
+  const s = core.store();
+  const email = 'future-start@test.dev';
+  // a live month key with 25 days left topped up with a week: the tier stays
+  // month, so started lands in the future
+  let a = await core.issueKey(email, 'month', null);
+  a.started = Date.now() - 5 * DAY;
+  await core.saveOrder(a);
+  a = await core.issueKey(email, 'week', a);
+  assert.equal(a.tier, 'month');
+  assert.ok(a.started > Date.now());
+  const { name } = await backup.runBackup({ reason: 'test' });
+
+  // later the key is cut back by hand
+  const r = await admin({ action: 'retier', key: a.key, tier: 'week' });
+  assert.equal(r.status, 200);
+  const live = await s.get(`order-k:${a.key}`, { type: 'json' });
+
+  const snap = await backup.readBackup(name);
+  const res = await backup.restore(snap, { prefix: `order-k:${a.key}`, apply: true });
+  assert.equal(res.overwrite.n, 0);
+  assert.equal(res.keptNewer.n, 1);
+  assert.deepEqual(await s.get(`order-k:${a.key}`, { type: 'json' }), live);
+});
+
+test('restore skips values that are not text and leaves a record that changed mid-run', async () => {
+  const s = core.store();
+  const snap = { version: 2, data: {
+    'ticket:BAD1': { not: 'text' },
+    'ticket:RACE1': JSON.stringify({ id: 'RACE1', at: 1 }),
+  } };
+  const res0 = await backup.restore(snap, { prefix: 'ticket:BAD1', apply: true });
+  assert.equal(res0.total, 0);
+  assert.equal(await s.get('ticket:BAD1'), null);
+
+  // a store whose first read says missing, then a live write lands
+  let reads = 0;
+  const racy = {
+    get: async (k, o) => (++reads === 1 ? null : JSON.stringify({ id: 'RACE1', at: Date.now(), live: true })),
+    set: async () => { throw new Error('must not write'); },
+  };
+  const res = await backup.restore(snap, { s: racy, prefix: 'ticket:RACE1', apply: true });
+  assert.equal(res.written, 0);
+  assert.equal(res.changed.n, 1);
+});
+
+/* ---------- reminders ---------- */
+
+test('reminders follow the paid stretch, not the tier', async () => {
+  const { dueReminders } = await import('../netlify/functions/expiry-reminder.mjs');
+  const now = Date.now();
+  // six day keys stacked: tier day, but six paid days
+  let stack = await core.issueKey('stack-day@test.dev', 'day', null);
+  for (let i = 0; i < 5; i++) stack = await core.issueKey(stack.email, 'day', stack);
+  assert.equal(stack.tier, 'day');
+  stack.started -= 4 * DAY; stack.paidAt -= 4 * DAY; // two days left
+  // a week key with hours left topped up with one day: tier stays week
+  let top = await core.issueKey('topup@test.dev', 'week', null);
+  top.started = now - 7 * DAY + 6 * 3600e3;
+  top.paidAt = now - 7 * DAY;
+  await core.saveOrder(top);
+  top = await core.issueKey(top.email, 'day', top);
+  assert.equal(top.tier, 'week');
+  const due = await dueReminders([stack, top], now);
+  assert.deepEqual(due.map(a => a.key), [stack.key]);
+});
+
+/* ---------- admin ---------- */
+
+test('a comped key adds nothing to revenue', async () => {
+  const email = 'comp@test.dev';
+  const r = await admin({ action: 'issue', email, tier: 'month' });
+  assert.equal(r.status, 200);
+  assert.equal(r.data.row.spent, 0);
+  const again = await admin({ action: 'issue', email, tier: 'month' });
+  assert.equal(again.data.row.spent, 0, 'a comp on top of a key does not count as a sale');
+  const { weeklySummary } = await import('../netlify/functions/scheduled-weekly.mjs');
+  const w = await weeklySummary();
+  assert.ok(!w.lines.join(' ').includes('NaN'));
+});
+
+test('an admin session is only minted against a fresh code', async () => {
+  process.env.ADMIN_TOTP_SECRET = 'JBSWY3DPEHPK3PXP';
+  try {
+    const code = core.totpCode(process.env.ADMIN_TOTP_SECRET);
+    const first = await admin({ action: 'login' }, { 'x-admin-totp': code });
+    assert.equal(first.status, 200);
+    assert.ok(first.data.session);
+    const bySession = await admin({ action: 'login' }, { 'x-admin-session': first.data.session });
+    assert.equal(bySession.status, 200);
+    assert.equal(bySession.data.session, undefined, 'a session cannot renew itself');
+    const none = await admin({ action: 'stats' });
+    assert.equal(none.status, 403);
+  } finally {
+    delete process.env.ADMIN_TOTP_SECRET;
+  }
+});
+
+test('manual confirm charges the upgrade difference and survives a retry', async () => {
+  const email = 'confirm-up@test.dev';
+  const a = await core.issueKey(email, 'month', null);
+  await core.putPending('paypal', 'UP-1', { email, key: a.key, tier: 'life', upgrade: true, fromTier: 'month', priceDiff: 40, price: 40 });
+  const r = await admin({ action: 'confirm', ref: 'UP-1', provider: 'paypal' });
+  assert.equal(r.status, 200);
+  assert.equal(r.data.row.key, a.key);
+  assert.equal(r.data.row.tier, 'life');
+  assert.equal(r.data.row.spent, Math.round((a.spent + 40) * 100) / 100);
+
+  // a crash after the keys were written: the retry reuses the saved plan
+  await core.store().delete('fulfilled:paypal:UP-1');
+  await core.putPending('paypal', 'UP-1', { email, key: a.key, tier: 'life', upgrade: true, priceDiff: 40, price: 40 });
+  const again = await admin({ action: 'confirm', ref: 'UP-1', provider: 'paypal' });
+  assert.equal(again.status, 200);
+  const rec = await core.getOrderByKey(a.key);
+  assert.equal(rec.spent, r.data.row.spent, 'not charged twice');
+  assert.equal(rec.orders, r.data.row.orders);
+});
+
+test('manual confirm leaves webhook orders to the webhook', async () => {
+  const email = 'confirm-hook@test.dev';
+  // a paypal checkout order the webhook has started on
+  await core.putPending('paypal', 'HOOK-1', { email, tier: 'month', price: 29.99, paypalOrderId: 'PO-1' });
+  await core.writeIntent('paypal', 'HOOK-1', { v: 2, accts: [], keys: [], committed: false });
+  const r = await admin({ action: 'confirm', ref: 'HOOK-1', provider: 'paypal' });
+  assert.equal(r.data.error, 'webhook_in_progress');
+  assert.equal((await core.keysFor(email)).length, 0);
+
+  // an api order nobody has touched needs an explicit force
+  await core.putPending('paypal', 'API-1', { email, tier: 'month', price: 29.99, paypalOrderId: 'PO-2' });
+  const soft = await admin({ action: 'confirm', ref: 'API-1', provider: 'paypal' });
+  assert.equal(soft.data.error, 'paypal_api_order');
+  assert.equal((await core.keysFor(email)).length, 0);
+  assert.ok(await core.claimPayment('paypal', 'API-1'), 'a refused confirm releases its claim');
+  await core.releaseClaim('paypal', 'API-1');
+  const forced = await admin({ action: 'confirm', ref: 'API-1', provider: 'paypal', force: true });
+  assert.equal(forced.status, 200);
+  assert.equal((await core.keysFor(email)).length, 1);
+});
+
+test('the key list for an email never includes a key another address holds', async () => {
+  const mine = await core.issueKey('idx-a@test.dev', 'month', null);
+  const theirs = await core.issueKey('idx-b@test.dev', 'month', null);
+  await core.store().setJSON('keys:idx-a@test.dev', [mine.key, theirs.key]);
+  const keys = (await records.keysForEmail('idx-a@test.dev')).map(a => a.key);
+  assert.deepEqual(keys, [mine.key]);
+  const r = await admin({ action: 'revoke', email: 'idx-a@test.dev', all: true });
+  assert.equal(r.data.count, 1);
+  assert.equal((await core.getOrderByKey(theirs.key)).revoked, false);
+});

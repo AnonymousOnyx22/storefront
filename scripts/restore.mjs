@@ -16,6 +16,11 @@ const flag = f => args.includes(f);
 const opt = f => { const i = args.indexOf(f); return i >= 0 ? args[i + 1] : undefined; };
 const source = args.find((a, i) => !a.startsWith('--') && args[i - 1] !== '--prefix');
 
+// a bare --prefix would otherwise mean "everything"
+if (flag('--prefix') && (!opt('--prefix') || opt('--prefix').startsWith('--'))) {
+  console.error('--prefix needs a value, e.g. --prefix order-k:');
+  process.exit(2);
+}
 if (!source) {
   console.error('usage: node scripts/restore.mjs <file | backup:NAME> [--prefix p] [--apply] [--force]');
   process.exit(2);
@@ -35,8 +40,9 @@ console.log(`backup taken ${snap.createdAt || 'unknown'}, ${out.total} records${
 console.log(`missing now (create):     ${out.create.n}`);
 console.log(`older now (overwrite):    ${out.overwrite.n}${out.force ? ' (forced)' : ''}`);
 console.log(`changed since (kept):     ${out.keptNewer.n}`);
+if (out.apply) console.log(`changed while restoring:  ${out.changed.n} (kept)`);
 console.log(`unchanged:                ${out.same}`);
-for (const [label, part] of [['create', out.create], ['overwrite', out.overwrite], ['kept', out.keptNewer]]) {
+for (const [label, part] of [['create', out.create], ['overwrite', out.overwrite], ['kept', out.keptNewer], ['changed', out.changed]]) {
   for (const k of part.keys) console.log(`  ${label}  ${k}`);
 }
 console.log(out.apply ? `written: ${out.written}` : 'dry run, nothing written. add --apply to write.');

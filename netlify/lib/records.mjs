@@ -37,7 +37,8 @@ export async function keysForEmail(email) {
   for (const k of list) {
     if (seen.has(k)) continue;
     const a = await loadByKey(k);
-    if (a) { out.push(a); seen.add(a.key); }
+    // a stale index entry never pulls in a key held by another address
+    if (a && normEmail(a.email) === e) { out.push(a); seen.add(a.key); }
   }
   return out;
 }

@@ -311,7 +311,7 @@ test('reminders skip short keys and go once per key per expiry', async () => {
   const now = Date.now();
   const day = await core.issueKey('rem-day@test.dev', 'day', null);
   const week = await core.issueKey('rem-week@test.dev', 'week', null);
-  week.started = now - 5 * DAY; // two days left
+  week.started = week.paidAt = now - 5 * DAY; // bought five days ago, two left
   await core.saveOrder(week);
   const due = await dueReminders([day, week], now);
   assert.deepEqual(due.map(a => a.key), [week.key]);
@@ -335,7 +335,7 @@ test('reminders skip short keys and go once per key per expiry', async () => {
 
   // markers from before the change still count
   const legacy = await core.issueKey('rem-legacy@test.dev', 'week', null);
-  legacy.started = now - 5 * DAY;
+  legacy.started = legacy.paidAt = now - 5 * DAY;
   await core.store().set(`reminded:3d:${legacy.email}:${legacy.tier}:${legacy.started}`, '1');
   assert.equal((await dueReminders([legacy], now)).length, 0);
 });

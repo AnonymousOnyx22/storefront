@@ -11,7 +11,10 @@ import { store, notify } from './core.mjs';
 
 // short-lived or derived records. everything else in the store is backed up,
 // so a new durable prefix is covered without touching this file.
-export const SKIP = ['rl:', 'telemetry:', 'hits:', 'claim:', 'backup:', 'health:', 'widget:'];
+// artifact:* is the product build (binary, tens of mb): read as text it would
+// be mangled, bloat every snapshot and a restore would write the mangled copy
+// back. it is re-uploaded from the build with scripts/upload-artifact.mjs.
+export const SKIP = ['rl:', 'telemetry:', 'hits:', 'claim:', 'backup:', 'health:', 'widget:', 'artifact:'];
 // the durable prefixes the code writes today, for tests and the report.
 export const DURABLE = [
   'order:', 'order-k:', 'key:', 'keys:', 'pay:', 'fulfilled:', 'paidref:', 'cap:',
@@ -200,7 +203,7 @@ export async function runBackup({ s = store(), now = Date.now(), reason = 'sched
 /* ---------- restore ---------- */
 const lastAt = v => {
   let m = 0;
-  for (const f of ['at', 'updatedAt', 'started', 'created', 'closedAt', 'revokedAt', 'lastOrder', 'lastReset']) {
+  for (const f of ['at', 'updatedAt', 'created', 'closedAt', 'revokedAt', 'lastOrder', 'lastReset']) {
     if (typeof v[f] === 'number' && v[f] > m) m = v[f];
   }
   if (Array.isArray(v.history) && v.history[0] && typeof v.history[0].at === 'number') m = Math.max(m, v.history[0].at);
@@ -208,6 +211,10 @@ const lastAt = v => {
     const last = Array.isArray(list) && list[list.length - 1];
     if (last) m = Math.max(m, Number(last.at || last.date) || 0);
   }
+  // started is when the paid time is counted from, not when the record
+  // changed: a renewal onto a longer tier puts it in the future, which would
+  // make an old copy look newer than a later edit. only a last resort.
+  if (!m && typeof v.started === 'number') m = v.started;
   return m;
 };
 // newest time a record carries, or null for plain text and bare values
@@ -221,14 +228,19 @@ export function stampOf(text) {
 
 /* compares a snapshot with the live store. a record missing now is created;
    one the snapshot shows as newer is overwritten; one that changed since
-   (or cannot be dated) is kept unless force. nothing is ever deleted. */
+   (or cannot be dated) is kept unless force. nothing is ever deleted. a
+   record that changes between the compare and the write is left alone. */
 export async function restore(snap, { s = store(), prefix = '', apply = false, force = false, sample = 50 } = {}) {
-  const keys = Object.keys(snap.data || {}).filter(k => k.startsWith(prefix) && isDurable(k)).sort();
-  const res = { apply, force, prefix, total: keys.length, create: [], overwrite: [], keptNewer: [], same: 0, written: 0 };
+  const data = (snap && snap.data) || {};
+  // only text values: anything else in a tampered or broken file is not a record
+  const keys = Object.keys(data).filter(k => k.startsWith(prefix) && isDurable(k) && typeof data[k] === 'string').sort();
+  const res = { apply, force, prefix, total: keys.length, create: [], overwrite: [], keptNewer: [], changed: [], same: 0, written: 0 };
   const writes = [];
+  const seen = new Map();
   await pool(keys, 16, async k => {
-    const want = snap.data[k];
+    const want = data[k];
     const cur = await s.get(k, { type: 'text', consistency: 'strong' });
+    seen.set(k, cur);
     if (cur == null) { res.create.push(k); writes.push(k); return; }
     if (cur === want) { res.same++; return; }
     const a = stampOf(want), b = stampOf(cur);
@@ -236,8 +248,14 @@ export async function restore(snap, { s = store(), prefix = '', apply = false, f
     res.keptNewer.push(k);
   });
   if (apply) {
-    await pool(writes, 8, async k => { await s.set(k, snap.data[k]); res.written++; });
+    await pool(writes, 8, async k => {
+      // a live write since the compare wins over the backup
+      const now = await s.get(k, { type: 'text', consistency: 'strong' });
+      if (now !== seen.get(k)) { res.changed.push(k); return; }
+      await s.set(k, data[k]);
+      res.written++;
+    });
   }
   const cut = a => ({ n: a.length, keys: a.sort().slice(0, sample) });
-  return { ...res, create: cut(res.create), overwrite: cut(res.overwrite), keptNewer: cut(res.keptNewer) };
+  return { ...res, create: cut(res.create), overwrite: cut(res.overwrite), keptNewer: cut(res.keptNewer), changed: cut(res.changed) };
 }

@@ -1,10 +1,10 @@
 // POST /expiry-reminder (admin token) and the scheduled-reminders job.
 // one renewal reminder per key per expiry date, sent once the key has three
-// days or less left. keys that only ever last two days or less get none,
-// since "expires soon" would land within hours of buying them.
+// days or less left. a key whose paid stretch is two days or less gets none
+// (core remindable), since "expires soon" would land within hours of buying it.
 import {
   serve, json, store, listOrders, expiresAt, TIERS, siteUrl, adminTokenOk,
-  sendEmail, limited, overLimit, clientIp,
+  sendEmail, limited, overLimit, clientIp, remindable,
 } from '../lib/core.mjs';
 
 const DAY = 864e5;
@@ -105,8 +105,9 @@ export async function dueReminders(orders, now = Date.now(), s = store()) {
     // unclaimed reseller stock sits under our own address
     if (!acct || !acct.email || !acct.key || acct.revoked) continue;
     if (/^reseller\+.*@useslate\.net$/.test(acct.email)) continue;
-    const t = TIERS[acct.tier];
-    if (!t || t.days == null || t.days <= 2) continue;
+    // judged on the paid stretch, not the tier: stacked day keys run longer
+    // than their tier, and a short top-up on a long tier does not
+    if (!TIERS[acct.tier] || !remindable(acct)) continue;
     const exp = expiresAt(acct);
     if (!exp || exp <= now || exp - now > WINDOW) continue;
     if (await seen(s, sentId(acct))) continue;

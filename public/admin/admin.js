@@ -296,11 +296,17 @@
       dashPending.querySelectorAll('button[data-ref]').forEach(function (b) {
         b.addEventListener('click', function () {
           if (!confirm('confirm payment ' + b.dataset.ref + ' and issue the key? only after the money has arrived.')) return;
-          call('confirm', { ref: b.dataset.ref, provider: 'paypal' }).then(function () {
+          var done = function () {
             toast('payment confirmed, key issued');
             loadPending();
             loadKeys();
-          }).catch(function (err) { toast(err.message); });
+          };
+          call('confirm', { ref: b.dataset.ref, provider: 'paypal' }).then(done).catch(function (err) {
+            // a paypal checkout order: the webhook issues it once paypal has captured the money
+            if (err.message !== 'paypal_api_order') { toast(err.message); return; }
+            if (!confirm('this was a paypal checkout order, normally issued by the webhook after capture. check paypal shows it captured. issue anyway?')) return;
+            call('confirm', { ref: b.dataset.ref, provider: 'paypal', force: true }).then(done).catch(function (e2) { toast(e2.message); });
+          });
         });
       });
     }).catch(function () {

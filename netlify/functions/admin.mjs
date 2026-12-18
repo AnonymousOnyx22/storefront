@@ -15,11 +15,11 @@
 // and nothing links to it. the token is the only door.
 import { randomBytes } from 'node:crypto';
 import {
-  TIERS, PRODUCTS, maskKey, json, readBody, normEmail, isEmail, getOrder, issueKey, issueOrder,
+  TIERS, PRODUCTS, maskKey, maskEmail, json, readBody, normEmail, isEmail, getOrder, issueKey,
   sendKeyEmail, queueEmail, expiresAt, touch, listOrders, searchOrders,
-  adminRow, adminTokenOk, adminSession, overLimit, toCsv, limited, refOf, store,
-  notifyRelease, peekPending, dropPending, claimPayment, alreadyFulfilled, markFulfilled,
-  notify, clientIp, serve,
+  adminRow, adminTokenOk, adminSession, totpOk, overLimit, toCsv, limited, refOf, store,
+  notifyRelease, peekPending, dropPending, claimPayment, releaseClaim, alreadyFulfilled, markFulfilled,
+  readIntent, writeIntent, planOrder, commitIssue, notify, clientIp, serve,
 } from '../lib/core.mjs';
 import { listResellers, saveReseller, creditReseller, setResellerBanned } from './reseller.mjs';
 import { saveKeyRecord, loadByKey, keysForEmail } from '../lib/records.mjs';
@@ -131,7 +131,9 @@ const handle = async event => {
       const tickets = await ticketRows();
       return json(200, {
         ok: true,
-        session: process.env.ADMIN_TOTP_SECRET ? adminSession() : undefined,
+        // a session is only minted against a fresh code: renewing one from a
+        // session alone would let a stolen session live forever
+        session: process.env.ADMIN_TOTP_SECRET && totpOk((event.headers || {})['x-admin-totp']) ? adminSession() : undefined,
         stats: { ...stats(rows), ticketsOpen: tickets.filter(t => t.status !== 'closed').length },
       });
     }
@@ -266,7 +268,8 @@ const handle = async event => {
       const t = Object.hasOwn(TIERS, String(body.tier)) ? TIERS[body.tier] : null;
       need(isEmail(email), 'invalid_email');
       need(t && !t.retired && !t.bundle, 'bad_tier');
-      const acct = await issueKey(email, body.tier, await getOrder(email));
+      // a comp is free: it adds nothing to spent, so revenue stays real
+      const acct = await issueKey(email, body.tier, await getOrder(email), { paid: 0 });
       touch(acct, 'comped', `by admin · ${t.label}`);
       await saveKeyRecord(acct);
       const sent = await sendKeyEmail(acct);
@@ -292,54 +295,94 @@ const handle = async event => {
 
     if (action === 'confirm') {
       // confirm a manual payment (paypal f&f) and issue the key
-      // same shape as the webhook: one shot per reference, bundles get both
-      // keys, an upgrade changes the key it was bought for, and the pending
-      // order stays until the keys exist.
+      // same shape as the webhook: one shot per reference, the plan is saved
+      // as the issue intent before any key is written (so a retry after a
+      // crash reuses it), bundles get both keys, an upgrade changes the key it
+      // was bought for, and the pending order stays until the keys exist.
       const ref = String(body.ref || '').trim().slice(0, 120);
       const provider = String(body.provider || 'paypal').trim().replace(/[^a-z0-9_-]/gi, '').slice(0, 30);
       need(ref && provider, 'ref_required');
       need(!(await alreadyFulfilled(provider, ref)), 'already_fulfilled');
       need(await claimPayment(provider, ref), 'busy');
-      const pending = await peekPending(provider, ref);
-      need(pending, 'no_pending_order');
-      const email = normEmail(pending.email);
-      const tier = pending.tier;
-      need(isEmail(email) && Object.hasOwn(TIERS, String(tier)), 'bad_pending_data');
-      const issued = [];
-      if (TIERS[tier].bundle) {
-        issued.push(...(await issueOrder(email, tier, null)));
-      } else {
-        let existing = null;
-        if (pending.upgrade && pending.key) {
-          const byKey = await loadByKey(pending.key);
-          if (byKey && normEmail(byKey.email) === email) existing = byKey;
+      let lockedEmail = null;
+      try {
+        let intent = await readIntent(provider, ref);
+        if (intent && !Array.isArray(intent.accts)) {
+          // an index from an older run: the keys were issued
+          await markFulfilled(provider, ref);
+          need(false, 'already_fulfilled');
         }
-        if (!existing) existing = await getOrder(email);
-        issued.push(await issueKey(email, tier, existing, { upgrade: Boolean(pending.upgrade) }));
+        // the processor's webhook started this one: its retry finishes it
+        need(!intent || intent.manual, 'webhook_in_progress');
+        const pending = intent ? intent.pending : await peekPending(provider, ref);
+        need(pending, 'no_pending_order');
+        // an api checkout is issued by the webhook once paypal has the money;
+        // confirming it by hand could issue a key for an uncaptured order
+        need(intent || !pending.paypalOrderId || body.force === true, 'paypal_api_order');
+        const email = normEmail(pending.email);
+        const tier = String(pending.tier || '');
+        const td = Object.hasOwn(TIERS, tier) ? TIERS[tier] : null;
+        need(isEmail(email) && td && !td.retired, 'bad_pending_data');
+        // same per-address lock as the webhook, so a manual confirm and a
+        // payment for the same buyer cannot write over each other's renewal
+        need(await claimPayment('email', email), 'busy');
+        lockedEmail = email;
+        const paidNum = Number(pending.price ?? pending.priceDiff);
+        const paid = Number.isFinite(paidNum) && paidNum > 0 ? paidNum : undefined;
+
+        if (!intent) {
+          let existing = null;
+          if (pending.upgrade && !td.bundle) {
+            const target = pending.key ? await loadByKey(pending.key) : null;
+            const prod = x => (TIERS[x] && TIERS[x].product) || null;
+            need(target && normEmail(target.email) === email && !target.revoked && prod(target.tier) === td.product, 'upgrade_key_missing');
+            existing = target;
+          } else if (!td.bundle) {
+            existing = await getOrder(email);
+          }
+          const evidence = { provider, ref, paidAt: new Date().toISOString(), manual: true, ...(paid ? { price: paid } : {}) };
+          const accts = await planOrder(email, tier, existing, { upgrade: Boolean(pending.upgrade) && !td.bundle, renew: true, paid });
+          for (const a of accts) {
+            a.evidence = [{ ...evidence }, ...(Array.isArray(a.evidence) ? a.evidence : [])].slice(0, 10);
+            touch(a, 'confirmed', `manual ${provider} · ${ref}`);
+          }
+          intent = { v: 2, manual: true, email, tier, ref, provider, keys: accts.map(a => a.key), accts, pending, evidence, committed: false, at: Date.now() };
+          await writeIntent(provider, ref, intent);
+        }
+
+        let issued;
+        if (!intent.committed) {
+          for (const a of intent.accts) await commitIssue(a);
+          intent.committed = true;
+          intent.committedAt = Date.now();
+          await writeIntent(provider, ref, intent);
+          issued = intent.accts;
+        } else {
+          // written by an earlier attempt: keep any change made since
+          issued = await Promise.all(intent.accts.map(async a => (await loadByKey(a.key)) || a));
+        }
+        await markFulfilled(provider, ref);
+        await dropPending(provider, ref);
+
+        const acct = issued[0];
+        let sent = { emailed: true };
+        for (const a of issued) {
+          const r = await sendKeyEmail(a);
+          if (!r.emailed) { sent = r; await queueEmail(a, { kind: 'key' }, r.reason); }
+        }
+        await notify('SALE', [], 'sale', [
+          { name: 'key', value: issued.map(a => maskKey(a.key)).join('\n') },
+          { name: 'tier', value: td.label },
+          { name: 'price', value: `$${paid ?? td.price}` },
+          { name: 'buyer', value: maskEmail(email) },
+          { name: 'provider', value: `${provider} (manual)` },
+          { name: 'email', value: sent.emailed ? 'delivered' : `FAILED: ${sent.reason || 'unknown'}` },
+        ]).catch(() => {});
+        return json(200, { ok: true, row: adminRow(acct), keys: issued.map(a => a.key), emailed: sent.emailed });
+      } finally {
+        if (lockedEmail) await releaseClaim('email', lockedEmail);
+        await releaseClaim(provider, ref);
       }
-      const acct = issued[0];
-      acct.evidence = [{ provider, ref, paidAt: new Date().toISOString(), manual: true }, ...(Array.isArray(acct.evidence) ? acct.evidence : [])].slice(0, 10);
-      for (const a of issued) {
-        touch(a, 'confirmed', `manual ${provider} · ${ref}`);
-        await saveKeyRecord(a);
-      }
-      await markFulfilled(provider, ref);
-      await dropPending(provider, ref);
-      try { await store().setJSON(`paidref:${provider}:${ref}`, { keys: issued.map(a => a.key), email }); } catch (e) { /* index only */ }
-      let sent = { emailed: true };
-      for (const a of issued) {
-        const r = await sendKeyEmail(a);
-        if (!r.emailed) { sent = r; await queueEmail(a, { kind: 'key' }, r.reason); }
-      }
-      await notify('SALE', [], 'sale', [
-        { name: 'key', value: maskKey(acct.key) },
-        { name: 'tier', value: TIERS[tier].label },
-        { name: 'price', value: `$${TIERS[tier].price}` },
-        { name: 'buyer', value: email },
-        { name: 'provider', value: `${provider} (manual)` },
-        { name: 'email', value: sent.emailed ? 'delivered' : `FAILED: ${sent.reason || 'unknown'}` },
-      ]).catch(() => {});
-      return json(200, { ok: true, row: adminRow(acct), emailed: sent.emailed });
     }
 
     if (action === 'pending') {

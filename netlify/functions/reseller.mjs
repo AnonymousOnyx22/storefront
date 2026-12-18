@@ -58,9 +58,19 @@ async function lockReseller(token) {
   const s = store();
   const id = `claim:reseller:${token}`;
   const mine = randomBytes(12).toString('hex');
-  const cur = await s.get(id, { type: 'json', consistency: 'strong' });
-  if (cur && Date.now() - cur.at < LOCK_MS) return null;
-  await s.setJSON(id, { token: mine, at: Date.now() }, { consistency: 'strong' });
+  let cur = null;
+  let etag;
+  if (typeof s.getWithMetadata === 'function') {
+    const r = await s.getWithMetadata(id, { type: 'json', consistency: 'strong' });
+    if (r) { cur = r.data; etag = r.etag; }
+  } else {
+    cur = await s.get(id, { type: 'json', consistency: 'strong' });
+  }
+  if (cur && Date.now() - Number(cur.at || 0) < LOCK_MS) return null;
+  // conditional where the client supports it, so two takers cannot both write
+  const cond = cur ? (etag ? { onlyIfMatch: etag } : {}) : { onlyIfNew: true };
+  const w = await s.setJSON(id, { token: mine, at: Date.now() }, { consistency: 'strong', ...cond });
+  if (w && w.modified === false) return null;
   await new Promise(r => setTimeout(r, 300));
   const back = await s.get(id, { type: 'json', consistency: 'strong' });
   return back && back.token === mine ? mine : null;
