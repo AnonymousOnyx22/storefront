@@ -30,8 +30,8 @@ const amountFor = (price, t) => {
 const newOrder = tier => `slate-${tier}-${Date.now().toString(36)}-${randomBytes(3).toString('hex')}`;
 
 const hexEq = (a, b) => {
-  const x = Buffer.from(String(a || ''), 'utf8');
-  const y = Buffer.from(String(b || ''), 'utf8');
+  const x = Buffer.from(String(a || '').toLowerCase(), 'utf8');
+  const y = Buffer.from(String(b || '').toLowerCase(), 'utf8');
   return x.length === y.length && timingSafeEqual(x, y);
 };
 
@@ -164,14 +164,19 @@ const cryptomus = {
     if (!url) throw new Error('cryptomus: no payment url');
     return { url, id: order };
   },
+  // cryptomus webhooks put the signature inside the json body as "sign":
+  // md5(base64(body without sign, with php-style escaped slashes) + key).
+  // a "sign" header (older style) is still accepted.
   verify(rawBody, headers) {
     const key = process.env.CRYPTOMUS_KEY;
-    const sig = headers['sign'];
-    if (!key || !sig) return false;
-    const want = createHash('md5')
-      .update(Buffer.from(rawBody, 'utf8').toString('base64') + key)
-      .digest('hex');
-    return hexEq(want, sig);
+    if (!key) return false;
+    const md5 = s => createHash('md5').update(Buffer.from(s, 'utf8').toString('base64') + key).digest('hex');
+    if (headers['sign']) return hexEq(md5(rawBody), headers['sign']);
+    let obj;
+    try { obj = JSON.parse(rawBody); } catch { return false; }
+    if (!obj || typeof obj !== 'object' || !obj.sign) return false;
+    const { sign, ...rest } = obj;
+    return hexEq(md5(JSON.stringify(rest).replace(/\//g, '\\/')), sign);
   },
 };
 

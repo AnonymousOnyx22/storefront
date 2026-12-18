@@ -14,6 +14,8 @@ const GUILD = (process.env.DISCORD_GUILD_ID || process.env.DISCORD_GUILD || '151
 const TTL = 60_000;
 
 let cached = { at: 0, online: null };
+const ORDERS_TTL = 600_000;
+let ordersCache = { at: 0, n: null };
 
 async function pull() {
   const now = Date.now();
@@ -58,17 +60,26 @@ export default serve(async event => {
   }
 
   // order count for the social proof badge, cached alongside online count
+  // order count for the social proof badge. counting every order on each
+  // page view is slow, so the figure is kept for 10 minutes in memory and in
+  // the store. (the old loop treated the paginated list as one page and
+  // always counted 0.)
   let orders = null;
   try {
     const s = store();
-    let n = 0;
-    let cursor = null;
-    do {
-      const page = await s.list({ prefix: 'order:', paginate: true, cursor });
-      n += (page.blobs || []).length;
-      cursor = page.cursor || null;
-    } while (cursor);
-    orders = n;
+    const now = Date.now();
+    if (ordersCache.at && now - ordersCache.at < ORDERS_TTL) orders = ordersCache.n;
+    else {
+      const saved = await s.get('widget:orders', { type: 'json' }).catch(() => null);
+      if (saved && now - saved.at < ORDERS_TTL) orders = saved.n;
+      else {
+        let n = 0;
+        for await (const page of s.list({ prefix: 'order:', paginate: true })) n += (page.blobs || []).length;
+        orders = n;
+        await s.setJSON('widget:orders', { n, at: now }).catch(() => {});
+      }
+      ordersCache = { n: orders, at: now };
+    }
   } catch (e) {}
 
   // null means "no figure right now" - widget off, discord unreachable, or a

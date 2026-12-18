@@ -7,7 +7,7 @@ import {
   VIEW_CHANNEL, SEND_MESSAGES, READ_HISTORY,
 } from '../lib/discord.mjs';
 import {
-  TIERS, sellableTier, getOrderByKey, isKey, normKey, json, serve, expiresAt,
+  TIERS, sellableTier, onSale, getOrderByKey, isKey, normKey, json, serve, expiresAt,
   normEmail, isEmail, siteUrl, saveOrder, touch, store, limited, notify,
 } from '../lib/core.mjs';
 
@@ -106,7 +106,7 @@ async function handlePurchaseButton(interaction) {
   await rememberTicket(user, ch.id);
 
   const tierOptions = Object.entries(TIERS)
-    .filter(([, t]) => !t.retired)
+    .filter(([, t]) => onSale(t))
     .map(([k, t]) => {
       const prod = (t.product || 'onyx')[0].toUpperCase() + (t.product || 'onyx').slice(1);
       const desc = t.product === 'flint' ? `$${t.price} USD, recoil scripts` : `$${t.price} USD, unlimited spoofs`;

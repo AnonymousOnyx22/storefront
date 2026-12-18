@@ -6,7 +6,7 @@
 // SLATE_DOWNLOAD_URL is kept for backward compat: if set and it points to
 // an external host (S3, R2, etc.), the function 302s there. if unset or
 // same-origin, the function reads the "artifact" blob and streams it.
-import { normKey, isKey, getOrderByKey, expiresAt, isRevoked, limited, store, TIERS } from '../lib/core.mjs';
+import { normKey, isKey, getOrderByKey, expiresAt, isRevoked, limited, store, TIERS, clientIp } from '../lib/core.mjs';
 
 const BLOB_KEYS = {
   onyx:  'artifact:latest',
@@ -25,6 +25,7 @@ const page = (code, title, body) => ({
     'content-type': 'text/html; charset=utf-8',
     'cache-control': 'no-store',
     'x-robots-tag': 'noindex',
+    'referrer-policy': 'no-referrer',
   },
   body: `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Slate - ${title}</title>
@@ -45,6 +46,7 @@ function isExternal(url) {
   if (!url) return false;
   try {
     const u = new URL(url);
+    if (u.protocol !== 'https:') return false;
     const site = process.env.SLATE_SITE_URL || process.env.URL || '';
     if (site) {
       const s = new URL(site);
@@ -63,6 +65,9 @@ const handle = async event => {
 
   const q = event.queryStringParameters || {};
   const key = normKey(q.key);
+  if (await limited(`download:ip:${clientIp(event)}`, 30, 3_600_000)) {
+    return page(429, 'too many attempts', 'wait a few minutes and open the link from your email again.');
+  }
   if (!isKey(key)) return page(400, 'that link is incomplete', 'the key in the link is not valid. copy the whole link from your order email.');
   if (await limited(`download:${key}`, 20, 3_600_000)) {
     return page(429, 'too many attempts', 'wait a few minutes and open the link from your email again.');
@@ -87,6 +92,7 @@ const handle = async event => {
         location: String(target).replace('{key}', encodeURIComponent(key)),
         'cache-control': 'no-store',
         'x-robots-tag': 'noindex',
+        'referrer-policy': 'no-referrer',
       },
       body: '',
     };
@@ -109,6 +115,7 @@ const handle = async event => {
       'content-disposition': `attachment; filename="${filename}"`,
       'cache-control': 'no-store',
       'x-robots-tag': 'noindex',
+      'referrer-policy': 'no-referrer',
     };
     if (event.httpMethod === 'HEAD') {
       if (stream.cancel) stream.cancel().catch(() => {});

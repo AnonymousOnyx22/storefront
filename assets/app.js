@@ -367,14 +367,13 @@ onScroll();
 
 /* ============ HOME: ticker ============ */
 (function ticker() {
+  // the figure is the real number of keys issued, from /widget. nothing
+  // ticks up on its own; with no answer the line shows only the version.
   const el = $('#idCount'); if (!el) return;
-  // seed from the number in the markup so the page never jumps to a different figure
-  let n = parseInt(el.textContent.replace(/\D/g, ''), 10) || 1478;
-  const fmt = v => v.toLocaleString('en-US');
-  el.textContent = fmt(n);
-  if (reduce) return;
-  // a cumulative total creeps. one every minute and a half, not four a second.
-  setInterval(() => { if (still()) return; n += 1; el.textContent = fmt(n); }, 92_000);
+  fetch('/.netlify/functions/widget', { cache: 'no-store' })
+    .then(r => r.json())
+    .then(j => { if (typeof j.orders === 'number' && j.orders > 0) { el.textContent = j.orders.toLocaleString('en-US'); el.parentElement.hidden = false; } })
+    .catch(() => {});
 })();
 
 /* ============ HOME: interactive app demo ============ */
@@ -746,14 +745,7 @@ per key     $${(PRICE[plan] * disc).toFixed(2)}`;
   pull();
   setInterval(pull, 60_000);
 
-  // only drift when the real source has never answered, e.g. previewing the
-  // html off disk. a counter that moves while real data exists is a lie.
-  let n = parseInt(el.textContent.replace(/\D/g, ''), 10) || 24;
-  setInterval(() => {
-    if (live || still()) return;
-    n = clamp(n + (Math.random() < .5 ? -1 : 1), 23, 26);
-    el.textContent = fmt(n);
-  }, 165_000);
+  // no real figure yet: the badge keeps "--". it never shows a made-up number.
 })();
 
 /* ============ PRODUCT: buy box tier switch ============ */
@@ -807,7 +799,7 @@ per key     $${(PRICE[plan] * disc).toFixed(2)}`;
   const el = $('#proofOrders'); if (!el) return;
   fetch('/.netlify/functions/widget', { cache: 'no-store' })
     .then(r => r.json())
-    .then(j => { if (typeof j.orders === 'number') el.textContent = j.orders.toLocaleString(); })
+    .then(j => { if (typeof j.orders === 'number' && j.orders > 0) el.textContent = j.orders.toLocaleString(); })
     .catch(() => {});
 })();
 

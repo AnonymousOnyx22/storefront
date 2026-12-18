@@ -108,6 +108,7 @@
   from = "/reseller"
   to = "/reseller/index.html"
   status = 200
+  force = true
 
 [[redirects]]
   from = "/basalt"
@@ -217,9 +218,30 @@
     x-content-type-options = "nosniff"
     referrer-policy = "strict-origin-when-cross-origin"
     x-frame-options = "DENY"
-    content-security-policy = "default-src 'self'; script-src 'self' 'sha256-196RCn54MQjqQB1KB9oP/KH7IsBBhp/c/AW0E4nu6iQ='; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+    strict-transport-security = "max-age=31536000; includeSubDomains"
+    permissions-policy = "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+    content-security-policy = "default-src 'self'; object-src 'none'; script-src 'self' 'sha256-196RCn54MQjqQB1KB9oP/KH7IsBBhp/c/AW0E4nu6iQ='; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
 
 [[headers]]
   for = "/.netlify/functions/*"
   [headers.values]
     cache-control = "no-store"
+
+# seller and reseller consoles and sign-in pages: never indexed, never cached.
+[[headers]]
+  for = "/admin/*"
+  [headers.values]
+    x-robots-tag = "noindex, nofollow"
+    cache-control = "no-store"
+
+[[headers]]
+  for = "/reseller/*"
+  [headers.values]
+    x-robots-tag = "noindex, nofollow"
+    cache-control = "no-store"
+
+[[headers]]
+  for = "/login.html"
+  [headers.values]
+    x-robots-tag = "noindex"
+    referrer-policy = "no-referrer"

@@ -165,7 +165,11 @@ export const canonEmail = s => {
    resolve to something truthy. use this for every tier id that came from a
    request. */
 export const tierOf = id => (typeof id === 'string' && Object.hasOwn(TIERS, id) ? TIERS[id] : null);
-export const sellableTier = id => { const t = tierOf(id); return t && !t.retired ? t : null; };
+/* flint is still in development, so flint and bundle tiers stay off sale
+   until FLINT_ON_SALE=1 is set. old flint records still resolve. */
+export const onSale = t => Boolean(t && !t.retired
+  && ((t.product !== 'flint' && t.product !== 'bundle') || process.env.FLINT_ON_SALE === '1'));
+export const sellableTier = id => { const t = tierOf(id); return onSale(t) ? t : null; };
 /* the last 4 characters only: full keys never go to discord or logs. */
 /* customer text going into a discord embed: escape markdown so it cannot
    fake a link, heading or bold alert line. */

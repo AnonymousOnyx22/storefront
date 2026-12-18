@@ -189,8 +189,9 @@ class Watcher {
 
     if (this === watchers[0]?._instance) {
       const origin = new URL(this.url).origin;
+      // heartbeat: the site counts the bot as alive only with HEALTH_SECRET.
       fetch(`${origin}/.netlify/functions/health`, {
-        headers: { 'user-agent': 'slate-bot/1.0' },
+        headers: { 'user-agent': 'slate-bot/1.0', ...(process.env.HEALTH_SECRET ? { 'x-health-secret': process.env.HEALTH_SECRET } : {}) },
         signal: AbortSignal.timeout(8000),
       }).catch(() => {});
     }
