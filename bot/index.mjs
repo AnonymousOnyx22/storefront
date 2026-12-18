@@ -69,7 +69,7 @@ const discordApi = async (token, method, path, body, _retries = 0) => {
     return null;
   }
   const text = await r.text();
-  return text ? JSON.parse(text) : null;
+  try { return text ? JSON.parse(text) : null; } catch { return null; }
 };
 
 // -- audit log (uses first watcher's token) --
@@ -229,11 +229,13 @@ class Watcher {
     this.ws = new WebSocket(gateway);
 
     this.ws.on('message', async (raw) => {
-      const msg = JSON.parse(raw);
+      let msg;
+      try { msg = JSON.parse(raw); } catch { return; }
       if (msg.s) this.seq = msg.s;
 
       switch (msg.op) {
         case 10: {
+          this.failures = 0;
           const interval = msg.d.heartbeat_interval;
           if (this.heartbeatInterval) clearInterval(this.heartbeatInterval);
           this.heartbeatInterval = setInterval(() => this.heartbeat(), interval);
@@ -298,8 +300,11 @@ class Watcher {
       }
       const resumable = code !== 4007 && code !== 4009 && this.sessionId;
       if (!resumable) { this.sessionId = null; this.resumeUrl = null; }
-      console.log(`[${this.name}] disconnected (${code}), reconnecting in 5s...`);
-      setTimeout(() => this.connect(resumable ? this.resumeUrl : null), 5000);
+      // wait longer after each failed attempt: 5s, 10s, 20s... up to 5 minutes
+      this.failures = (this.failures || 0) + 1;
+      const wait = Math.min(300000, 5000 * 2 ** (this.failures - 1));
+      console.log(`[${this.name}] disconnected (${code}), reconnecting in ${wait / 1000}s...`);
+      setTimeout(() => this.connect(resumable ? this.resumeUrl : null), wait);
     });
 
     this.ws.on('error', (err) => {

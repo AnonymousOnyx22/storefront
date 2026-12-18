@@ -45,3 +45,5 @@ Status bot (`bot/`): Node.js app using `ws` for Discord gateway. Health-checks u
 - **Secrets** live only in `.env.local` or the Netlify dashboard. Run `node scripts/preflight.mjs` before any deploy that should take payments.
 - **Never commit:** `node_modules/`, `.env.local`, `dl/` contents.
 - **No AI slop in prose or UI copy.** No emojis, no em dashes. Keep text minimal and direct.
+
+Assets are cached for a day. After changing anything in `assets/`, bump the `?v=` date on its links in every page (one sed across `*.html`), or buyers keep the old file.
