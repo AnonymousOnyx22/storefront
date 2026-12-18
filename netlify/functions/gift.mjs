@@ -27,6 +27,7 @@ const handle = async event => {
   if (await limited(`gift:to:${canonEmail(recipient)}`, 5, 3_600_000)) return json(429, { error: 'rate_limited' });
 
   const provider = chooseProvider(body.provider);
+  if (!tosRecord(event, body)) return json(400, { error: 'tos_required' });
   if (!provider) return json(503, { error: 'no_payment' });
 
   const isCrypto = provider.id === 'nowpayments' || provider.id === 'cryptomus';

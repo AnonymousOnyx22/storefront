@@ -366,7 +366,7 @@ test('the free demo path only opens on a local dev run', async () => {
   assert.equal(demoAllowed({ SLATE_DEMO: '1', CONTEXT: 'dev' }), true);
   for (const k of ['NOWPAYMENTS_API_KEY', 'PAYPAL_CLIENT_ID', 'CRYPTOMUS_KEY']) delete process.env[k];
   process.env.SLATE_DEMO = '1';
-  const r = await call('../netlify/functions/checkout.mjs', { tier: 'week', email: 'demo@test.dev' });
+  const r = await call('../netlify/functions/checkout.mjs', { tier: 'week', email: 'demo@test.dev', tos: true });
   delete process.env.SLATE_DEMO;
   assert.equal(r.status, 503);
   assert.equal(await core.getOrder('demo@test.dev'), null);

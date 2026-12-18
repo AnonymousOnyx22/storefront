@@ -4,16 +4,17 @@
 // `x-slate-provider` header, or inferred from the request. each signature is
 // checked with that provider's own scheme before anything is issued.
 //
-// exactly-once issuance: a delivery must hold the payment's claim, and before
+// exactly-once issuance: a delivery must hold the payment's claim (and the
+// buyer address's, so two payments never renew one key at once), and before
 // any key record is written the planned records are saved as the payment's
 // issue intent (paidref:). a retry after a crash finds the intent and reuses
 // the same keys instead of minting new ones or stacking a renewal twice. the
 // pending order is dropped and the reference marked fulfilled only at the end.
 import {
-  TIERS, tierOf, maskKey, maskEmail, json, getOrder, getOrderByKey, planOrder, commitIssue,
+  TIERS, tierOf, maskKey, maskEmail, json, getOrder, getOrderByKey, planOrder, planIssue, commitIssue,
   readPending, dropPending, claimPayment, releaseClaim, readIntent, writeIntent,
   normEmail, notify, siteUrl, alreadyFulfilled, markFulfilled, saveOrder, touch,
-  deliverEmail, queueEmail, store, limited, mdSafe, clientIp, serve,
+  deliverEmail, queueEmail, store, limited, mdSafe, clientIp, serve, keysFor, isActive,
 } from '../lib/core.mjs';
 import { providerById, paypalCaptureOf } from '../lib/payments.mjs';
 import { removeRole } from '../lib/discord.mjs';
@@ -151,7 +152,10 @@ const handle = async event => {
   if (!(await claimPayment(provider.id, ref))) return json(503, { error: 'busy', ref });
 
   try {
-    return json(200, await fulfil(provider, ref, body, headers));
+    const out = await fulfil(provider, ref, body, headers);
+    // another payment for the same address is being written: retry later.
+    if (out && out.busy) return json(503, { error: 'busy', ref });
+    return json(200, out);
   } catch (e) {
     console.error('slate webhook: fulfil failed', provider.id, ref, e && e.stack);
     await notify('WEBHOOK ERROR: order not finished, the processor will retry', [
@@ -162,6 +166,66 @@ const handle = async event => {
     await releaseClaim(provider.id, ref);
   }
 };
+
+/* the price split a plan used, one entry per record (a bundle has two). */
+const cents = n => Math.round(Number(n) * 100) / 100;
+function slotsOf(tier, paid) {
+  const t = TIERS[tier];
+  const total = paid == null ? t.price : paid;
+  if (!t.bundle) return [{ tier, paid: total }];
+  const sum = t.bundle.reduce((a, id) => a + TIERS[id].price, 0);
+  return t.bundle.map(id => ({ tier: id, paid: cents(total * TIERS[id].price / sum) }));
+}
+
+/* has this planned record already been written for this payment. a plan
+   carries the payment's evidence, so the live record shows it once written;
+   a plan without it falls back to its own paidAt and order count. */
+const applied = (live, a, providerId, ref) => {
+  if (!live) return false;
+  const mine = e => e && e.ref === ref && e.provider === providerId;
+  if ((a.evidence || []).some(mine)) return (live.evidence || []).some(mine);
+  return live.paidAt === a.paidAt && Number(live.orders || 0) === Number(a.orders || 0);
+};
+
+const absorbed = a => {
+  const h = (a.history || [])[0];
+  return Boolean(h && /already permanent, kept\)$/.test(String(h.note || '')));
+};
+
+/* a saved plan that was never fully written, picked up by a retry. the key
+   records may have moved on since (another payment renewed the key, a
+   refund revoked it), so a slot not yet written is planned again from the
+   live record instead of writing the old snapshot over it. */
+async function refreshPlan(intent, providerId, ref, paid) {
+  const slots = slotsOf(intent.tier, paid);
+  if (!Array.isArray(intent.accts) || slots.length !== intent.accts.length) return false;
+  const upgrade = Boolean(intent.pending && intent.pending.upgrade);
+  let changed = false;
+  for (let i = 0; i < slots.length; i++) {
+    const a = intent.accts[i];
+    const live = await getOrderByKey(a.key);
+    if (applied(live, a, providerId, ref)) continue;
+    const opts = { renew: true, paid: slots[i].paid };
+    let next = null;
+    if (live) {
+      try { next = await planIssue(intent.email, slots[i].tier, live, { ...opts, upgrade }); }
+      catch (e) { next = await planIssue(intent.email, slots[i].tier, null, opts); }
+    } else {
+      // a new key that was never written: keep it, unless a key for that
+      // product turned up since, which this payment should renew instead.
+      const p = await planIssue(intent.email, slots[i].tier, null, opts);
+      if ((p.history || [])[0]?.what !== 'purchase') next = p;
+    }
+    if (!next) continue;
+    const prior = (Array.isArray(next.evidence) ? next.evidence : [])
+      .filter(e => !(e && e.ref === ref && e.provider === providerId));
+    next.evidence = [{ ...intent.evidence }, ...prior].slice(0, 10);
+    intent.accts[i] = next;
+    changed = true;
+  }
+  if (changed) intent.keys = intent.accts.map(a => a.key);
+  return changed;
+}
 
 async function fulfil(provider, ref, body, headers) {
   // re-check under the claim: a parallel delivery may have just finished.
@@ -184,6 +248,18 @@ async function fulfil(provider, ref, body, headers) {
     return { ok: true, ignored: 'unknown_order', ref };
   }
 
+  // one payment per address at a time: two payments planned from the same
+  // key record would each write their renewal over the other's.
+  if (!(await claimPayment('email', email))) return { busy: true };
+  try {
+    return await fulfilLocked(provider, ref, body, headers, intent, pending, email, tier);
+  } finally {
+    await releaseClaim('email', email);
+  }
+}
+
+async function fulfilLocked(provider, ref, body, headers, intent, pending, email, tier) {
+  const resumed = Boolean(intent);
   // an upgrade changes the exact key it was bought for, and only that key.
   let target = null;
   if (!intent && pending.upgrade) {
@@ -287,11 +363,18 @@ async function fulfil(provider, ref, body, headers) {
 
   let accts;
   if (!intent.committed) {
-    for (const a of intent.accts) await commitIssue(a);
+    if (resumed && await refreshPlan(intent, provider.id, ref, Number.isFinite(expected) && expected > 0 ? expected : undefined)) {
+      await writeIntent(provider.id, ref, intent);
+    }
+    for (const a of intent.accts) {
+      // a slot an earlier attempt already wrote is left as it is now.
+      if (resumed && applied(await getOrderByKey(a.key), a, provider.id, ref)) continue;
+      await commitIssue(a);
+    }
     intent.committed = true;
     intent.committedAt = Date.now();
     await writeIntent(provider.id, ref, intent);
-    accts = intent.accts;
+    accts = await Promise.all(intent.accts.map(async a => (await getOrderByKey(a.key)) || a));
   } else {
     // already written by an earlier attempt: work from the live records so a
     // change made since (a bind, a reset) is not rolled back.
@@ -308,6 +391,8 @@ async function fulfil(provider, ref, body, headers) {
   let allEmailed = intent.emailed !== undefined ? Boolean(intent.emailed) : true;
   if (intent.emailed === undefined) {
     for (const acct of accts) {
+      // refunded while this payment was being finished: send nothing for it.
+      if (acct.revoked) continue;
       const sent = await deliverEmail(acct, job);
       if (sent.emailed) continue;
       allEmailed = false;
@@ -323,8 +408,11 @@ async function fulfil(provider, ref, body, headers) {
   }
 
   // delivery proof on every key this payment paid for, for dispute defence.
+  // read each record again: the buyer may have activated the key while the
+  // emails went out, and that bind must not be written over.
   const deliveredAt = new Date().toISOString();
-  for (const acct of accts) {
+  for (const sent of accts) {
+    const acct = (await getOrderByKey(sent.key)) || sent;
     const ev = (acct.evidence || []).find(e => e && e.ref === ref && e.provider === provider.id);
     if (!ev) continue;
     ev.keyDeliveredAt = ev.keyDeliveredAt || deliveredAt;
@@ -338,6 +426,17 @@ async function fulfil(provider, ref, body, headers) {
     try { await redeemReferral(pending.referralCode, email); } catch (e) { console.error('slate: referral redeem error', e && e.message); }
     intent.referralDone = true;
     try { await writeIntent(provider.id, ref, intent); } catch (e) { /* the marker below still closes the order */ }
+  }
+
+  // a purchase that landed on a key that is already permanent adds nothing,
+  // so the owner has to refund it.
+  const kept = intent.accts.filter(absorbed);
+  if (kept.length) {
+    await notify('PAID BUT NOTHING ADDED: key already permanent', [
+      `provider: ${provider.id}`, `ref: ${mdSafe(ref)}`, `buyer: ${maskEmail(email)}`,
+      `key(s): ${kept.map(a => maskKey(a.key)).join(', ')}`,
+      'the buyer already owns this product for good. refund this payment.',
+    ], 'error').catch(() => {});
   }
 
   await markFulfilled(provider.id, ref);
@@ -399,15 +498,45 @@ function clawbackOf(providerId, body) {
 }
 
 async function handleClawback(providerId, c) {
+  // never at the same time as the payment's own fulfilment: a refund read
+  // halfway through issuing would miss the keys it is about to write.
+  const lockRef = c.orderRef || null;
+  if (lockRef && !(await claimPayment(providerId, lockRef))) return json(503, { error: 'busy' });
+  try {
+    return await clawback(providerId, c);
+  } finally {
+    if (lockRef) await releaseClaim(providerId, lockRef);
+  }
+}
+
+async function clawback(providerId, c) {
   let keys = [];
+  let onlyThisPayment = false;
+  let closed = false;
   try {
     if (c.captureId) {
       const idx = await store().get(`cap:${c.captureId}`, { type: 'json', consistency: 'strong' });
       keys = idx?.keys || [];
     }
-    if (!keys.length && c.orderRef) {
-      const idx = await store().get(`paidref:${providerId}:${c.orderRef}`, { type: 'json', consistency: 'strong' });
-      keys = idx?.keys || [];
+    if (c.orderRef) {
+      const idx = await readIntent(providerId, c.orderRef);
+      if (!keys.length) keys = idx?.keys || [];
+      // the money went back before the keys were all written: close the
+      // order so a retried payment callback can never issue them now, and
+      // touch only the keys this payment had already written.
+      const uncommitted = Boolean(idx && Array.isArray(idx.accts) && !idx.committed);
+      const open = uncommitted || (!idx && !keys.length);
+      if (c.revoke && open && !(await alreadyFulfilled(providerId, c.orderRef))) {
+        const pend = idx?.pending || await readPending(providerId, c.orderRef);
+        const price = Number(pend?.price ?? pend?.priceDiff);
+        const part = c.refunded != null && Number.isFinite(price) && c.refunded + 0.005 < price;
+        if (!part) {
+          await markFulfilled(providerId, c.orderRef);
+          await dropPending(providerId, c.orderRef);
+          onlyThisPayment = uncommitted;
+          closed = true;
+        }
+      }
     }
   } catch (e) {
     // a store error must not be acked: the processor retries.
@@ -419,6 +548,7 @@ async function handleClawback(providerId, c) {
   for (const key of keys) {
     const acct = await getOrderByKey(key);
     if (!acct) continue;
+    if (onlyThisPayment && !(acct.evidence || []).some(e => e && e.ref === c.orderRef && e.provider === providerId)) continue;
     let revoke = c.revoke;
     if (revoke && c.kind === 'refund' && c.refunded != null && c.captureId) {
       // a partial refund (goodwill credit) flags the key instead of killing it.
@@ -434,7 +564,10 @@ async function handleClawback(providerId, c) {
         touch(acct, 'revoked', `${providerId} ${c.kind}`);
         await saveOrder(acct);
         const roleId = process.env.DISCORD_VERIFIED_ROLE_ID || '';
-        if (acct.discordId && roleId) await removeRole(acct.discordId, roleId).catch(() => {});
+        // the same discord account may hold another live key: keep the role then.
+        const other = acct.discordId && roleId
+          && (await keysFor(acct.email)).some(o => o.key !== acct.key && o.discordId === acct.discordId && isActive(o));
+        if (acct.discordId && roleId && !other) await removeRole(acct.discordId, roleId).catch(() => {});
       }
     } else {
       touch(acct, 'flagged', `${providerId} ${partial ? 'partial refund' : `${c.kind} opened`}`);
@@ -449,6 +582,7 @@ async function handleClawback(providerId, c) {
     done.length
       ? `${verb}: ${done.join(', ')}`
       : `no matching key found automatically (ref ${mdSafe(c.captureId || c.orderRef || 'none')}). check the admin console.`,
+    closed ? 'the order was not finished yet; it is now closed and will not issue a key.' : '',
     c.kind === 'dispute' ? 'answer the dispute with the evidence saved on the order.' : '',
   ], 'error').catch(() => {});
 

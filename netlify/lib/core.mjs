@@ -525,6 +525,16 @@ export async function planIssue(email, tier, existing = null, opts = {}) {
   return touch(acct, opts.upgrade ? 'upgrade' : 'repurchase', keep === tier ? note : `${note} (added to ${kt.label})`);
 }
 
+/* an older key may live only in the email record (no order-k: record). give
+   it one before the email record moves to another key, or that key, its
+   history and its payment evidence would be gone. a store error throws, so
+   the email record is never moved over a key that could not be kept. */
+async function keepLegacy(s, current, nextKey) {
+  if (!current || !current.key || current.key === nextKey) return;
+  const own = await s.get(orderKeyId(current.key), { type: 'json', ...strong });
+  if (!own) await s.setJSON(orderKeyId(current.key), current, strong);
+}
+
 /* write a planned record. the email record only moves to this key when it
    points nowhere, at this key, at a key that is no longer usable, or at an
    older key for the same product; every key stays reachable by key and
@@ -535,7 +545,10 @@ export async function commitIssue(acct) {
   const current = await getOrder(email);
   const takeOver = !current || current.key === acct.key || !isActive(current)
     || productOf(current) === productOf(acct);
-  if (takeOver) await s.setJSON(orderId(email), acct, strong);
+  if (takeOver) {
+    await keepLegacy(s, current, acct.key);
+    await s.setJSON(orderId(email), acct, strong);
+  }
   await s.set(keyId(acct.key), email, strong);
   await s.setJSON(orderKeyId(acct.key), acct, strong);
   try {
@@ -579,6 +592,7 @@ export async function saveOrder(acct) {
   const s = store();
   const current = await getOrder(acct.email);
   if (!current || current.key === acct.key || (!isActive(current) && isActive(acct))) {
+    await keepLegacy(s, current, acct.key);
     await s.setJSON(orderId(acct.email), acct, strong);
   }
   await s.set(keyId(acct.key), acct.email, strong);

@@ -58,6 +58,9 @@ const handle = async event => {
   const tierDef = sellableTier(tier);
   if (!tierDef) return json(400, { error: 'bad_tier' });
   if (!isEmail(email)) return json(400, { error: 'invalid_email' });
+  // the page makes the buyer tick the terms box; an old cached page or a
+  // direct call without it is refused before any invoice exists.
+  if (!tosRecord(event, body)) return json(400, { error: 'tos_required' });
   const ip = clientIp(event);
   if (await limited(`checkout:ip:${ip}`, 20, 600_000)) return json(429, { error: 'rate_limited' }, rlHeaders(20, 0, 600));
   if (await limited(`checkout:${email}:${ip}`)) return json(429, { error: 'rate_limited' }, rlHeaders(12, 0, 60));

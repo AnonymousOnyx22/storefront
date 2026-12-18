@@ -141,7 +141,7 @@ test('checkout refuses bad tiers and emails', async () => {
 });
 
 test('checkout with no live provider never hands out a key', async () => {
-  const r = await call('../netlify/functions/checkout.mjs', { tier: 'month', email: 'buyer@test.dev' });
+  const r = await call('../netlify/functions/checkout.mjs', { tier: 'month', email: 'buyer@test.dev', tos: true });
   assert.equal(r.status, 503);
   assert.equal(r.data.key, undefined);
 });
