@@ -4,10 +4,9 @@
 // the processor is picked by env, not by code. wire any one of paypal,
 // payop (cards + local rails), nowpayments or cryptomus (crypto),
 // and checkout starts using it.
-import { createHash } from 'node:crypto';
 import {
   sellableTier, json, readBody, badJson, isEmail, normEmail, issueOrder,
-  sendKeyEmail, originOf, limited, putPending, rlHeaders, clientIp,
+  sendKeyEmail, originOf, limited, putPending, rlHeaders, clientIp, hashTag,
 } from '../lib/core.mjs';
 import { available, chooseProvider, methodList } from '../lib/payments.mjs';
 
@@ -20,14 +19,17 @@ export const demoAllowed = (env = process.env) =>
   env.SLATE_DEMO === '1' && (env.CONTEXT === 'dev' || env.CONTEXT === 'local');
 
 /* proof for a dispute that the buyer ticked the terms box: when, from what
-   browser, and a hash of the address (not the address itself). */
+   browser, and a keyed hash of the address (not the address itself). the
+   owner can hash a disputed ip with IP_HASH_SALT to compare. v2 is keyed;
+   v1 records were a plain sha256. */
 export function tosRecord(event, body) {
   if (body.tos !== true && body.tosAccepted !== true) return null;
   const h = event.headers || {};
   return {
     at: Date.now(),
     ua: String(h['user-agent'] || '').slice(0, 200),
-    ipHash: createHash('sha256').update(`slate-tos:${clientIp(event)}`).digest('hex').slice(0, 16),
+    ipHash: hashTag(`slate-tos:${clientIp(event)}`, 16),
+    ipHashV: 2,
   };
 }
 

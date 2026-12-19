@@ -438,12 +438,15 @@ test('checkout records terms acceptance and the price on the pending order', asy
   process.env.NOWPAYMENTS_API_KEY = 'k';
   process.env.NOWPAYMENTS_IPN_SECRET = 'ipn';
   globalThis.fetch = () => jsonRes({ invoice_url: 'https://nowpayments.io/i' });
-  const r = await call('../netlify/functions/checkout.mjs', { tier: 'month', email: 'tos@test.dev', tos: true, provider: 'nowpayments' }, { headers: { 'user-agent': 'test-ua' } });
+  const r = await call('../netlify/functions/checkout.mjs', { tier: 'month', email: 'tos@test.dev', tos: true, provider: 'nowpayments' }, { headers: { 'user-agent': 'test-ua', 'x-nf-client-connection-ip': '203.0.113.7' } });
   assert.equal(r.status, 200);
   const p = await core.store().get(core.payId('nowpayments', r.data.ref), { type: 'json' });
   assert.equal(p.price, 28.49);
   assert.equal(p.tos.ua, 'test-ua');
   assert.match(p.tos.ipHash, /^[0-9a-f]{16}$/);
+  assert.equal(p.tos.ipHashV, 2);
+  assert.notEqual(p.tos.ipHash, createHash('sha256').update('slate-tos:203.0.113.7').digest('hex').slice(0, 16), 'keyed, not a plain sha256');
+  assert.equal(p.tos.ipHash, core.hashTag('slate-tos:203.0.113.7', 16));
 });
 
 test('payop stays off without PAYOP_ENABLED', async () => {

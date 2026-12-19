@@ -378,7 +378,7 @@ const handle = async event => {
             existing = await getOrder(email);
           }
           const evidence = { provider, ref, paidAt: new Date().toISOString(), manual: true, ...(paid ? { price: paid } : {}),
-            ...(pending.tos ? { tosAcceptedAt: pending.tos.at, tosUa: pending.tos.ua || null, tosIpHash: pending.tos.ipHash || null } : {}) };
+            ...(pending.tos ? { tosAcceptedAt: pending.tos.at, tosUa: pending.tos.ua || null, tosIpHash: pending.tos.ipHash || null, tosIpHashV: pending.tos.ipHashV || 1 } : {}) };
           const accts = await planOrder(email, tier, existing, { upgrade: Boolean(pending.upgrade) && !td.bundle, renew: true, paid });
           for (const a of accts) {
             a.evidence = [{ ...evidence }, ...(Array.isArray(a.evidence) ? a.evidence : [])].slice(0, 10);
