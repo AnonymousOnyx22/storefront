@@ -1,5 +1,5 @@
-// GET /download?key=SLT-XXXX-XXXX-XXXX-XXXX
-// the link in the key email. a live, unrevoked, unexpired key gets the
+// GET /download?key=SLT-XXXX-XXXX-XXXX-XXXX  (the link in the key email)
+// GET /download?t=<token>                  (the my key page, 10 minutes) a live, unrevoked, unexpired key gets the
 // artifact streamed from blob storage; anything else gets a plain page
 // saying why.
 //
@@ -8,7 +8,7 @@
 // {product} are filled in). if unset or same-origin, the function streams
 // the product's artifact blob, which never passes through a buffered
 // response (those cap near 6 MB).
-import { normKey, isKey, getOrderByKey, expiresAt, isRevoked, limited, store, TIERS, clientIp } from '../lib/core.mjs';
+import { normKey, isKey, getOrderByKey, expiresAt, isRevoked, limited, store, TIERS, clientIp, redeemDownloadToken } from '../lib/core.mjs';
 
 export const BLOB_KEYS = {
   onyx:  'artifact:latest',
@@ -76,10 +76,13 @@ const handle = async event => {
   }
 
   const q = event.queryStringParameters || {};
-  const key = normKey(q.key);
   if (await limited(`download:ip:${clientIp(event)}`, 30, 3_600_000)) {
     return page(429, 'too many attempts', 'wait a few minutes and open the link from your email again.');
   }
+  // ?t= comes from the my key page and maps to a key for 10 minutes
+  const fromToken = q.t != null ? await redeemDownloadToken(q.t) : null;
+  if (q.t != null && !fromToken) return page(410, 'this download link has expired', 'sign in on the my key page and press download again.');
+  const key = normKey(fromToken || q.key);
   if (!isKey(key)) return page(400, 'that link is incomplete', 'the key in the link is not valid. copy the whole link from your order email.');
   // mail scanners check links with HEAD; that must not spend the buyer's quota.
   if (!head && await limited(`download:${key}`, 20, 3_600_000)) {

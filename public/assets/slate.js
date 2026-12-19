@@ -489,7 +489,7 @@ function say(box, html) { box.insertAdjacentHTML('beforeend', `<div>${html}</div
   <dt>since</dt><dd>${a.created ? fmtDate(a.created) : '-'}</dd>
 </dl>
 <div class="acct-actions">
-  ${dead ? `<a class="btn" href="/checkout.html?tier=${encodeURIComponent(rebuy)}">re-buy ${esc(tierOf(rebuy).label)} -&gt;</a>` : `<a class="btn" href="/.netlify/functions/download?key=${encodeURIComponent(a.key)}">download loader</a>`}
+  ${dead ? `<a class="btn" href="/checkout.html?tier=${encodeURIComponent(rebuy)}">re-buy ${esc(tierOf(rebuy).label)} -&gt;</a>` : `<button class="btn" data-act="download">download loader</button>`}
   ${a.machine ? `<button class="btn${dead ? ' ghost' : ''}" data-act="reset" ${canReset ? '' : 'disabled'}>move to another pc</button>` : ''}
   ${!dead && UPGRADES[a.tier] ? `<button class="btn ghost" data-act="upgrade">upgrade tier</button>` : ''}
   <button class="btn ghost" data-act="gift">gift a key</button>
@@ -538,6 +538,16 @@ function say(box, html) { box.insertAdjacentHTML('beforeend', `<div>${html}</div
           saveAccount(a);
         }
         render(); say($('#acctStatus'), 'key freed. open Onyx on the new PC and paste your key.'); break;
+      }
+      case 'download': {
+        // a 10 minute link from the server, so the key never goes in a url
+        b.disabled = true; out.textContent = '';
+        const r = session.remote ? await post('account', { email: a.email, key: a.key, action: 'download' }) : { offline: true };
+        b.disabled = false;
+        if (r.offline) { say(out, 'downloads are not available offline.'); break; }
+        if (!r.ok || !r.url) { say(out, humanError(r.error)); break; }
+        location.href = r.url;
+        break;
       }
       case 'upgrade': {
         // only the moves upgrade.mjs accepts; the price is the difference

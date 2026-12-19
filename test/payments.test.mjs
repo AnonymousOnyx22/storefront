@@ -488,6 +488,27 @@ test('download streams the product build with its upload metadata; HEAD reads no
   assert.equal(get.text.length, 1024);
 });
 
+test('the my key page downloads through a short-lived token, never the key', async () => {
+  const a = await core.issueKey('dl-token@test.dev', 'week', null);
+  const r = await call('../netlify/functions/account.mjs', { email: a.email, key: a.key, action: 'download' });
+  assert.equal(r.status, 200);
+  assert.match(r.data.url, /^\/\.netlify\/functions\/download\?t=[A-Za-z0-9_-]{24}$/);
+  assert.ok(!r.data.url.includes(a.key));
+  const wrong = await call('../netlify/functions/account.mjs', { email: a.email, key: 'SLT-AAAA-AAAA-AAAA-AAAA', action: 'download' });
+  assert.equal(wrong.status, 401);
+  const data = Buffer.alloc(64, 1);
+  await core.store().set('artifact:latest', data, { metadata: { filename: 'onyx.zip', contentType: 'application/zip', size: data.length } });
+  const t = r.data.url.split('?t=')[1];
+  const ok = await call('../netlify/functions/download.mjs', null, { method: 'GET', query: `?t=${t}` });
+  assert.equal(ok.status, 200);
+  assert.equal(ok.text.length, 64);
+  const bad = await call('../netlify/functions/download.mjs', null, { method: 'GET', query: '?t=AAAAAAAAAAAAAAAAAAAAAAAA' });
+  assert.equal(bad.status, 410);
+  // an old token stops working
+  await core.store().setJSON(`dl:${t}`, { key: a.key, at: Date.now() - core.DL_TTL - 1 });
+  assert.equal((await call('../netlify/functions/download.mjs', null, { method: 'GET', query: `?t=${t}` })).status, 410);
+});
+
 /* ---------------- discord ---------------- */
 
 test('private alerts never fall back to the public announcements hook', () => {

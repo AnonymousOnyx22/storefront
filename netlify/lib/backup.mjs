@@ -14,7 +14,7 @@ import { store, notify } from './core.mjs';
 // artifact:* is the product build (binary, tens of mb): read as text it would
 // be mangled, bloat every snapshot and a restore would write the mangled copy
 // back. it is re-uploaded from the build with scripts/upload-artifact.mjs.
-export const SKIP = ['rl:', 'telemetry:', 'hits:', 'claim:', 'backup:', 'health:', 'widget:', 'artifact:'];
+export const SKIP = ['rl:', 'telemetry:', 'hits:', 'claim:', 'backup:', 'health:', 'widget:', 'artifact:', 'dl:'];
 // the durable prefixes the code writes today, for tests and the report.
 export const DURABLE = [
   'order:', 'order-k:', 'key:', 'keys:', 'pay:', 'fulfilled:', 'paidref:', 'cap:',

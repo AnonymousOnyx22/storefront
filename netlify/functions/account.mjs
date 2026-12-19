@@ -1,8 +1,8 @@
-// POST /account { email, key, action: "reset" }
+// POST /account { email, key, action: "reset" | "download" }
 // what the keys page calls for the reset-hwid button. binding a machine only
 // happens in the app (activate.mjs), which sends the real fingerprint; the old
 // web "simulate activation" bound a real key to a made-up PC and is gone.
-import { json, readBody, badJson, isEmail, normEmail, normKey, isKey, getOrder, getOrderByKey, saveOrder, publicAccount, isRevoked, touch, limited, safeEq, clientIp, readKeyRecord, withEmailLock } from '../lib/core.mjs';
+import { json, readBody, badJson, isEmail, normEmail, normKey, isKey, getOrder, getOrderByKey, saveOrder, publicAccount, isRevoked, touch, limited, safeEq, clientIp, readKeyRecord, withEmailLock, issueDownloadToken } from '../lib/core.mjs';
 
 const handle = async event => {
   if (event.httpMethod !== 'POST') return json(405, { error: 'method_not_allowed' });
@@ -20,7 +20,7 @@ const handle = async event => {
   if (await limited(`account:${email}:${ip}`, 20)) return json(429, { error: 'rate_limited' });
 
   if (action === 'bind') return json(410, { error: 'bind_in_app', message: 'open the app on the PC to bind this key.' });
-  if (action !== 'reset') return json(400, { error: 'bad_action' });
+  if (action !== 'reset' && action !== 'download') return json(400, { error: 'bad_action' });
 
   let acct = await getOrder(email);
   if (!acct || !safeEq(acct.key, key)) {
@@ -29,6 +29,8 @@ const handle = async event => {
     else return json(401, { error: 'no_order' });
   }
   if (isRevoked(acct)) return json(403, { error: 'revoked' });
+  // a 10 minute link for the download button; download.mjs checks expiry and revocation again
+  if (action === 'download') return json(200, { ok: true, url: await issueDownloadToken(acct.key) });
 
   // the reset writes the record: hold the buyer's address like a payment
   // does, and reset a fresh copy so a renewal landing now is kept.

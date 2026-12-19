@@ -7,6 +7,7 @@
 //   hits:<day>:*       page view counts older than 90 days
 //   pay:*              checkouts never paid, older than 60 days (never under 30)
 //   reminded:*         reminder markers older than 120 days
+//   dl:*               my key page download links older than a day (they work for 10 minutes)
 import { store, notify } from '../lib/core.mjs';
 
 export const config = { schedule: '0 4 * * *' };
@@ -58,6 +59,7 @@ export async function cleanup(now = Date.now()) {
   await run('hits', 'hits:20', async key => now - dayOf(key) > 90 * DAY);
   await run('pay', 'pay:', payOld(now));
   await run('reminded', 'reminded:', textStampOld(now, 120 * DAY));
+  await run('dl', 'dl:', stampOld(DAY));
   return out;
 }
 
