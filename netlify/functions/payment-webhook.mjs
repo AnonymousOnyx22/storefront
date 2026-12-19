@@ -342,7 +342,7 @@ export async function refreshPlan(intent, providerId, ref, paid) {
     next.evidence = [{ ...intent.evidence }, ...prior].slice(0, 10);
     intent.accts[i] = next;
     // the key the new plan lands on may not be a.key (that one was revoked since).
-    if (Array.isArray(intent.effects)) intent.effects[i] = payEffect(await readKeyRecord(next.key), next);
+    if (Array.isArray(intent.effects)) intent.effects[i] = payEffect(await liveOf(intent.email, next.key), next);
     changed = true;
   }
   if (changed) intent.keys = intent.accts.map(a => a.key);
@@ -501,8 +501,10 @@ async function fulfilLocked(provider, ref, body, headers, intent, pending, email
   if (!intent) {
     // a gift is always its own new key: it never renews, upgrades or lands on
     // a key the recipient already holds, so taking it back touches only it.
+    // a purchase renews the buyer's longest-running key for the product, not
+    // whichever key the email record shows (a gift moves it to the gift key).
     const gift = Boolean(pending.gift);
-    const existing = pending.upgrade ? target : gift ? null : await getOrder(email);
+    const existing = pending.upgrade ? target : null;
     const accts = await planOrder(email, tier, existing, {
       upgrade: Boolean(pending.upgrade),
       renew: !gift,
@@ -511,7 +513,7 @@ async function fulfilLocked(provider, ref, body, headers, intent, pending, email
     // what each record does to its key, read before anything is written.
     const effects = [];
     for (const a of accts) {
-      effects.push(payEffect(await readKeyRecord(a.key), a));
+      effects.push(payEffect(await liveOf(email, a.key), a));
       a.evidence = [{ ...evidence }, ...(Array.isArray(a.evidence) ? a.evidence : [])].slice(0, 10);
     }
     intent = {
@@ -617,6 +619,7 @@ async function finish(provider, ref, { intent, accts, allEmailed, pending, email
       `provider: ${provider.id}`, `ref: ${mdSafe(ref)}`, `buyer: ${maskEmail(email)}`,
       `key(s): ${kept.map(a => maskKey(a.key)).join(', ')}`,
       'the buyer already owns this product for good. refund this payment: a refund leaves the permanent key as it is.',
+      'for a bundle, refund only that part\'s share: a partial refund changes no key.',
     ], 'error').catch(() => {});
   }
 

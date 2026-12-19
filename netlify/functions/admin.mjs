@@ -22,7 +22,7 @@ import {
   sendKeyEmail, queueEmail, expiresAt, touch, searchOrders,
   adminRow, adminAuth, adminSession, listAdminSessions, revokeAdminSessions, overLimit, toCsv, limited, refOf, store,
   notifyRelease, peekPending, dropPending, claimPayment, releaseClaim, alreadyFulfilled, markFulfilled,
-  readIntent, writeIntent, planOrder, commitIssue, notify, clientIp, serve, readKeyRecord, withEmailLock,
+  readIntent, writeIntent, readPending, planOrder, commitIssue, notify, clientIp, serve, readKeyRecord, withEmailLock,
   orderRows, pool, isRevoked,
 } from '../lib/core.mjs';
 import { removeRole } from '../lib/discord.mjs';
@@ -428,16 +428,15 @@ const handle = async event => {
             const prod = x => (TIERS[x] && TIERS[x].product) || null;
             need(target && normEmail(target.email) === email && !target.revoked && prod(target.tier) === td.product, 'upgrade_key_missing');
             existing = target;
-          } else if (!td.bundle && !pending.gift) {
-            // a gift is always its own new key, as in the webhook
-            existing = await getOrder(email);
           }
+          // otherwise existing stays null: a gift is its own new key, and a
+          // purchase renews the buyer's longest-running key (renew below), as in the webhook
           const evidence = { provider, ref, paidAt: new Date().toISOString(), manual: true, ...(paid ? { price: paid } : {}),
             ...(pending.tos ? { tosAcceptedAt: pending.tos.at, tosUa: pending.tos.ua || null, tosIpHash: pending.tos.ipHash || null, tosIpHashV: pending.tos.ipHashV || 1 } : {}) };
           const accts = await planOrder(email, tier, existing, { upgrade: Boolean(pending.upgrade) && !td.bundle, renew: !pending.gift, paid });
           // read before the 'confirmed' line below hides the "already permanent" note
           const effects = [];
-          for (const a of accts) effects.push(payEffect(await readKeyRecord(a.key), a));
+          for (const a of accts) effects.push(payEffect(await liveOf(email, a.key), a));
           for (const a of accts) {
             a.evidence = [{ ...evidence }, ...(Array.isArray(a.evidence) ? a.evidence : [])].slice(0, 10);
             touch(a, 'confirmed', `manual ${provider} · ${ref}`);
@@ -728,6 +727,10 @@ const handle = async event => {
       const ref = String(body.ref || '').trim().slice(0, 120);
       const provider = String(body.provider || 'paypal').trim().replace(/[^a-z0-9_-]/gi, '').slice(0, 30);
       need(ref && provider, 'ref_required');
+      // only a payment that exists: a paid intent, or a pending order to close.
+      // a mistyped ref must not mark an unknown order fulfilled.
+      const it = await readIntent(provider, ref);
+      if (!it && !(await readPending(provider, ref))) return json(404, { error: 'not_found' });
       return await undoPayment(provider, ref);
     }
 
