@@ -7,7 +7,8 @@ export const PROVIDER_ENV = {
   // the webhook id is required: without it every paypal callback fails
   // verification and buyers pay without getting a key.
   paypal: ['PAYPAL_CLIENT_ID', 'PAYPAL_SECRET', 'PAYPAL_WEBHOOK_ID'],
-  payop: ['PAYOP_PUBLIC_KEY', 'PAYOP_SECRET'],
+  // off until its signing is built: PAYOP_ENABLED=1 is the explicit opt-in.
+  payop: ['PAYOP_PUBLIC_KEY', 'PAYOP_SECRET', 'PAYOP_ENABLED'],
   // the ipn secret is required for the same reason.
   nowpayments: ['NOWPAYMENTS_API_KEY', 'NOWPAYMENTS_IPN_SECRET'],
   cryptomus: ['CRYPTOMUS_MERCHANT', 'CRYPTOMUS_KEY'],
