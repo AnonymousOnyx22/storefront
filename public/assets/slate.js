@@ -127,6 +127,8 @@ const humanError = e => ({
   try_again: 'something went wrong. try again in a minute.',
   busy: 'your key is being updated right now. try again in a moment.',
   tos_required: 'tick the box to agree to the terms and refund policy.',
+  bad_origin: 'this page is out of date. reload it and try again.',
+  json_required: 'this page is out of date. reload it and try again.',
 }[e] || `error: ${esc(e || 'something went wrong')}.`);
 
 async function steps(box, list) {
@@ -219,10 +221,10 @@ function say(box, html) { box.insertAdjacentHTML('beforeend', `<div>${html}</div
     $$('[data-tier]', form).forEach(b => b.setAttribute('aria-pressed', String(b.dataset.tier === tier)));
     $$('[data-product]', form).forEach(b => b.setAttribute('aria-pressed', String(b.dataset.product === product)));
     const feat = product === 'bundle'
-      ? 'onyx + flint · 2 keys · all updates · instant email'
+      ? 'onyx + flint · 2 keys · all updates · key by email'
       : product === 'flint'
-      ? '1 machine · all weapons · all updates · instant email'
-      : '1 machine · unlimited spoofs · all updates · instant email';
+      ? '1 machine · all weapons · all updates · key by email'
+      : '1 machine · unlimited spoofs · all updates · key by email';
     feats.textContent = feat;
     submit.textContent = `pay $${t.price} ->`;
     if (onyxHint) onyxHint.hidden = (product === 'onyx' || product === 'bundle');

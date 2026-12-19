@@ -62,6 +62,17 @@
     toastTimer = setTimeout(function () { toastEl.classList.remove('show'); }, 2200);
   }
 
+  /* the server reads orders from an index that a fresh store or a big
+     change takes a few runs to finish: say so instead of showing short
+     figures as if they were whole */
+  var indexWarned = false;
+  function indexNotice(complete) {
+    if (complete !== false) { indexWarned = false; return; }
+    if (indexWarned) return;
+    indexWarned = true;
+    toast('order index still building: figures and lists are partial');
+  }
+
   function call(action, extra) {
     var body = Object.assign({ action: action }, extra || {});
     return fetch(FN, {
@@ -167,6 +178,7 @@
       envEl.textContent = 'live';
       outBtn.hidden = false;
       paintStats(j.stats);
+      indexNotice(j.indexComplete);
       switchTab('dashboard');
       loadKeys();
       loadTickets();
@@ -361,7 +373,9 @@
       paintDashRecent(j.rows);
       var from = j.total ? (j.page - 1) * j.per + 1 : 0;
       var to = Math.min(j.page * j.per, j.total);
-      countEl.textContent = j.total + ' orders  ' + from + '-' + to;
+      countEl.textContent = j.total + ' orders  ' + from + '-' + to +
+        (j.indexComplete === false ? '  (order index still building: partial)' : '');
+      indexNotice(j.indexComplete);
       var totalPages = Math.ceil(j.total / j.per);
       pagePrev.disabled = j.page <= 1;
       pageNext.disabled = j.page >= totalPages;
@@ -489,7 +503,9 @@
           '<button data-a="resend">resend email</button>' +
           '<button data-a="reset">free reset</button>' +
           '<button data-a="unbind">unbind pc</button>' +
-          (r.discordId ? '<button data-a="discord-unbind">unlink discord</button>' : '') +
+          // shown for every key: a claim can exist with no id on the record,
+          // and the server answers was:null when nothing is linked
+          '<button data-a="discord-unbind">unlink discord</button>' +
           (r.revoked
             ? '<button data-a="unrevoke">restore</button>'
             : '<button data-a="revoke" class="danger">revoke</button>') +
@@ -646,7 +662,8 @@
     if (!m) return;
 
     call(m[0], Object.assign({}, who, m[1])).then(function (j) {
-      toast(what + ' ok' + (j.count > 1 ? ' (' + j.count + ' keys)' : ''));
+      if (what === 'discord-unbind') toast(j.was ? 'discord unlinked' + (j.role ? ', role ' + j.role : '') : 'no discord account was linked');
+      else toast(what + ' ok' + (j.count > 1 ? ' (' + j.count + ' keys)' : ''));
       if (what === 'revoke-all') { openKey(r.key); loadKeys(); return; }
       if (j.row) paintDetail(j.row);
       loadKeys();

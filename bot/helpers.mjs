@@ -115,6 +115,12 @@ export function siteOrigin(env) {
 /* the heartbeat url, or null. the site counts the bot as alive only with
    HEALTH_SECRET, so it goes only while the watcher really holds a gateway
    session, and only to the site itself, never to whatever a watcher checks. */
+/* the watcher that sends the heartbeat: the first one connected, so one
+   watcher stopped on a fatal code does not make the site show discord down */
+export function heartbeatSender(watchers) {
+  return (watchers || []).find(w => w && w.gatewayUp && !w.fatal) || null;
+}
+
 export function heartbeatTo(w, env) {
   if (!env.HEALTH_SECRET || !w || !w.gatewayUp || w.fatal) return null;
   const site = siteOrigin(env);

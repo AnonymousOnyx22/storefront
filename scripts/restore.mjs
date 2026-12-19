@@ -2,9 +2,9 @@
 //
 //   node scripts/restore.mjs <file.json.gz[.enc] | file.json | backup:NAME> [--prefix order-k:] [--apply] [--force]
 //
-// pay: and mailq: records missing now were used up (paid, sent) and are not
-// created again unless --prefix names them (--prefix mailq: re-sends those
-// key emails). an encrypted off-site copy needs BACKUP_ENC_KEY.
+// pay:, mailq: and dbind: records missing now were used up (paid, sent,
+// released) and are not created again unless --prefix names them
+// (--prefix mailq: re-sends those key emails). an encrypted off-site copy needs BACKUP_ENC_KEY.
 //
 // a file is an off-site copy (or a v1 json backup); backup:NAME is read from
 // the store itself (list them in the admin console). needs NETLIFY_SITE_ID

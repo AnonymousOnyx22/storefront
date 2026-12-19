@@ -56,7 +56,15 @@ export async function backupStale(s = store(), now = Date.now()) {
   return out;
 }
 
+// the scheduled limit is 30 s. the site fetch alone can take 10 s, so the
+// index refresh gets what is left of INDEX_END_MS (its lists and the index
+// write are not counted in its budget) and is skipped below MIN_INDEX_MS
+const INDEX_END_MS = 18_000;
+const MIN_INDEX_MS = 2000;
+export const indexBudget = (t0, now = Date.now()) => Math.max(0, Math.min(12_000, INDEX_END_MS - (now - t0)));
+
 export default async () => {
+  const t0 = Date.now();
   const s = store();
   const r = await runChecks();
   const day = new Date().toISOString().slice(0, 10);
@@ -85,7 +93,10 @@ export default async () => {
     try { await refreshOrderCount(s); } catch (e) { console.error('uptime: order count failed', e && e.message); }
     try { await backupStale(s); } catch (e) { console.error('uptime: backup check failed', e && e.message); }
     // keeps the admin order index warm, so the console reads only what changed
-    try { await refreshOrderIndex({ s, budgetMs: 12_000 }); } catch (e) { console.error('uptime: order index failed', e && e.message); }
+    const budgetMs = indexBudget(t0);
+    if (budgetMs >= MIN_INDEX_MS) {
+      try { await refreshOrderIndex({ s, budgetMs }); } catch (e) { console.error('uptime: order index failed', e && e.message); }
+    }
   }
   return new Response(JSON.stringify({ ok: true, checks: r }));
 };

@@ -14,6 +14,7 @@ export async function retryMail(now = Date.now(), { budgetMs = BUDGET_MS } = {})
   const s = store();
   const stop = Date.now() + budgetMs;
   const out = { sent: 0, retried: 0, gaveUp: 0, kept: 0 };
+  const failedKeys = [];
   for await (const page of s.list({ prefix: 'mailq:', paginate: true })) {
     for (const b of page.blobs || []) {
       if (Date.now() >= stop) { out.kept++; continue; }
@@ -41,9 +42,22 @@ export async function retryMail(now = Date.now(), { budgetMs = BUDGET_MS } = {})
         ], 'error').catch(() => {});
         continue;
       }
-      await s.setJSON(b.key, { ...job, tries, next: now + tries * 30 * 60e3, reason: String(res.reason || '').slice(0, 300) }).catch(() => {});
-      out.retried++;
+      // a lost write leaves tries where it was, so the job would never reach
+      // the give-up alert: counted, and the owner is told below
+      try {
+        await s.setJSON(b.key, { ...job, tries, next: now + tries * 30 * 60e3, reason: String(res.reason || '').slice(0, 300) });
+        out.retried++;
+      } catch (e) {
+        out.writeFailed = (out.writeFailed || 0) + 1;
+        failedKeys.push(maskKey(acct.key));
+      }
     }
+  }
+  if (out.writeFailed) {
+    await notify('MAIL QUEUE PROBLEM', [
+      `${out.writeFailed} failed key email(s) could not be marked for the next try`,
+      `keys: ${failedKeys.slice(0, 5).join(', ')}`, 'they are retried every run until the store write works, check the blob store',
+    ], 'error').catch(() => {});
   }
   return out;
 }

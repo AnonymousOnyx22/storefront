@@ -313,26 +313,27 @@
     cache-control = "no-store"
 
 # sign-in and post-purchase pages: the pretty paths are rewrites, so list them too.
+# same-origin: nothing goes cross-site, and the page's own POSTs keep their origin.
 [[headers]]
   for = "/login.html"
   [headers.values]
     x-robots-tag = "noindex"
-    referrer-policy = "no-referrer"
+    referrer-policy = "same-origin"
 
 [[headers]]
   for = "/login"
   [headers.values]
     x-robots-tag = "noindex"
-    referrer-policy = "no-referrer"
+    referrer-policy = "same-origin"
 
 [[headers]]
   for = "/my-key"
   [headers.values]
     x-robots-tag = "noindex"
-    referrer-policy = "no-referrer"
+    referrer-policy = "same-origin"
 
 [[headers]]
   for = "/keys"
   [headers.values]
     x-robots-tag = "noindex"
-    referrer-policy = "no-referrer"
+    referrer-policy = "same-origin"

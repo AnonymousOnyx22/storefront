@@ -27,3 +27,5 @@ services:
         sync: false
       - key: HEALTH_SECRET
         sync: false
+      - key: SLATE_SITE_URL
+        value: https://useslate.net

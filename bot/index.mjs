@@ -35,7 +35,7 @@ import { WebSocket } from 'ws';
 import { createServer } from 'node:http';
 import {
   intentsFor, FATAL_CLOSE, DISALLOWED_INTENTS, backoffMs, gatewayUrl, md, forGuild, parseWatchers, validate, healthOf,
-  heartbeatTo, siteOrigin,
+  heartbeatTo, heartbeatSender, siteOrigin,
 } from './helpers.mjs';
 
 const GUILD = process.env.DISCORD_GUILD_ID;
@@ -213,9 +213,10 @@ class Watcher {
       this.lastStatus = result.ok;
       console.log(`[${this.name}] ${result.ok ? 'UP' : 'DOWN'} ${result.ms}ms`);
 
-      // heartbeat: only while connected, only to the site (see heartbeatTo).
-      // the check itself still runs while disconnected, so down alerts work.
-      const beat = this === instances[0] ? heartbeatTo(this, process.env) : null;
+      // heartbeat: one per round, from the first connected watcher, only to
+      // the site (see heartbeatTo). the check itself still runs while
+      // disconnected, so down alerts work.
+      const beat = this === heartbeatSender(instances) ? heartbeatTo(this, process.env) : null;
       if (beat) {
         await send(beat, {
           headers: { 'user-agent': 'slate-bot/1.0', 'x-health-secret': process.env.HEALTH_SECRET },
