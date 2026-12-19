@@ -88,14 +88,15 @@ const COOLDOWN_MS = 60_000;
 const userTicketId = id => `dticket:user:${id}`;
 const coolId = id => `dticket:cool:${id}`;
 
-async function ticketGate(user) {
+export async function ticketGate(user, settle = 300) {
   const s = store();
+  const strong = { type: 'json', consistency: 'strong' };
   try {
-    const cool = await s.get(coolId(user.id), { type: 'json' });
+    const cool = await s.get(coolId(user.id), strong);
     if (cool && Date.now() - Number(cool.at || 0) < COOLDOWN_MS) return 'Wait a minute before opening another ticket.';
   } catch (e) { /* store trouble: let them try */ }
   let open = null;
-  try { open = await s.get(userTicketId(user.id), { type: 'json' }); } catch (e) {}
+  try { open = await s.get(userTicketId(user.id), strong); } catch (e) {}
   if (open && open.channelId) {
     // a channel staff deleted by hand, or one already closed, no longer counts
     const ch = await api('GET', `/channels/${open.channelId}`);
@@ -103,7 +104,15 @@ async function ticketGate(user) {
     if (ch.status !== 404 && !closed) return `You already have an open ticket: <#${open.channelId}>`;
     await s.delete(userTicketId(user.id)).catch(() => {});
   }
-  try { await s.setJSON(coolId(user.id), { at: Date.now() }); } catch (e) {}
+  /* two clicks that both got here: each writes its own marker and reads it
+     back after a moment; only the one whose marker stuck goes on. */
+  const mine = `${Date.now()}:${Math.random().toString(36).slice(2)}`;
+  try {
+    await s.setJSON(coolId(user.id), { at: Date.now(), n: mine });
+    if (settle) await new Promise(r => setTimeout(r, settle));
+    const back = await s.get(coolId(user.id), strong);
+    if (back && back.n && back.n !== mine) return 'Wait a minute before opening another ticket.';
+  } catch (e) {}
   return null;
 }
 async function rememberTicket(user, channelId) {
