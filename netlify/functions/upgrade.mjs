@@ -83,4 +83,4 @@ const handle = async event => {
 };
 
 import { serve } from '../lib/core.mjs';
-export default serve(handle);
+export default serve(handle, { browser: true });

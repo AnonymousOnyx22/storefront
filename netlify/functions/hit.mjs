@@ -31,4 +31,4 @@ const handle = async event => {
   return json(200, { ok: true });
 };
 
-export default serve(handle);
+export default serve(handle, { browser: true });

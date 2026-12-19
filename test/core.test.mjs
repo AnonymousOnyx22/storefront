@@ -357,3 +357,28 @@ test('resend answers before it looks anything up, and never 429s on the address 
     delete process.env.RESEND_API_KEY;
   }
 });
+
+test('public posts need json and this site\'s origin', async () => {
+  process.env.SLATE_SITE_URL = 'https://useslate.net';
+  const ticket = '../netlify/functions/ticket.mjs';
+  const body = { email: 'csrf@test.dev', subject: 'help', body: 'please help me now' };
+  const tickets = async () => (await core.store().list({ prefix: 'ticket:' })).blobs.length;
+  try {
+    const before = await tickets();
+    const plain = await call(ticket, body, { headers: { 'content-type': 'text/plain', 'x-nf-client-connection-ip': '198.51.100.10' } });
+    assert.equal(plain.status, 415);
+    assert.equal(plain.data.error, 'json_required');
+    const foreign = await call(ticket, body, { headers: { origin: 'https://evil.example', 'x-nf-client-connection-ip': '198.51.100.11' } });
+    assert.equal(foreign.status, 403);
+    assert.equal(foreign.data.error, 'bad_origin');
+    assert.equal(await tickets(), before, 'nothing written');
+    const own = await call(ticket, body, { headers: { origin: 'https://useslate.net', 'x-nf-client-connection-ip': '198.51.100.12' } });
+    assert.equal(own.status, 200);
+    const none = await call(ticket, body, { headers: { 'x-nf-client-connection-ip': '198.51.100.13' } });
+    assert.equal(none.status, 200, 'no origin (curl, the apps) passes');
+    const app = await call('../netlify/functions/activate.mjs', { key: 'SLT-AAAA-AAAA-AAAA-AAAA', hwid: 'hwid-0009-aaaa' }, { headers: { 'content-type': 'text/plain' } });
+    assert.notEqual(app.status, 415, 'activate is not guarded');
+  } finally {
+    delete process.env.SLATE_SITE_URL;
+  }
+});

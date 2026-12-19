@@ -167,4 +167,4 @@ async function rewardReferrer(code, referrerEmail, buyerEmail) {
 }
 
 import { serve } from '../lib/core.mjs';
-export default serve(handle);
+export default serve(handle, { browser: true });

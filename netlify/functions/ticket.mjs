@@ -68,4 +68,4 @@ const handle = async event => {
 };
 
 // v1 handler shim loses the blob context; serve() runs it as a v2 function.
-export default serve(handle);
+export default serve(handle, { browser: true });

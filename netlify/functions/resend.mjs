@@ -35,4 +35,4 @@ const handle = async (event, context) => {
 
 // v1 handler shim loses the blob context; serve() runs it as a v2 function.
 import { serve } from '../lib/core.mjs';
-export default serve(handle);
+export default serve(handle, { browser: true });
