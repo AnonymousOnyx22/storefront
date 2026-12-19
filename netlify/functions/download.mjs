@@ -1,6 +1,6 @@
 // GET /download?key=SLT-XXXX-XXXX-XXXX-XXXX  (the link in the key email)
-// GET /download?t=<token>                  (the my key page, 10 minutes) a live, unrevoked, unexpired key gets the
-// artifact streamed from blob storage; anything else gets a plain page
+// GET /download?t=<token>                  (the my key page, 10 minutes)
+// a live, unrevoked, unexpired key gets the artifact streamed from blob storage; anything else gets a plain page
 // saying why.
 //
 // SLATE_DOWNLOAD_URL is kept for backward compat: if set and it points to
