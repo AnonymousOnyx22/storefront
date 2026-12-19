@@ -9,6 +9,7 @@
 
 import { makeApi } from './discord-setup-api.mjs';
 import { DEFAULT_VERSIONS } from '../netlify/lib/versions.mjs';
+import { TIERS, onSale } from '../netlify/lib/core.mjs';
 
 const TOKEN = process.env.DISCORD_BOT_TOKEN;
 const GUILD = process.env.DISCORD_GUILD_ID;
@@ -71,10 +72,9 @@ const update = args.includes('--update');
       title: 'ONYX PRICING',
       description: [
         '```',
-        '1 day        $6.99',
-        '7 days      $14.99',
-        '30 days     $29.99',
-        'permanent   $69.99',
+        // from the store's own tier table, so a price change cannot go stale here
+        ...Object.values(TIERS).filter(t => onSale(t) && (t.product || 'onyx') === 'onyx')
+          .map(t => `${t.label.padEnd(10)} $${t.price.toFixed(2).padStart(6)}`),
         '```',
         '',
         'All tiers include unlimited spoofs and instant key delivery by email.',
