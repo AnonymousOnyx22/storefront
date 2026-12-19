@@ -7,8 +7,9 @@ The site for useslate.net: static HTML pages served by Netlify, with Netlify Fun
 1. Copy `.env.example` to `.env.local` and fill in the values. Never commit `.env.local`.
 2. Start it locally with `npx netlify dev`.
 3. Run the tests with `npm test`. GitHub runs them on every push (`.github/workflows/check.yml`).
-4. Before a deploy that takes payments, run `node scripts/preflight.mjs --live`.
-5. Deploy from git (push to master and let Netlify build). A manual deploy, if ever needed, is `npx netlify deploy --prod`, which publishes `public/` only.
+4. Before a deploy that takes payments, run `node scripts/preflight.mjs --live`. To check the live site's own env: `npx netlify dev:exec --context production node scripts/preflight.mjs --env-only --live` (with `NETLIFY_SITE_ID` and `NETLIFY_AUTH_TOKEN` set).
+5. Deploy from git (push to master and let Netlify build). The build runs the tests with a clean env, and a failing test stops the deploy. A manual deploy, for emergencies only, is `npm ci && npm test && npx netlify deploy --prod` from a clean checkout of master; it publishes `public/` and the local function sources.
+6. The status bot (`bot/`) runs on Render as one web service described in `render.yaml`. Never run a second copy with the same bot token.
 
 ## Settings added in the audit fixes
 
@@ -29,7 +30,7 @@ The site for useslate.net: static HTML pages served by Netlify, with Netlify Fun
 
 - `public/` is everything Netlify serves: the `*.html` pages, `assets/`, and the `admin/` and `reseller/` consoles. Nothing outside it is published.
 - `netlify/functions/` has the serverless functions, and `netlify/lib/` the shared code (`core.mjs`, `payments.mjs`, `discord.mjs`).
-- `bot/` is the Discord status bot, deployed to Render.
+- `bot/` is the Discord status bot, deployed to Render (`render.yaml`).
 - `scripts/` has the Discord setup scripts, the preflight check, the artifact upload and the backup restore.
 
 See `CLAUDE.md` for the payment flow and project rules.

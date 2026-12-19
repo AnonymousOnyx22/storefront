@@ -1,0 +1,29 @@
+# status bot on render. one service runs every watcher (WATCHERS); never run
+# two copies with the same token. secrets are set in the render dashboard.
+services:
+  - type: web
+    name: slate-status-bot
+    runtime: node
+    rootDir: bot
+    # switch to `npm ci` once bot/package-lock.json is committed
+    buildCommand: npm install --omit=dev --no-audit --no-fund
+    startCommand: node index.mjs
+    healthCheckPath: /
+    plan: free
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: WATCHERS
+        sync: false
+      - key: DISCORD_GUILD_ID
+        sync: false
+      - key: DISCORD_STATUS_CHANNEL
+        sync: false
+      - key: DISCORD_LOG_CHANNEL
+        sync: false
+      - key: LOG_MEMBERS
+        sync: false
+      - key: DISCORD_WEBHOOK_ERRORS
+        sync: false
+      - key: HEALTH_SECRET
+        sync: false
