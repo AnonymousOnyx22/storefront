@@ -145,7 +145,7 @@ const nowpay = (ref, extra = {}) => {
   process.env.NOWPAYMENTS_IPN_SECRET = 'ipn';
   const sortDeep = v => Array.isArray(v) ? v.map(sortDeep)
     : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map(k => [k, sortDeep(v[k])])) : v;
-  const body = { order_id: ref, payment_status: 'finished', ...extra };
+  const body = { order_id: ref, payment_status: 'finished', price_amount: 999, price_currency: 'usd', payment_id: 1, ...extra };
   const sig = createHmac('sha512', 'ipn').update(JSON.stringify(sortDeep(body))).digest('hex');
   return [body, { query: '?p=nowpayments', headers: { 'x-nowpayments-sig': sig } }];
 };
@@ -218,7 +218,7 @@ test('cryptomus: the body sign is checked the way cryptomus makes it', async () 
   process.env.CRYPTOMUS_KEY = 'cm-key';
   const { providerById } = await import('../netlify/lib/payments.mjs');
   const p = providerById('cryptomus');
-  const body = { type: 'payment', uuid: 'u-1', order_id: 'cm-1', status: 'paid', url: 'https://pay.cryptomus.com/x/y', note: 'caf\u00e9' };
+  const body = { type: 'payment', uuid: 'u-1', order_id: 'cm-1', status: 'paid', amount: '14.24', currency: 'USD', url: 'https://pay.cryptomus.com/x/y', note: 'caf\u00e9' };
   const signed = JSON.stringify({ ...body, sign: cryptomusSign(body, 'cm-key') });
   assert.equal(p.verify(signed, {}), true);
   assert.equal(p.verify(JSON.stringify({ ...body, sign: cryptomusSign(body, 'wrong') }), {}), false);
@@ -231,6 +231,69 @@ test('cryptomus: the body sign is checked the way cryptomus makes it', async () 
   assert.equal(r.status, 200);
   assert.equal(r.data.issued, true);
   assert.equal((await core.getOrder('cm@test.dev')).tier, 'week');
+});
+
+test('a crypto callback for another amount or currency issues nothing', async () => {
+  const email = 'amount@test.dev';
+  const ref = 'amount-ref';
+  await core.putPending('nowpayments', ref, { email, tier: 'month', price: 28.49 });
+  const low = await call(HOOK, ...nowpay(ref, { price_amount: 1 }));
+  assert.equal(low.data.ignored, 'amount_mismatch');
+  assert.equal(await core.getOrder(email), null);
+  assert.ok(await core.store().get(core.payId('nowpayments', ref)), 'the pending order stays for a manual confirm');
+  const eur = await call(HOOK, ...nowpay(ref, { price_amount: 28.49, price_currency: 'eur' }));
+  assert.equal(eur.data.ignored, 'amount_mismatch');
+  assert.equal(await core.getOrder(email), null);
+  const none = await call(HOOK, ...nowpay(ref, { price_amount: undefined, price_currency: undefined }));
+  assert.equal(none.data.ignored, 'amount_mismatch', 'no amount is no match');
+  const ok = await call(HOOK, ...nowpay(ref, { price_amount: 28.49 }));
+  assert.equal(ok.data.issued, true);
+  const ev = (await core.getOrder(email)).evidence[0];
+  assert.equal(ev.paymentId, '1');
+  assert.equal(ev.amount, '28.49');
+  assert.equal(ev.currency, 'USD');
+
+  process.env.CRYPTOMUS_MERCHANT = 'm';
+  process.env.CRYPTOMUS_KEY = 'cm-key';
+  await core.putPending('cryptomus', 'cm-amt', { email: 'cm-amt@test.dev', tier: 'week', price: 14.24 });
+  const cm = (amount, currency = 'USD') => {
+    const b = { type: 'payment', uuid: 'u-amt', order_id: 'cm-amt', status: 'paid', amount, currency };
+    return JSON.stringify({ ...b, sign: cryptomusSign(b, 'cm-key') });
+  };
+  const cmLow = await call(HOOK, cm('1.00'));
+  assert.equal(cmLow.data.ignored, 'amount_mismatch');
+  assert.equal(await core.getOrder('cm-amt@test.dev'), null);
+  const cmOk = await call(HOOK, cm('14.24'));
+  assert.equal(cmOk.data.issued, true);
+  assert.equal((await core.getOrder('cm-amt@test.dev')).evidence[0].paymentId, 'u-amt');
+});
+
+test('a second nowpayments payment on a finished order alerts once', async () => {
+  process.env.DISCORD_WEBHOOK_ERRORS = 'https://discord.test/errors';
+  const posts = [];
+  globalThis.fetch = (url, opts = {}) => {
+    if (String(url).startsWith('https://discord.test')) { posts.push(String(opts.body)); return jsonRes({}); }
+    return realFetch(url, opts);
+  };
+  try {
+    const ref = 'repeat-ref';
+    await core.putPending('nowpayments', ref, { email: 'repeat@test.dev', tier: 'week', price: 14.24 });
+    const first = await call(HOOK, ...nowpay(ref, { payment_id: 101 }));
+    assert.equal(first.data.issued, true);
+    const keys = (await core.keysFor('repeat@test.dev')).length;
+    posts.length = 0;
+    const second = await call(HOOK, ...nowpay(ref, { payment_id: 102, actually_paid: 0.001, pay_currency: 'btc' }));
+    assert.equal(second.data.ignored, 'duplicate');
+    const alerts = () => posts.filter(p => p.includes('SECOND PAYMENT ON A FINISHED ORDER')).length;
+    assert.equal(alerts(), 1);
+    assert.equal((await core.keysFor('repeat@test.dev')).length, keys, 'no second key');
+    await call(HOOK, ...nowpay(ref, { payment_id: 102 }));
+    assert.equal(alerts(), 1, 'the same repeat alerts once');
+    await call(HOOK, ...nowpay(ref, { payment_id: 101 }));
+    assert.equal(alerts(), 1, 'a replay of the first payment is silent');
+  } finally {
+    delete process.env.DISCORD_WEBHOOK_ERRORS;
+  }
 });
 
 test('every invoice names its provider in the callback url', async () => {

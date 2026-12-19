@@ -64,6 +64,45 @@ function refOf(providerId, body) {
   return body.order_id || body.orderId || body.order?.id || body.uuid || null;
 }
 
+/* the invoice amount a crypto callback carries, signed with the rest of the
+   body: nowpayments' price_amount/price_currency and cryptomus'
+   amount/currency are the fiat price the invoice was made for. a missing
+   field reads as NaN or '' and so fails the check. */
+const cut = v => (v == null ? null : String(v).slice(0, 64));
+function cryptoInvoice(providerId, body) {
+  if (providerId === 'nowpayments') {
+    return {
+      raw: cut(body.price_amount), amount: Number(body.price_amount), currency: String(body.price_currency || '').toUpperCase(),
+      paymentId: cut(body.payment_id), paid: body.actually_paid == null ? null : cut(`${body.actually_paid} ${body.pay_currency || ''}`.trim()),
+    };
+  }
+  if (providerId === 'cryptomus') {
+    return {
+      raw: cut(body.amount), amount: Number(body.amount), currency: String(body.currency || '').toUpperCase(),
+      paymentId: cut(body.uuid), paid: body.payment_amount == null ? null : cut(`${body.payment_amount} ${body.payer_currency || ''}`.trim()),
+    };
+  }
+  return null;
+}
+
+/* a nowpayments invoice can be paid twice (a second coin, a second tx). the
+   repeat issues nothing, but money came in, so the owner is told once.
+   orders fulfilled before paymentId was saved cannot be compared. */
+async function flagRepeatPayment(providerId, ref, body) {
+  if (providerId !== 'nowpayments' || body.payment_id == null) return;
+  try {
+    const pid = String(body.payment_id).slice(0, 64);
+    const first = (await readIntent(providerId, ref))?.evidence?.paymentId || null;
+    if (!first || first === pid) return;
+    if (await limited(`repeatpay:${pid}`, 1, 86_400_000)) return;
+    await notify('SECOND PAYMENT ON A FINISHED ORDER', [
+      `provider: ${providerId}`, `ref: ${mdSafe(ref)}`, `payment: ${mdSafe(pid)}`,
+      `paid: ${mdSafe(body.actually_paid ?? '?')} ${mdSafe(body.pay_currency || '')}`,
+      'no second key was issued. refund it or comp a key by hand.',
+    ], 'error');
+  } catch (e) { /* an alert only: the duplicate is still acknowledged */ }
+}
+
 const productOfTier = id => tierOf(id)?.product || null;
 
 const handle = async event => {
@@ -148,7 +187,10 @@ const handle = async event => {
   // a reference already fulfilled is a retry or a replay: answer 200 before
   // capturing or issuing anything. a delivery that loses the claim to a
   // parallel one gets 503 so the processor tries again after it finishes.
-  if (await alreadyFulfilled(provider.id, ref)) return json(200, { ok: true, ignored: 'duplicate', ref });
+  if (await alreadyFulfilled(provider.id, ref)) {
+    await flagRepeatPayment(provider.id, ref, body);
+    return json(200, { ok: true, ignored: 'duplicate', ref });
+  }
   if (!(await claimPayment(provider.id, ref))) return json(503, { error: 'busy', ref });
 
   try {
@@ -293,7 +335,7 @@ async function fulfilLocked(provider, ref, body, headers, intent, pending, email
     ref,
     paidAt: new Date().toISOString(),
     ...(Number.isFinite(expected) ? { price: expected } : {}),
-    ...(pending.tos ? { tosAcceptedAt: pending.tos.at, tosUa: pending.tos.ua || null, tosIpHash: pending.tos.ipHash || null } : {}),
+    ...(pending.tos ? { tosAcceptedAt: pending.tos.at, tosUa: pending.tos.ua || null, tosIpHash: pending.tos.ipHash || null, tosIpHashV: pending.tos.ipHashV || 1 } : {}),
   };
 
   // paypal: take the money before issuing. a retry after a crash finds the
@@ -353,6 +395,22 @@ async function fulfilLocked(provider, ref, body, headers, intent, pending, email
       webhookReceivedAt: new Date().toISOString(),
       transmissionId: headers['paypal-transmission-id'] || null,
     };
+  }
+
+  // crypto: the invoice amount and currency the processor signed must match
+  // the server's own price, as paypal's capture does. an invoice made outside
+  // checkout must not buy a key at another price.
+  const inv = !intent && cryptoInvoice(provider.id, body);
+  if (inv) {
+    if (Number.isFinite(expected) && expected > 0 && (inv.currency !== 'USD' || !(inv.amount + 0.005 >= expected))) {
+      await notify('CRYPTO AMOUNT MISMATCH', [
+        `provider: ${provider.id}`, `ref: ${mdSafe(ref)}`,
+        `invoice: ${mdSafe(inv.raw ?? 'none')} ${mdSafe(inv.currency)}`, `expected: ${expected} USD`,
+        'no key was issued. check the payment in the processor dashboard, then refund or confirm by hand.',
+      ], 'error').catch(() => {});
+      return { ok: true, ignored: 'amount_mismatch', ref };
+    }
+    evidence = { ...evidence, amount: inv.raw, currency: inv.currency, paymentId: inv.paymentId, paidCrypto: inv.paid };
   }
 
   // plan once, save the plan, then write it. a retry reuses the plan.

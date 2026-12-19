@@ -37,7 +37,7 @@ const call = async (mod, body, { headers = {}, query = '' } = {}) => {
 const sortDeep = v => Array.isArray(v) ? v.map(sortDeep)
   : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map(k => [k, sortDeep(v[k])])) : v;
 const nowpay = (ref, extra = {}) => {
-  const body = { order_id: ref, payment_status: 'finished', ...extra };
+  const body = { order_id: ref, payment_status: 'finished', price_amount: 999, price_currency: 'usd', payment_id: 1, ...extra };
   const sig = createHmac('sha512', 'ipn').update(JSON.stringify(sortDeep(body))).digest('hex');
   return [body, { query: '?p=nowpayments', headers: { 'x-nowpayments-sig': sig } }];
 };
