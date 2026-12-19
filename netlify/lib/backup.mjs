@@ -20,13 +20,14 @@ import { store, notify, pool } from './core.mjs';
 export const SKIP = ['rl:', 'telemetry:', 'hits:', 'claim:', 'backup:', 'health:', 'widget:', 'artifact:', 'index:', 'admin-auth:', 'dl:'];
 // records the code deletes once they are used: a restore that creates them
 // again re-sends key emails (mailq:) and lists paid checkouts as pending
-// (pay:). they are only created when the restore names their prefix.
-export const CONSUMED = ['pay:', 'mailq:'];
+// (pay:), and a released discord claim (dbind:) would lock the key to the
+// old account again. they are only created when the restore names their prefix.
+export const CONSUMED = ['pay:', 'mailq:', 'dbind:'];
 // the durable prefixes the code writes today, for tests and the report.
 export const DURABLE = [
   'order:', 'order-k:', 'key:', 'keys:', 'pay:', 'fulfilled:', 'paidref:', 'cap:',
   'ref:', 'refkey:', 'refused:', 'reseller:', 'ticket:', 'transcript:', 'dticket:', 'manifest:',
-  'changelog:', 'mailq:', 'reminded:', 'uptime:', 'rorder:',
+  'changelog:', 'mailq:', 'reminded:', 'uptime:', 'rorder:', 'dbind:', 'banwave:',
 ];
 export const isDurable = k => typeof k === 'string' && !SKIP.some(p => k.startsWith(p));
 
@@ -62,7 +63,9 @@ const prefixOf = k => (k.indexOf(':') > 0 ? k.slice(0, k.indexOf(':') + 1) : k);
    time budget runs out, a changed record keeps its older copy (and old etag,
    so the next run reads it) and a new one is left out; the result says how
    many, and the next run picks them up. */
-export async function snapshot(s = store(), now = Date.now(), { base = null, budgetMs = Infinity } = {}) {
+export async function snapshot(s = store(), now = Date.now(), { base = null, budgetMs = Infinity, deadline = null } = {}) {
+  // deadline is absolute, so time spent on the list and the base counts too
+  const stop = deadline != null ? deadline : Date.now() + budgetMs;
   const listed = (await listEntries(s)).filter(b => isDurable(b.key));
   const old = (base && base.data) || {};
   const oldTags = (base && base.etags) || {};
@@ -72,7 +75,6 @@ export async function snapshot(s = store(), now = Date.now(), { base = null, bud
     if (!legacyReseller(b.key) && b.etag && oldTags[b.key] === b.etag && typeof old[b.key] === 'string') { data[b.key] = old[b.key]; etags[b.key] = b.etag; }
     else todo.push(b);
   }
-  const stop = Date.now() + budgetMs;
   let stale = 0, missing = 0;
   // a read error fails the whole backup instead of quietly dropping a record
   await pool(todo, 16, async b => {
@@ -195,14 +197,14 @@ export function s3Config(env = process.env) {
 }
 
 // path-style put, works on aws, r2, b2 and minio alike
-export async function putObject(cfg, objectKey, bytes) {
+export async function putObject(cfg, objectKey, bytes, { timeoutMs = 10000 } = {}) {
   const u = new URL(cfg.endpoint);
   const basePath = u.pathname.replace(/\/+$/, '');
   const path = `${basePath}/${cfg.bucket}/${objectKey}`;
   const { headers } = signS3({ method: 'PUT', host: u.host, path, region: cfg.region, keyId: cfg.keyId, secret: cfg.secret, body: bytes,
     headers: { 'content-type': 'application/gzip' } });
   const url = `${u.protocol}//${u.host}/` + path.replace(/^\//, '').split('/').map(rfc3986).join('/');
-  const r = await fetch(url, { method: 'PUT', headers, body: bytes, signal: AbortSignal.timeout(10000) });
+  const r = await fetch(url, { method: 'PUT', headers, body: bytes, signal: AbortSignal.timeout(timeoutMs) });
   if (!r.ok) throw new Error(`s3 put ${r.status}: ${(await r.text().catch(() => '')).slice(0, 200)}`);
   return { key: objectKey, bytes: bytes.length };
 }
@@ -230,25 +232,60 @@ async function lastBackup(s) {
   } catch (e) { return null; }
 }
 
+/* which copies to prune. a complete scheduled copy counts toward
+   BACKUP_KEEP. a cut run (-part) is only a step to the next complete copy:
+   it goes once a newer complete copy exists, and at most 3 are kept. a
+   console or /backup copy (-manual) never pushes out a nightly one: at most
+   BACKUP_KEEP of them, none older than the oldest kept nightly one. */
+export function pruneList(names, n = keep()) {
+  const all = [...names].sort();
+  const isPart = k => k.endsWith('-part');
+  const isManual = k => k.endsWith('-manual');
+  const full = all.filter(k => !isPart(k) && !isManual(k));
+  const keptFull = full.slice(Math.max(0, full.length - n));
+  const drop = new Set(full.slice(0, full.length - keptFull.length));
+  const newestComplete = all.filter(k => !isPart(k)).pop();
+  const parts = all.filter(isPart);
+  parts.forEach((k, i) => { if ((newestComplete && k < newestComplete) || i < parts.length - 3) drop.add(k); });
+  const manual = all.filter(isManual);
+  const floor = keptFull.length >= n ? keptFull[0] : null;
+  manual.forEach((k, i) => { if (i < manual.length - n || (floor && k < floor)) drop.add(k); });
+  return all.filter(k => drop.has(k));
+}
+
+// the console and POST /backup run in a 10 s function, the jobs in 30 s
+const SYNC_REASONS = new Set(['admin', 'manual']);
+const SYNC_READ_MS = 3000;
+const SYNC_END_MS = 8000;
+const SCHEDULED_END_MS = 26_000;
+
 /* take a snapshot, store it, prune old copies, copy off-site. never throws:
    problems come back in the result and go to the error webhook.
-   budgetMs bounds the record reads so the run ends inside the function's
-   time limit; an incomplete snapshot is still saved and the next run
-   (scheduled-backup retries hourly) finishes it. */
-export async function runBackup({ s = store(), now = Date.now(), reason = 'scheduled', budgetMs = Infinity } = {}) {
+   budgetMs bounds the reads, counted from the start of the run (the store
+   list and the base backup included), so the run ends inside the
+   function's time limit; an incomplete snapshot is still saved as -part and
+   the next run (scheduled-backup retries hourly) finishes it. health is
+   written before the off-site copy, whose timeout ends inside the limit. */
+export async function runBackup({ s = store(), now = Date.now(), reason = 'scheduled', budgetMs = Infinity, limitMs = null } = {}) {
+  const t0 = Date.now();
+  const sync = SYNC_REASONS.has(reason);
+  const readMs = sync ? Math.min(budgetMs, SYNC_READ_MS) : budgetMs;
+  const end = limitMs != null ? t0 + limitMs : sync ? t0 + SYNC_END_MS : Number.isFinite(budgetMs) ? t0 + SCHEDULED_END_MS : Infinity;
   const out = { ok: false, reason, at: new Date(now).toISOString() };
   const problems = [];
   let bytes = null;
   let prev = null;
   try { prev = JSON.parse((await s.get('health:backup', { type: 'text' })) || 'null'); } catch (e) { prev = null; }
   try {
-    const snap = await snapshot(s, now, { base: await lastBackup(s), budgetMs });
+    const snap = await snapshot(s, now, { base: await lastBackup(s), deadline: t0 + readMs });
     bytes = encode(snap);
     out.read = snap.read;
     out.incomplete = snap.stale + snap.missing;
     if (out.incomplete) problems.push(`snapshot: ${snap.missing} new and ${snap.stale} changed records not read in time, the next run continues`);
-    // a random tail keeps two runs in the same millisecond apart
-    out.name = `backup:${new Date(now).toISOString().replace(/[:.]/g, '-')}-${randomBytes(2).toString('hex')}`;
+    // a random tail keeps two runs in the same millisecond apart. the kind
+    // goes last, so BACKUP_KEEP counts complete scheduled copies only
+    const kind = out.incomplete ? '-part' : sync ? '-manual' : '';
+    out.name = `backup:${new Date(now).toISOString().replace(/[:.]/g, '-')}-${randomBytes(2).toString('hex')}${kind}`;
     await s.set(out.name, toAb(bytes));
     out.count = snap.count;
     out.prefixes = snap.prefixes;
@@ -261,37 +298,59 @@ export async function runBackup({ s = store(), now = Date.now(), reason = 'sched
   if (out.ok) {
     try {
       const all = await listBackups(s);
-      const drop = all.slice(0, Math.max(0, all.length - keep()));
+      const drop = pruneList(all);
       for (const k of drop) await s.delete(k);
       out.retained = all.length - drop.length;
     } catch (e) { problems.push(`prune: ${(e && e.message) || e}`); }
+  }
 
+  const writeHealth = async () => {
     try {
-      const cfg = s3Config();
+      // lastOk: the last complete snapshot; lastOffsite: the last copy that left
+      // the store. scheduled-uptime alerts when either is older than 26 hours.
+      const lastOk = out.ok && !out.incomplete ? out.at : (prev && prev.lastOk) || null;
+      const lastOffsite = out.offsite === 'uploaded' ? out.at : (prev && prev.lastOffsite) || null;
+      await s.set('health:backup', JSON.stringify({ ran: out.at, ok: out.ok && !problems.length, count: out.count || 0,
+        incomplete: out.incomplete || 0, offsite: out.offsite || null, lastOk, lastOffsite, problems }));
+    } catch (e) { /* health is advisory */ }
+  };
+
+  if (out.ok) {
+    let cfg = null;
+    try {
+      cfg = s3Config();
       if (!cfg) {
         out.offsite = 'not configured';
         problems.push('offsite: not configured, every copy sits in the same store as the data (set BACKUP_S3_*)');
-      } else {
-        const key = encKey();
-        if (!key) problems.push('offsite: the copy is not encrypted (set BACKUP_ENC_KEY)');
-        await putObject(cfg, `slate/${out.name.slice('backup:'.length)}.json.gz${key ? '.enc' : ''}`, key ? seal(bytes, key) : bytes);
-        out.offsite = 'uploaded';
       }
     } catch (e) {
       out.offsite = 'failed';
       problems.push(`offsite: ${(e && e.message) || e}`);
     }
+    if (cfg) {
+      // a run cut off during the upload still leaves its health record
+      out.offsite = 'pending';
+      await writeHealth();
+      const timeoutMs = Math.min(10000, end - Date.now());
+      try {
+        if (timeoutMs < 1000) {
+          out.offsite = 'deferred';
+          problems.push('offsite: no time left in this run for the upload, the next scheduled run copies it');
+        } else {
+          const key = encKey();
+          if (!key) problems.push('offsite: the copy is not encrypted (set BACKUP_ENC_KEY)');
+          await putObject(cfg, `slate/${out.name.slice('backup:'.length)}.json.gz${key ? '.enc' : ''}`, key ? seal(bytes, key) : bytes, { timeoutMs });
+          out.offsite = 'uploaded';
+        }
+      } catch (e) {
+        out.offsite = 'failed';
+        problems.push(`offsite: ${(e && e.message) || e}`);
+      }
+    }
   }
 
   out.problems = problems;
-  try {
-    // lastOk: the last complete snapshot; lastOffsite: the last copy that left
-    // the store. scheduled-uptime alerts when either is older than 26 hours.
-    const lastOk = out.ok && !out.incomplete ? out.at : (prev && prev.lastOk) || null;
-    const lastOffsite = out.offsite === 'uploaded' ? out.at : (prev && prev.lastOffsite) || null;
-    await s.set('health:backup', JSON.stringify({ ran: out.at, ok: out.ok && !problems.length, count: out.count || 0,
-      incomplete: out.incomplete || 0, offsite: out.offsite || null, lastOk, lastOffsite, problems }));
-  } catch (e) { /* health is advisory */ }
+  await writeHealth();
   if (problems.length) {
     await notify('BACKUP PROBLEM', [`run: ${reason}`, ...problems.map(p => String(p).slice(0, 300)),
       out.ok ? 'the in-store copy was saved' : 'no backup was saved this run'], 'error').catch(() => {});
@@ -330,10 +389,11 @@ export function stampOf(text) {
    (or cannot be dated) is kept unless force. nothing is ever deleted. a
    record that changes between the compare and the write is left alone.
    a used-up record (CONSUMED) is not created again unless the prefix names
-   it. keys go in sorted order, 200 at a time, until budgetMs runs out; next
+   it. keys go in sorted order, 100 at a time, until budgetMs runs out; next
    is the key to pass back as after to carry on, null once done. a snapshot
    from before reseller tokens were hashed has its reseller records restored
    hashed; a raw-token key is never written back. */
+const CHUNK = 100;
 export async function restore(snap, { s = store(), prefix = '', apply = false, force = false, sample = 50, after = '', budgetMs = Infinity } = {}) {
   const data = { ...((snap && snap.data) || {}) };
   for (const k of Object.keys(data).filter(legacyReseller)) {
@@ -347,9 +407,14 @@ export async function restore(snap, { s = store(), prefix = '', apply = false, f
   const res = { apply, force, prefix, total: all.length, create: [], overwrite: [], keptNewer: [], changed: [], consumed: [], same: 0, written: 0, next: null };
   const named = p => prefix.startsWith(p);
   const stop = Date.now() + budgetMs;
-  for (let i = 0; i < keys.length; i += 200) {
-    if (i && Date.now() >= stop) { res.next = keys[i - 1]; break; }
-    await restoreChunk(keys.slice(i, i + 200), data, res, { s, apply, force, named });
+  // a chunk is not started when the last one, taken again, would end past
+  // the budget, so a call ends near its budget instead of a chunk after it
+  let last = 0;
+  for (let i = 0; i < keys.length; i += CHUNK) {
+    if (i && Date.now() + last >= stop) { res.next = keys[i - 1]; break; }
+    const t = Date.now();
+    await restoreChunk(keys.slice(i, i + CHUNK), data, res, { s, apply, force, named });
+    last = Date.now() - t;
   }
   const cut = a => ({ n: a.length, keys: a.sort().slice(0, sample) });
   return { ...res, create: cut(res.create), overwrite: cut(res.overwrite), keptNewer: cut(res.keptNewer), changed: cut(res.changed), consumed: cut(res.consumed) };
