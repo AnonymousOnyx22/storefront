@@ -358,11 +358,12 @@ test('version and update-check share one default and compare versions sanely', a
   assert.ok(v.compareVersions('1.10.0', '1.9.9') > 0);
   assert.equal(v.compareVersions('1.2.0-beta', '1.2.0'), 0);
   assert.equal(v.compareVersions('junk', '0.0.0'), 0);
-  await store().setJSON('manifest:onyx', { version: '1.3.0', url: 'https://x/y', hash: null });
+  const dl = 'https://useslate.net/dl/onyx-1.3.0.zip';
+  await store().setJSON('manifest:onyx', { version: '1.3.0', url: dl, hash: 'b'.repeat(64) });
   const up = await call('../netlify/functions/update-check.mjs', { query: '?product=onyx&version=1.2.0' });
   assert.equal(up.data.update, true);
-  assert.equal(up.data.url, 'https://x/y');
-  assert.equal((await call('../netlify/functions/version.mjs', { query: '?product=onyx' })).data.download, 'https://x/y');
+  assert.equal(up.data.url, dl);
+  assert.equal((await call('../netlify/functions/version.mjs', { query: '?product=onyx' })).data.download, dl);
   assert.equal((await call('../netlify/functions/version.mjs', { query: '?product=__proto__' })).status, 400);
   await store().delete('manifest:onyx');
 });

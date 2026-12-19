@@ -9,13 +9,31 @@ export const DEFAULT_VERSIONS = {
 
 export const knownProduct = p => Object.hasOwn(DEFAULT_VERSIONS, p);
 
-/* the manifest for a product: the pushed one when it has a version, else the
-   default. store is passed in so this file needs nothing from core. */
+// manifest urls: https on the site's own host (or one listed in UPDATE_URL_HOSTS)
+export function manifestHostOk(u) {
+  const hosts = String(process.env.UPDATE_URL_HOSTS || 'useslate.net').split(',').map(h => h.trim().toLowerCase()).filter(Boolean);
+  const h = u.hostname.toLowerCase();
+  return hosts.some(a => h === a || h.endsWith(`.${a}`));
+}
+
+/* a stored manifest is served only if admin set-manifest would take it today:
+   a.b.c version, https url on an allowed host with no credentials, a sha256. */
+export function manifestValid(m) {
+  if (!m || typeof m.version !== 'string' || !/^\d+\.\d+\.\d+$/.test(m.version)) return false;
+  let u = null;
+  try { u = new URL(String(m.url || '')); } catch { u = null; }
+  return Boolean(u && u.protocol === 'https:' && !u.username && !u.password && manifestHostOk(u)
+    && /^[0-9a-f]{64}$/.test(String(m.hash || '')));
+}
+
+/* the manifest for a product: the pushed one when it passes manifestValid,
+   else the default. store is passed in so this file needs nothing from core. */
 export async function latestFor(store, product) {
   if (!knownProduct(product)) return null;
   let manifest = null;
   try { manifest = await store.get(`manifest:${product}`, { type: 'json' }); } catch { manifest = null; }
-  if (manifest && typeof manifest.version === 'string' && manifest.version) return { ...DEFAULT_VERSIONS[product], ...manifest };
+  if (manifestValid(manifest)) return { ...DEFAULT_VERSIONS[product], ...manifest };
+  if (manifest) console.warn(`slate: stored manifest:${product} fails the url/sha256 checks, serving the default`);
   return { ...DEFAULT_VERSIONS[product] };
 }
 
