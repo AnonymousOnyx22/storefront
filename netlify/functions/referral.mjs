@@ -58,8 +58,8 @@ const handle = async event => {
       for (let i = 0; i < 5 && !code; i++) {
         const c = newCode();
         if (await s.get(`ref:${c}`, { type: 'text', consistency: 'strong' })) continue;
-        const w = await s.set(`ref:${c}`, normEmail(live.email), { consistency: 'strong', onlyIfNew: true });
-        if (!(w && w.modified === false)) code = c;
+        const w = await s.set(`ref:${c}`, normEmail(live.email), { onlyIfNew: true });
+        if (w && w.modified === true) code = c;
       }
       if (!code) return json(503, { error: 'try_again' });
       // the code belongs to this key, not whichever key the email shows later

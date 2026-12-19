@@ -330,38 +330,60 @@ export async function dropPending(provider, ref) {
   try { await store().delete(payId(provider, ref)); } catch (e) { /* the fulfilled marker already blocks a replay */ }
 }
 
-/* one webhook at a time per payment. the write is conditional (onlyIfNew, or
-   onlyIfMatch on the etag of an abandoned claim) where the blobs client
-   supports it; older clients ignore those options, so the token is also read
-   back after a short wait: two deliveries that land together cannot both see
-   their own token. a claim older than two minutes is treated as abandoned.
-   a store error refuses the claim: the processor retries, and the issue
-   intent (see payment-webhook) keeps a retry from minting a second key. */
+/* a lock is one blob holding a random token. taking it is a real
+   compare-and-set: onlyIfNew when there is none, onlyIfMatch on the etag of
+   a released one or one older than ttl (its holder died), so of two takers
+   exactly one wins. ttl must stay above the longest function run (26 s
+   sync, 30 s scheduled). letting go is also a compare-and-set, and only of
+   our own token, so a holder that overran never drops its successor's lock.
+   needs @netlify/blobs 11: a client that reports no write result cannot
+   lock, so this throws no_cas instead of guessing. written with set() and a
+   string because @netlify/blobs 10.0.0 drops the condition on setJSON. */
 const CLAIM_TTL = 120_000;
+let casWarned = false;
+export async function takeLock(id, ttl = CLAIM_TTL) {
+  const s = store();
+  const token = randomBytes(12).toString('hex');
+  const r = await s.getWithMetadata(id, { type: 'json', consistency: 'strong' });
+  const cur = r && r.data;
+  if (cur && !cur.released && Date.now() - Number(cur.at || 0) < ttl) return null;
+  if (cur && !r.etag) return null;
+  const w = await s.set(id, JSON.stringify({ token, at: Date.now() }), cur ? { onlyIfMatch: r.etag } : { onlyIfNew: true });
+  if (!w || typeof w.modified !== 'boolean') {
+    if (!casWarned) {
+      casWarned = true;
+      notify('LOCKS REFUSED', ['the deployed @netlify/blobs has no conditional writes, so every lock is refused. deploy with @netlify/blobs 11.'], 'error').catch(() => {});
+    }
+    throw Object.assign(new Error('blobs client has no conditional writes'), { code: 'no_cas' });
+  }
+  return w.modified ? token : null;
+}
+export async function dropLock(id, token) {
+  if (!token) return;
+  const s = store();
+  const r = await s.getWithMetadata(id, { type: 'json', consistency: 'strong' });
+  if (!r || !r.data || r.data.token !== token || !r.etag) return;
+  await s.set(id, JSON.stringify({ released: true, at: Date.now() }), { onlyIfMatch: r.etag });
+}
+
+/* one webhook at a time per payment (and, through withEmailLock, per
+   address). a store error refuses the claim: the processor retries, and the
+   issue intent (see payment-webhook) keeps a retry from minting a second key.
+   the token stays in this process, so releaseClaim needs no new argument. */
+const held = new Map();
 export async function claimPayment(provider, ref) {
   const id = `claim:${provider}:${ref}`;
-  const token = randomBytes(12).toString('hex');
-  const s = store();
   try {
-    let cur = null;
-    let etag;
-    if (typeof s.getWithMetadata === 'function') {
-      const r = await s.getWithMetadata(id, { type: 'json', consistency: 'strong' });
-      if (r) { cur = r.data; etag = r.etag; }
-    } else {
-      cur = await s.get(id, { type: 'json', consistency: 'strong' });
-    }
-    if (cur && Date.now() - Number(cur.at || 0) < CLAIM_TTL) return false;
-    const cond = cur ? (etag ? { onlyIfMatch: etag } : {}) : { onlyIfNew: true };
-    const w = await s.setJSON(id, { token, at: Date.now() }, { consistency: 'strong', ...cond });
-    if (w && w.modified === false) return false;
-    await new Promise(r => setTimeout(r, 300));
-    const back = await s.get(id, { type: 'json', consistency: 'strong' });
-    return Boolean(back && back.token === token);
+    const token = await takeLock(id);
+    if (token) held.set(id, token);
+    return Boolean(token);
   } catch (e) { return false; }
 }
 export async function releaseClaim(provider, ref) {
-  try { await store().delete(`claim:${provider}:${ref}`); } catch (e) { /* it times out on its own */ }
+  const id = `claim:${provider}:${ref}`;
+  const token = held.get(id);
+  held.delete(id);
+  try { await dropLock(id, token); } catch (e) { /* it times out on its own */ }
 }
 
 /* run fn holding the buyer's address lock, the one the webhook, refunds and

@@ -7,7 +7,7 @@ import { randomBytes } from 'node:crypto';
 import {
   json, readBody, store, limited, overLimit, issueKey, sendKeyEmail, queueEmail, notify,
   sellableTier, normEmail, isEmail, touch, serve, getOrder, saveOrder, clientIp,
-  orderId, orderKeyId, keyId,
+  orderId, orderKeyId, keyId, takeLock, dropLock,
 } from '../lib/core.mjs';
 
 const VOLUME_TIERS = [
@@ -51,65 +51,50 @@ async function listResellers() {
   return out;
 }
 
-/* one balance change at a time per reseller. blobs has no compare-and-set,
-   so like claimPayment this writes a random token, waits and reads it back.
-   unlike claimPayment it fails closed: a store error means no change. */
-async function lockReseller(token) {
-  const s = store();
-  const id = `claim:reseller:${token}`;
-  const mine = randomBytes(12).toString('hex');
-  let cur = null;
-  let etag;
-  if (typeof s.getWithMetadata === 'function') {
-    const r = await s.getWithMetadata(id, { type: 'json', consistency: 'strong' });
-    if (r) { cur = r.data; etag = r.etag; }
-  } else {
-    cur = await s.get(id, { type: 'json', consistency: 'strong' });
-  }
-  if (cur && Date.now() - Number(cur.at || 0) < LOCK_MS) return null;
-  // conditional where the client supports it, so two takers cannot both write
-  const cond = cur ? (etag ? { onlyIfMatch: etag } : {}) : { onlyIfNew: true };
-  const w = await s.setJSON(id, { token: mine, at: Date.now() }, { consistency: 'strong', ...cond });
-  if (w && w.modified === false) return null;
-  await new Promise(r => setTimeout(r, 300));
-  const back = await s.get(id, { type: 'json', consistency: 'strong' });
-  return back && back.token === mine ? mine : null;
-}
-async function unlockReseller(token, mine) {
-  const s = store();
-  const id = `claim:reseller:${token}`;
-  try {
-    const cur = await s.get(id, { type: 'json', consistency: 'strong' });
-    if (cur && cur.token === mine) await s.delete(id);
-  } catch (e) { /* expires on its own */ }
-}
+/* one balance change at a time per reseller, on the same compare-and-set
+   lock as payments. unlike claimPayment it fails closed: a store error
+   throws, so nothing changes. */
+const lockId = token => `claim:reseller:${token}`;
 
-/* write the record, then read it back and check it is ours with the
-   balance we meant. a mismatch throws, so the caller never mints on a
-   deduction that did not stick. */
+/* the balance write is itself conditional on the etag the record was read
+   (or last written) with, so even a lost lock cannot spend one balance
+   twice. a refused write throws, so the caller never mints on a deduction
+   that did not stick. */
+const tags = new WeakMap();
+const writeFailed = () => Object.assign(new Error('balance_write_failed'), { code: 'balance_write_failed' });
 async function commitReseller(rec) {
+  const s = store();
+  const id = `reseller:${rec.token}`;
+  const etag = tags.get(rec);
+  if (!etag) throw writeFailed();
   rec.txn = randomBytes(8).toString('hex');
   rec.rev = Number(rec.rev || 0) + 1;
-  await saveReseller(rec);
-  const back = await store().get(`reseller:${rec.token}`, { type: 'json', consistency: 'strong' });
-  if (!back || back.txn !== rec.txn || cents(back.balance) !== cents(rec.balance)) {
-    throw Object.assign(new Error('balance_write_failed'), { code: 'balance_write_failed' });
+  const w = await s.set(id, JSON.stringify(rec), { onlyIfMatch: etag });
+  if (!w || w.modified !== true) throw writeFailed();
+  let next = w.etag;
+  if (!next) {
+    // no etag on the write: read it back, and it must be ours
+    const back = await s.getWithMetadata(id, { type: 'json', consistency: 'strong' });
+    if (!back || !back.data || back.data.txn !== rec.txn) throw writeFailed();
+    next = back.etag;
   }
-  return back;
+  tags.set(rec, next);
+  return rec;
 }
 
 /* run fn on a fresh copy of the reseller under the lock. busy or missing
    come back as { busy: true } / { missing: true }. */
 async function withReseller(token, fn) {
   if (!tokenOk(token)) return { missing: true };
-  const mine = await lockReseller(token);
+  const mine = await takeLock(lockId(token), LOCK_MS);
   if (!mine) return { busy: true };
   try {
-    const fresh = await getReseller(token);
-    if (!fresh) return { missing: true };
-    return await fn(fresh);
+    const r = await store().getWithMetadata(`reseller:${token}`, { type: 'json', consistency: 'strong' });
+    if (!r || !r.data) return { missing: true };
+    tags.set(r.data, r.etag);
+    return await fn(r.data);
   } finally {
-    await unlockReseller(token, mine);
+    await dropLock(lockId(token), mine).catch(() => { /* expires on its own */ });
   }
 }
 
@@ -329,4 +314,4 @@ const handle = async event => {
 };
 
 export default serve(handle);
-export { getReseller, saveReseller, listResellers, creditReseller, setResellerBanned, withReseller, VOLUME_TIERS };
+export { getReseller, saveReseller, listResellers, creditReseller, setResellerBanned, withReseller, commitReseller, VOLUME_TIERS };

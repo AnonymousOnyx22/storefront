@@ -397,18 +397,18 @@ function handleVerifyStart() {
 
 /* the order record is read, changed and written whole, so two accounts that
    submit one unbound key together would both pass the "not bound yet" check
-   and both get the role. a separate claim blob, written only if new and read
-   back after a moment (as claimPayment does), picks exactly one of them.
+   and both get the role. a separate claim blob, written only if new (a
+   compare-and-set), picks exactly one of them; the loser reads the winner.
    answers the discord id that owns the key, or null on store trouble. */
 const bindId = key => `dbind:${key}`;
-export async function claimBind(key, userId, settle = 300) {
+export async function claimBind(key, userId) {
   const s = store();
   const strong = { type: 'json', consistency: 'strong' };
   try {
     const cur = await s.get(bindId(key), strong);
     if (cur && cur.id) return String(cur.id);
-    const w = await s.setJSON(bindId(key), { id: userId, at: Date.now() }, { consistency: 'strong', onlyIfNew: true });
-    if (!(w && w.modified === false)) await new Promise(r => setTimeout(r, settle));
+    const w = await s.set(bindId(key), JSON.stringify({ id: userId, at: Date.now() }), { onlyIfNew: true });
+    if (w && w.modified === true) return String(userId);
     const back = await s.get(bindId(key), strong);
     return back && back.id ? String(back.id) : null;
   } catch (e) {

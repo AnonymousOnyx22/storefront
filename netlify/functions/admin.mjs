@@ -408,6 +408,9 @@ const handle = async event => {
         }
         await markFulfilled(provider, ref);
         await dropPending(provider, ref);
+        // the keys are written: let the buyer's address go before the email and alert calls
+        await releaseClaim('email', lockedEmail);
+        lockedEmail = null;
 
         const acct = issued[0];
         let sent = { emailed: true };
