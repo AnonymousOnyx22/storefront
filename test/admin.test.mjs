@@ -112,6 +112,145 @@ test('bad reseller tokens lock the address out', async () => {
   assert.equal(r.status, 429);
 });
 
+const ridOf = token => reseller.hashToken(token).slice(0, 16);
+
+test('reseller tokens are never stored in clear, and old records move to their hash', async () => {
+  const token = await newReseller(50);
+  const s = core.store();
+  const names = [];
+  for await (const page of s.list({ prefix: '', paginate: true })) for (const b of page.blobs || []) names.push(b.key);
+  assert.ok(!names.some(k => k.includes(token)), 'no blob key holds the token');
+  assert.ok(!JSON.stringify(await s.get(`reseller:h:${reseller.hashToken(token)}`, { type: 'json' })).includes(token));
+  // a record from before hashing still signs in, and the first write moves it
+  const old = 'L'.repeat(32);
+  await s.setJSON(`reseller:${old}`, { name: 'legacy', token: old, created: 1, keys: [], balance: 10, totalSpent: 0 });
+  assert.equal((await call(RESELLER, { action: 'info', token: old })).status, 200);
+  const list = await admin({ action: 'reseller-list' });
+  assert.ok(list.data.migrated >= 1);
+  assert.ok(!JSON.stringify(list.data).includes(old) && !JSON.stringify(list.data).includes(token), 'the list shows no token');
+  assert.equal(await s.get(`reseller:${old}`), null);
+  assert.equal((await reseller.getReseller(old)).balance, 10);
+  // a backup carries only the hash
+  const { name } = await backup.runBackup({ reason: 'test' });
+  const snap = await backup.readBackup(name);
+  assert.ok(!Object.keys(snap.data).some(k => k.includes(token) || k.includes(old)));
+});
+
+test('a rotated token stops working and the new one keeps the balance', async () => {
+  const token = await newReseller(30);
+  const r = await admin({ action: 'reseller-rotate', id: ridOf(token) });
+  assert.equal(r.status, 200);
+  assert.equal((await call(RESELLER, { action: 'info', token })).status, 401);
+  const info = await call(RESELLER, { action: 'info', token: r.data.token });
+  assert.equal(info.data.stats.balance, 30);
+});
+
+test('a retried credit with the same id is applied once', async () => {
+  const token = await newReseller(0);
+  const one = await admin({ action: 'reseller-credit', id: ridOf(token), amount: 25, note: 'inv 1', creditId: 'credit-abc-123' });
+  const two = await admin({ action: 'reseller-credit', id: ridOf(token), amount: 25, note: 'inv 1', creditId: 'credit-abc-123' });
+  assert.equal(one.status, 200);
+  assert.equal(two.data.duplicate, true);
+  assert.equal((await reseller.getReseller(token)).balance, 25);
+});
+
+test('a retried order id is charged once', async () => {
+  const token = await newReseller(200);
+  const body = { action: 'buy', token, tier: 'week', qty: 5, order: 'abcdefabcdef', confirm: true };
+  const a = await call(RESELLER, body);
+  const b = await call(RESELLER, body);
+  assert.equal(a.status, 200);
+  assert.equal(b.status, 200);
+  assert.deepEqual(b.data.keys.map(k => k.key), a.data.keys.map(k => k.key));
+  const rec = await reseller.getReseller(token);
+  assert.equal(rec.purchases.length, 1);
+  assert.equal(rec.keys.length, 5);
+  assert.equal(rec.balance, a.data.balance);
+});
+
+test('an order cut off mid-mint is finished later, and refunded if it never finishes', async () => {
+  const saved = { ...reseller.mint };
+  try {
+    // cut off: nothing minted in the first run, money held, no refund yet
+    reseller.mint.budgetMs = 0;
+    const token = await newReseller(200);
+    const r = await call(RESELLER, { action: 'buy', token, tier: 'week', qty: 5, confirm: true });
+    assert.equal(r.status, 202);
+    let rec = await reseller.getReseller(token);
+    assert.equal(rec.purchases[0].status, 'paid');
+    assert.ok(rec.balance < 200);
+    // the next run has time: same planned keys, settled once
+    reseller.mint.budgetMs = 6000;
+    await reseller.resumeOrders(rec, 0);
+    rec = await reseller.getReseller(token);
+    assert.equal(rec.purchases[0].status, 'done');
+    assert.equal(rec.keys.length, 5);
+    await reseller.resumeOrders(rec, 0);
+    assert.equal((await reseller.getReseller(token)).keys.length, 5, 'a second resume changes nothing');
+
+    // never gets time: refunded in full after the last try
+    reseller.mint.budgetMs = 0;
+    const t2 = await newReseller(200);
+    await call(RESELLER, { action: 'buy', token: t2, tier: 'week', qty: 5, confirm: true });
+    for (let i = 0; i < reseller.mint.attempts; i++) await reseller.resumeOrders(await reseller.getReseller(t2), 0);
+    const r2 = await reseller.getReseller(t2);
+    assert.equal(r2.purchases[0].status, 'refunded');
+    assert.equal(r2.balance, 200);
+    assert.equal(r2.keys.length, 0);
+  } finally { Object.assign(reseller.mint, saved); }
+});
+
+test('a charged order with no mint record is held for review, never refunded blind', async () => {
+  const token = await newReseller(100);
+  await reseller.withReseller(token, async r => {
+    r.balance = 40;
+    r.purchases = [{ id: '0123456789ab', date: 1, tier: 'week', qty: 5, unitPrice: 12, total: 60, discount: '25%', status: 'paid' }];
+    await core.store().setJSON(`reseller:h:${r.hash}`, { ...reseller.adminView(r), id: r.id });
+    return {};
+  });
+  await reseller.resumeOrders(await reseller.getReseller(token), 0);
+  const rec = await reseller.getReseller(token);
+  assert.equal(rec.purchases[0].status, 'review');
+  assert.equal(rec.balance, 40);
+});
+
+test('a stock key can be given to a buyer once, and they can then sign in', async () => {
+  const token = await newReseller(200);
+  const r = await call(RESELLER, { action: 'buy', token, tier: 'week', qty: 5, confirm: true });
+  const k = r.data.keys[0];
+  assert.match(k.email, /^reseller\+/);
+  const a = await call(RESELLER, { action: 'assign', token, key: k.key, email: 'buyer1@test.dev' });
+  assert.equal(a.status, 200);
+  const acct = await core.getOrderByKey(k.key);
+  assert.equal(acct.email, 'buyer1@test.dev');
+  assert.equal((await core.getOrder('buyer1@test.dev')).key, k.key);
+  const again = await call(RESELLER, { action: 'assign', token, key: k.key, email: 'other@test.dev' });
+  assert.equal(again.status, 409, 'a key a buyer has is never moved');
+  const signin = await call('../netlify/functions/signin.mjs', { email: 'buyer1@test.dev', key: k.key });
+  assert.equal(signin.status, 200);
+});
+
+test('several keys for one buyer in one order all reach that buyer', async () => {
+  const token = await newReseller(200);
+  const email = 'multi@test.dev';
+  const r = await call(RESELLER, { action: 'buy', token, tier: 'week', qty: 5, emails: [email, '', email, 'not-an-email', email], confirm: true });
+  assert.equal(r.status, 200);
+  const theirs = r.data.keys.filter(k => k.email === email);
+  assert.equal(theirs.length, 3);
+  for (const k of theirs) assert.equal((await core.getOrderByKey(k.key)).email, email);
+  assert.equal(r.data.keys.filter(k => /^reseller\+/.test(k.email)).length, 2, 'blank and bad lines stay in stock');
+  const list = await core.store().get(`keys:${email}`, { type: 'json' });
+  assert.equal(list.length, 3);
+});
+
+test('the reseller form only offers tiers on sale', async () => {
+  const token = await newReseller(0);
+  const info = await call(RESELLER, { action: 'info', token });
+  const ids = info.data.tiers.map(t => t.id);
+  assert.ok(ids.includes('month'));
+  if (process.env.FLINT_ON_SALE !== '1') assert.ok(!ids.some(id => id.startsWith('flint') || id.startsWith('bundle')));
+});
+
 /* ---------- admin ---------- */
 
 test('admin GET is 405 and wrong tokens are refused', async () => {

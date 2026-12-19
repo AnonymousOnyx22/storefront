@@ -876,12 +876,13 @@
         var status = r.banned ? '<span style="color:#c0464f">banned</span>' : '<span style="color:#4a4">active</span>';
         var keys = (r.keys || []).length;
         var spent = money(r.totalSpent || 0) + ' · bal ' + money(r.balance || 0);
-        var actions = r.banned
-          ? '<button class="btn ghost" data-res-token="' + esc(r.token) + '" data-res-act="unban">unban</button>'
-          : '<button class="btn ghost" data-res-token="' + esc(r.token) + '" data-res-act="ban">ban</button>';
-        actions += ' <button class="btn ghost" data-res-token="' + esc(r.token) + '" data-res-act="credit">credit</button>';
-        actions += ' <button class="btn ghost" data-res-token="' + esc(r.token) + '" data-res-act="history">history</button>';
-        return '<div class="adm-row resellers" data-token="' + esc(r.token) + '">' +
+        var btn = function (act, label) {
+          return ' <button class="btn ghost" data-res-id="' + esc(r.id) + '" data-res-act="' + act + '">' + label + '</button>';
+        };
+        var open = (r.purchases || []).some(function (p) { return p.status === 'paid'; });
+        var actions = (r.banned ? btn('unban', 'unban') : btn('ban', 'ban')) + btn('credit', 'credit') + btn('history', 'history') +
+          btn('rotate', 'new token') + (open ? btn('reconcile', 'finish orders') : '');
+        return '<div class="adm-row resellers" data-id="' + esc(r.id) + '">' +
           '<span>' + esc(r.name) + '</span>' +
           '<span>' + keys + '</span>' +
           '<span>' + spent + '</span>' +
@@ -897,20 +898,42 @@
   resRows.addEventListener('click', function (e) {
     var btn = e.target.closest('[data-res-act]');
     if (!btn) return;
-    var token = btn.dataset.resToken;
+    var id = btn.dataset.resId;
     var action = btn.dataset.resAct;
     if (action === 'credit') {
       var amt = prompt('add balance in USD (negative to take back). only after you have been paid:');
       if (!amt || !isFinite(Number(amt))) return;
       var note = prompt('note (payment reference):') || '';
-      call('reseller-credit', { token: token, amount: Number(amt), note: note }).then(function (d) {
-        toast('balance now ' + money(d.reseller.balance || 0));
+      // the same credit (reseller, amount, note) keeps its id until it is
+      // confirmed, so pressing credit again after an error never pays twice
+      var last = state.pendingCredit;
+      var creditId = last && last.id === id && last.amount === Number(amt) && last.note === note ? last.creditId
+        : Array.prototype.map.call(crypto.getRandomValues(new Uint8Array(9)), function (b) { return ('0' + b.toString(16)).slice(-2); }).join('');
+      state.pendingCredit = { id: id, amount: Number(amt), note: note, creditId: creditId };
+      call('reseller-credit', { id: id, amount: Number(amt), note: note, creditId: creditId }).then(function (d) {
+        state.pendingCredit = null;
+        toast((d.duplicate ? 'already credited. ' : '') + 'balance now ' + money(d.reseller.balance || 0));
+        loadResellers();
+      }).catch(function (err) { toast(err.message + ' (press credit again with the same amount and note to retry safely)'); });
+      return;
+    }
+    if (action === 'rotate') {
+      if (!confirm('issue a new token? the old one stops working at once.')) return;
+      call('reseller-rotate', { id: id }).then(function (d) {
+        alert('new token (save this, shown once):\n\n' + d.token);
+        loadResellers();
+      }).catch(function (err) { toast(err.message); });
+      return;
+    }
+    if (action === 'reconcile') {
+      call('reseller-reconcile', { id: id }).then(function (d) {
+        toast(d.ran + ' order(s) checked');
         loadResellers();
       }).catch(function (err) { toast(err.message); });
       return;
     }
     if (action === 'history') {
-      var rec = (state.resellers || []).filter(function (x) { return x.token === token; })[0] || {};
+      var rec = (state.resellers || []).filter(function (x) { return x.id === id; })[0] || {};
       var lines = (rec.credits || []).slice(-15).map(function (c) {
         return fmtStamp(c.at) + '  ' + (c.amount > 0 ? '+' : '') + money(c.amount).replace('$-', '-$') + '  -> ' + money(c.after) + '  ' + (c.note || '');
       }).concat((rec.purchases || []).slice(-15).map(function (p) {
@@ -919,7 +942,7 @@
       alert((rec.name || 'reseller') + '  balance ' + money(rec.balance) + '\n\n' + (lines.join('\n') || 'no history yet'));
       return;
     }
-    call('reseller-' + action, { token: token }).then(function () {
+    call('reseller-' + action, { id: id }).then(function () {
       toast(action === 'ban' ? 'reseller banned' : 'reseller unbanned');
       loadResellers();
     }).catch(function (err) { toast(err.message); });
@@ -931,7 +954,7 @@
     if (!name) return;
     call('reseller-create', { name: name }).then(function (d) {
       toast('reseller created');
-      alert('token (save this, shown once):\n\n' + d.reseller.token);
+      alert('token (save this, shown once):\n\n' + d.token);
       loadResellers();
     }).catch(function (err) { toast(err.message); });
   });

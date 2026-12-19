@@ -4,6 +4,7 @@
 // actions: login stats list get revoke unrevoke reset unbind setresets
 //          extend retier resend note export evidence release confirm pending
 //          reseller-list reseller-create reseller-credit reseller-ban reseller-unban
+//          reseller-rotate reseller-reconcile
 //          backup backup-list backup-restore banwave
 //          analytics changelog set-manifest send-reminders health
 //
@@ -13,7 +14,6 @@
 //
 // nothing here is reachable from the storefront: admin/index.html is noindex
 // and nothing links to it. the token is the only door.
-import { randomBytes } from 'node:crypto';
 import {
   TIERS, PRODUCTS, maskKey, maskEmail, json, readBody, normEmail, isEmail, getOrder, issueKey,
   sendKeyEmail, queueEmail, expiresAt, touch, listOrders, searchOrders,
@@ -22,7 +22,9 @@ import {
   readIntent, writeIntent, planOrder, commitIssue, notify, clientIp, serve, readKeyRecord, withEmailLock,
 } from '../lib/core.mjs';
 import { refreshPlan, applied } from './payment-webhook.mjs';
-import { listResellers, saveReseller, creditReseller, setResellerBanned } from './reseller.mjs';
+import {
+  listResellers, createReseller, creditReseller, setResellerBanned, rotateReseller, migrateResellers, resumeOrders, adminView,
+} from './reseller.mjs';
 import { saveKeyRecord, loadByKey, keysForEmail } from '../lib/records.mjs';
 import { runBackup, listBackups, readBackup, restore } from '../lib/backup.mjs';
 import { dueReminders } from './expiry-reminder.mjs';
@@ -531,44 +533,65 @@ const handle = async event => {
       return json(200, { ok: true, extended, extendDays, message, skipped });
     }
 
+    /* resellers are named by id, never by token: the store only has the
+       token's hash. { token } still works for scripts. */
+    const resRef = () => (body.id ? { id: String(body.id) } : { token: String(body.token || '').trim() });
+
     if (action === 'reseller-list') {
-      const resellers = await listResellers();
-      return json(200, { ok: true, resellers });
+      // records still under a raw token move to their hash on the first list
+      const migrated = await migrateResellers();
+      const resellers = (await listResellers()).map(adminView);
+      return json(200, { ok: true, resellers, migrated });
     }
 
     if (action === 'reseller-create') {
       const name = String(body.name || '').trim().slice(0, 40);
       need(name, 'name_required');
-      const token = randomBytes(24).toString('base64url');
-      const reseller = { name, token, created: Date.now(), keys: [], totalSpent: 0, balance: 0, banned: false };
-      await saveReseller(reseller);
-      return json(200, { ok: true, reseller });
+      const { reseller, token } = await createReseller(name);
+      // the only time the token is shown
+      return json(200, { ok: true, token, reseller: { ...adminView(reseller), token } });
+    }
+
+    if (action === 'reseller-rotate') {
+      const res = await rotateReseller(resRef());
+      if (res.busy) return json(409, { error: 'busy' });
+      need(!res.missing, 'no_reseller');
+      return json(200, { ok: true, token: res.token, reseller: adminView(res.reseller) });
     }
 
     /* load prepaid balance after the reseller has actually paid you. bulk keys
-       can only be bought against this balance. a negative amount takes it back. */
+       can only be bought against this balance. a negative amount takes it back.
+       creditId (kept by the console until the credit is confirmed) makes a
+       retry after an error safe. */
     if (action === 'reseller-credit') {
-      const token = String(body.token || '').trim();
       const amount = Math.round(Number(body.amount) * 100) / 100;
-      const res = await creditReseller(token, amount, body.note);
+      const res = await creditReseller(resRef(), amount, body.note, 'admin', body.creditId);
       if (res.busy) return json(409, { error: 'busy' });
       need(!res.missing, 'no_reseller');
       need(!res.error, res.error);
       const reseller = res.reseller;
-      await notify('RESELLER BALANCE', [], 'sale', [
-        { name: 'reseller', value: reseller.name },
-        { name: 'change', value: `${amount > 0 ? '+' : ''}$${amount.toFixed(2)}` },
-        { name: 'balance', value: `$${reseller.balance.toFixed(2)}` },
-      ]).catch(() => {});
-      return json(200, { ok: true, reseller });
+      if (!res.duplicate) {
+        await notify('RESELLER BALANCE', [], 'sale', [
+          { name: 'reseller', value: reseller.name },
+          { name: 'change', value: `${amount > 0 ? '+' : ''}$${amount.toFixed(2)}` },
+          { name: 'balance', value: `$${reseller.balance.toFixed(2)}` },
+        ]).catch(() => {});
+      }
+      return json(200, { ok: true, duplicate: Boolean(res.duplicate), reseller: adminView(reseller) });
     }
 
     if (action === 'reseller-ban' || action === 'reseller-unban') {
-      const token = String(body.token || '').trim();
-      const res = await setResellerBanned(token, action === 'reseller-ban');
+      const res = await setResellerBanned(resRef(), action === 'reseller-ban');
       if (res.busy) return json(409, { error: 'busy' });
       need(!res.missing, 'no_reseller');
-      return json(200, { ok: true, reseller: res.reseller });
+      return json(200, { ok: true, reseller: adminView(res.reseller) });
+    }
+
+    // finish or refund orders a reseller left cut off, without waiting for their next visit
+    if (action === 'reseller-reconcile') {
+      const r = (await listResellers()).find(x => x.id === String(body.id || ''));
+      need(r, 'no_reseller');
+      return json(200, { ok: true, ran: await resumeOrders(r, 0) });
     }
 
     if (action === 'backup') {

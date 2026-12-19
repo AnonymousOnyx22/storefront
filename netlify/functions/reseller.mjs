@@ -1,13 +1,14 @@
 // POST /reseller { action, token, ... }
-// reseller dashboard API: list keys, buy bulk keys, check stats.
-// auth is a reseller token stored in the blob store. keys are only minted
-// against the prepaid balance the owner loads from the admin console
-// (reseller-credit), never on the reseller's word.
-import { randomBytes } from 'node:crypto';
+// reseller dashboard API: list keys, buy bulk keys, assign a key to a buyer.
+// auth is a reseller token. the store only holds its sha256: records live
+// under reseller:h:<sha256>. keys are only minted against the prepaid
+// balance the owner loads from the admin console (reseller-credit), never on
+// the reseller's word.
+import { randomBytes, createHash } from 'node:crypto';
 import {
-  json, readBody, store, limited, overLimit, issueKey, sendKeyEmail, queueEmail, notify,
-  sellableTier, normEmail, isEmail, touch, serve, getOrder, saveOrder, clientIp,
-  orderId, orderKeyId, keyId,
+  json, readBody, store, limited, overLimit, sendKeyEmail, queueEmail, notify,
+  sellableTier, normEmail, isEmail, touch, serve, clientIp, TIERS,
+  orderId, orderKeyId, keyId, planIssue, commitIssue, withEmailLock, claimPayment, releaseClaim,
 } from '../lib/core.mjs';
 
 const VOLUME_TIERS = [
@@ -18,6 +19,10 @@ const VOLUME_TIERS = [
 // one call has to finish inside the function time limit
 export const MAX_PER_ORDER = 50;
 const LOCK_MS = 120_000;
+// minting starts no new batch after budgetMs; what is left is finished by
+// the next info call. after `attempts` runs the rest is refunded. tests turn
+// these down.
+export const mint = { budgetMs: 6000, attempts: 3 };
 const cents = n => Math.round(Number(n || 0) * 100) / 100;
 
 function discountFor(qty) {
@@ -27,36 +32,68 @@ function discountFor(qty) {
 
 // tokens are 32 base64url chars; anything else never reaches the store
 const tokenOk = t => typeof t === 'string' && /^[A-Za-z0-9_-]{20,64}$/.test(t);
+export const hashToken = t => createHash('sha256').update(String(t)).digest('hex');
+const recKey = hash => `reseller:h:${hash}`;
+const idOf = hash => hash.slice(0, 16);
+const rorderKey = (rid, oid) => `rorder:${rid}:${oid}`;
+const orderIdOk = o => typeof o === 'string' && /^[0-9a-f]{12}$/.test(o);
+// the throwaway address a reseller key is minted under until a buyer has it
+const isHolder = e => /^reseller\+[a-z0-9]{1,20}-[0-9a-f]{10}@useslate\.net$/.test(String(e || ''));
+
+/* a stored record as the code uses it: hash says where it lives; a record
+   from before hashing also carries legacyToken so the first write can drop
+   the raw-token copy. a rotated token leaves a tombstone, read as missing. */
+function shape(r, hash, legacyToken) {
+  if (!r || r.rotated) return null;
+  const out = { ...r, hash, id: r.id || idOf(hash) };
+  delete out.token;
+  if (legacyToken) out.legacyToken = legacyToken;
+  return out;
+}
+// what the admin console sees: never a token, never the hash
+export function adminView(r) {
+  const { hash, legacyToken, token, ...v } = r || {};
+  return v;
+}
+
+async function readByHash(hash, legacyToken) {
+  const s = store();
+  const r = await s.get(recKey(hash), { type: 'json', consistency: 'strong' });
+  if (r) return shape(r, hash);
+  // records from before hashing sit under the raw token (32 chars, as issued)
+  if (!legacyToken || legacyToken.length !== 32) return null;
+  const old = await s.get(`reseller:${legacyToken}`, { type: 'json', consistency: 'strong' });
+  return old && old.token === legacyToken ? shape(old, hash, legacyToken) : null;
+}
 
 async function getReseller(token) {
   if (!tokenOk(token)) return null;
-  try {
-    return await store().get(`reseller:${token}`, { type: 'json', consistency: 'strong' });
-  } catch { return null; }
-}
-
-async function saveReseller(reseller) {
-  await store().setJSON(`reseller:${reseller.token}`, reseller, { consistency: 'strong' });
+  try { return await readByHash(hashToken(token), token); } catch { return null; }
 }
 
 async function listResellers() {
   const s = store();
-  const out = [];
+  const byId = new Map();
   for await (const page of s.list({ prefix: 'reseller:', paginate: true })) {
     for (const b of page.blobs || []) {
       const r = await s.get(b.key, { type: 'json' });
-      if (r) out.push(r);
+      if (!r) continue;
+      const hashed = b.key.startsWith('reseller:h:');
+      const one = hashed ? shape(r, b.key.slice('reseller:h:'.length))
+        : (r.token ? shape(r, hashToken(r.token), r.token) : null);
+      // a moved record wins over a leftover raw-token copy
+      if (one && (hashed || !byId.has(one.id))) byId.set(one.id, one);
     }
   }
-  return out;
+  return [...byId.values()];
 }
 
 /* one balance change at a time per reseller. blobs has no compare-and-set,
    so like claimPayment this writes a random token, waits and reads it back.
    unlike claimPayment it fails closed: a store error means no change. */
-async function lockReseller(token) {
+async function lockReseller(rid) {
   const s = store();
-  const id = `claim:reseller:${token}`;
+  const id = `claim:reseller:${rid}`;
   const mine = randomBytes(12).toString('hex');
   let cur = null;
   let etag;
@@ -75,103 +112,333 @@ async function lockReseller(token) {
   const back = await s.get(id, { type: 'json', consistency: 'strong' });
   return back && back.token === mine ? mine : null;
 }
-async function unlockReseller(token, mine) {
+async function unlockReseller(rid, mine) {
   const s = store();
-  const id = `claim:reseller:${token}`;
+  const id = `claim:reseller:${rid}`;
   try {
     const cur = await s.get(id, { type: 'json', consistency: 'strong' });
     if (cur && cur.token === mine) await s.delete(id);
   } catch (e) { /* expires on its own */ }
 }
 
-/* write the record, then read it back and check it is ours with the
-   balance we meant. a mismatch throws, so the caller never mints on a
-   deduction that did not stick. */
+/* write the record under its hash, then read it back and check it is ours
+   with the balance we meant. a mismatch throws, so the caller never mints on
+   a deduction that did not stick. a record read from its raw-token key is
+   moved here, and the raw-token key (the token in clear) is deleted. */
 async function commitReseller(rec) {
-  rec.txn = randomBytes(8).toString('hex');
-  rec.rev = Number(rec.rev || 0) + 1;
-  await saveReseller(rec);
-  const back = await store().get(`reseller:${rec.token}`, { type: 'json', consistency: 'strong' });
-  if (!back || back.txn !== rec.txn || cents(back.balance) !== cents(rec.balance)) {
+  const s = store();
+  const { hash, legacyToken, token, ...data } = rec;
+  data.id = rec.id || idOf(hash);
+  data.txn = randomBytes(8).toString('hex');
+  data.rev = Number(data.rev || 0) + 1;
+  await s.setJSON(recKey(hash), data, { consistency: 'strong' });
+  const back = await s.get(recKey(hash), { type: 'json', consistency: 'strong' });
+  if (!back || back.txn !== data.txn || cents(back.balance) !== cents(data.balance)) {
     throw Object.assign(new Error('balance_write_failed'), { code: 'balance_write_failed' });
   }
-  return back;
+  if (legacyToken) await s.delete(`reseller:${legacyToken}`).catch(() => {});
+  return shape(back, hash);
+}
+
+/* a reseller by { token }, { id } (admin console) or { rec } (already read).
+   a bare string is a token, as before. */
+async function findReseller(ref) {
+  if (typeof ref === 'string') ref = { token: ref };
+  if (!ref) return null;
+  if (ref.rec) return ref.rec;
+  if (ref.token) return getReseller(ref.token);
+  if (typeof ref.id === 'string' && /^[0-9a-f]{16}$/.test(ref.id)) {
+    return (await listResellers()).find(r => r.id === ref.id) || null;
+  }
+  return null;
 }
 
 /* run fn on a fresh copy of the reseller under the lock. busy or missing
    come back as { busy: true } / { missing: true }. */
-async function withReseller(token, fn) {
-  if (!tokenOk(token)) return { missing: true };
-  const mine = await lockReseller(token);
+async function withReseller(ref, fn) {
+  const found = await findReseller(ref);
+  if (!found) return { missing: true };
+  const mine = await lockReseller(found.id);
   if (!mine) return { busy: true };
   try {
-    const fresh = await getReseller(token);
+    const fresh = await readByHash(found.hash, found.legacyToken);
     if (!fresh) return { missing: true };
     return await fn(fresh);
   } finally {
-    await unlockReseller(token, mine);
+    await unlockReseller(found.id, mine);
   }
 }
 
-/* admin top-up (or take-back) with history. refuses to go below zero. */
-async function creditReseller(token, amount, note, by = 'admin') {
+async function createReseller(name) {
+  const token = randomBytes(24).toString('base64url');
+  const hash = hashToken(token);
+  const reseller = await commitReseller({ id: idOf(hash), hash, name, created: Date.now(), keys: [], totalSpent: 0, balance: 0, banned: false });
+  return { reseller, token };
+}
+
+/* a new token for the same reseller (same id, balance and history). the old
+   hash keeps a tombstone, so neither the old token nor an old backup of its
+   record works again unless a restore is forced. */
+async function rotateReseller(ref) {
+  let token = null;
+  const res = await withReseller(ref, async r => {
+    token = randomBytes(24).toString('base64url');
+    const next = await commitReseller({ ...r, hash: hashToken(token), rotatedAt: Date.now() });
+    await store().setJSON(recKey(r.hash), { rotated: true, id: r.id, at: Date.now() }, { consistency: 'strong' });
+    return { reseller: next };
+  });
+  return res.reseller ? { ...res, token } : res;
+}
+
+/* move every record still under a raw token to its hash. */
+async function migrateResellers() {
+  let moved = 0;
+  for (const r of (await listResellers()).filter(x => x.legacyToken)) {
+    const res = await withReseller({ rec: r }, async fresh => ({ reseller: await commitReseller(fresh) }));
+    if (res.reseller) moved++;
+  }
+  return moved;
+}
+
+/* admin top-up (or take-back) with history. refuses to go below zero.
+   creditId makes a retry safe: an id already in the history is not applied
+   again. */
+async function creditReseller(ref, amount, note, by = 'admin', creditId = null) {
   const amt = cents(amount);
   if (!Number.isFinite(amt) || amt === 0 || Math.abs(amt) > 10000) return { error: 'bad_amount' };
-  return withReseller(token, async r => {
+  const cid = typeof creditId === 'string' && /^[A-Za-z0-9_-]{8,40}$/.test(creditId) ? creditId : null;
+  return withReseller(ref, async r => {
+    if (cid && (r.credits || []).some(c => c.id === cid)) return { reseller: r, duplicate: true };
     const before = cents(r.balance);
     const after = cents(before + amt);
     if (after < 0) return { error: 'insufficient_balance', balance: before };
     r.balance = after;
-    r.credits = [...(r.credits || []), { at: Date.now(), amount: amt, before, after, by, note: String(note || '').slice(0, 120) }].slice(-500);
+    r.credits = [...(r.credits || []), { ...(cid ? { id: cid } : {}), at: Date.now(), amount: amt, before, after, by, note: String(note || '').slice(0, 120) }].slice(-500);
     return { reseller: await commitReseller(r) };
   });
 }
 
-async function setResellerBanned(token, banned) {
-  return withReseller(token, async r => {
+async function setResellerBanned(ref, banned) {
+  return withReseller(ref, async r => {
     r.banned = Boolean(banned);
     return { reseller: await commitReseller(r) };
   });
 }
 
-/* a reseller key is always a brand new key record. it is minted under a
-   throwaway address and then handed to the buyer's email, so an existing
-   customer's key is never renewed, re-tiered or pointed away from. */
-async function mintFresh(email, tier, meta) {
+/* move a reseller key from its holder address to the buyer, under the
+   buyer's address lock like every other change to their records. only a key
+   still on that holder address moves, so a key a buyer has is never taken
+   away. same input, same writes, so a retry is safe. null when the lock is
+   busy or the key is not on the holder any more. */
+async function handOff(key, holder, email) {
   const s = store();
-  const holder = `reseller+${meta.slug}-${randomBytes(5).toString('hex')}@useslate.net`;
-  const acct = await issueKey(holder, tier, null);
-  acct.reseller = meta.name;
-  acct.spent = meta.unitPrice;
-  touch(acct, 'reseller', `${meta.name} · order ${meta.orderId} · $${meta.unitPrice}`);
-  if (!email) {
-    await saveOrder(acct);
-    return acct;
+  const res = await withEmailLock(email, async () => {
+    const cur = await s.get(orderKeyId(key), { type: 'json', consistency: 'strong' });
+    if (!cur || (cur.email !== holder && cur.email !== email)) return null;
+    const next = cur.email === email ? cur : touch({ ...cur, email }, 'reseller', 'handed to buyer');
+    await s.setJSON(orderKeyId(key), next, { consistency: 'strong' });
+    await s.set(keyId(key), email, { consistency: 'strong' });
+    // a new customer gets an email record; an existing one keeps theirs.
+    // a plain get, so a store error stops here instead of reading as "none"
+    if (!(await s.get(orderId(email), { type: 'json', consistency: 'strong' }))) {
+      await s.setJSON(orderId(email), next, { consistency: 'strong' });
+    }
+    const list = (await s.get(`keys:${email}`, { type: 'json', consistency: 'strong' })) || [];
+    if (!list.includes(key)) await s.setJSON(`keys:${email}`, [...list, key].slice(-50), { consistency: 'strong' });
+    await s.delete(orderId(holder)).catch(() => {});
+    await s.delete(`keys:${holder}`).catch(() => {});
+    return next;
+  });
+  return res.busy ? null : res.value;
+}
+
+/* mint one planned key of an order. a key that already exists for this
+   order is not minted again. a reseller key is always a brand new record
+   under a throwaway address, so an existing customer's key is never renewed,
+   re-tiered or pointed away from. handing it to the buyer comes after. */
+async function mintPlanned(p, j) {
+  const s = store();
+  let acct = await s.get(orderKeyId(p.key), { type: 'json', consistency: 'strong' });
+  if (acct && acct.rorder !== j.id) throw new Error('planned key taken');
+  if (!acct) {
+    const plan = await planIssue(p.holder, j.tier, null, { paid: j.unitPrice });
+    plan.key = p.key;
+    plan.reseller = j.name;
+    plan.rorder = j.id;
+    touch(plan, 'reseller', `${j.name} · order ${j.id} · $${j.unitPrice}`);
+    acct = await commitIssue(plan);
   }
-  acct.email = email;
-  await s.setJSON(orderKeyId(acct.key), acct, { consistency: 'strong' });
-  await s.set(keyId(acct.key), email, { consistency: 'strong' });
-  // a new customer gets an email record; an existing one keeps theirs
-  if (!(await getOrder(email))) await s.setJSON(orderId(email), acct, { consistency: 'strong' });
-  await s.delete(orderId(holder)).catch(() => {});
-  await s.delete(`keys:${holder}`).catch(() => {});
   return acct;
 }
 
-async function addToKeyList(email, keys) {
+/* hand each minted key to its buyer. keys for the same buyer go one after
+   another (their address lock is taken once per key); different buyers in
+   parallel. a busy lock or an error leaves the key on its holder for the
+   next run. */
+async function handOffPlanned(j, started) {
   const s = store();
+  const groups = new Map();
+  for (const p of j.plan) if (p.email) (groups.get(p.email) || groups.set(p.email, []).get(p.email)).push(p);
+  const list = [...groups.values()];
+  for (let i = 0; i < list.length; i += 10) {
+    if (Date.now() - started >= mint.budgetMs) break;
+    await Promise.allSettled(list.slice(i, i + 10).map(async g => {
+      for (const p of g) {
+        const a = await s.get(orderKeyId(p.key), { type: 'json', consistency: 'strong' });
+        if (a && a.rorder === j.id && a.email !== p.email) await handOff(p.key, p.holder, p.email);
+      }
+    }));
+  }
+}
+
+// minted keys that should be with a buyer and are still on their holder
+const unhandedOf = (j, minted) => {
+  const want = new Map(j.plan.filter(p => p.email).map(p => [p.key, p.email]));
+  return minted.filter(a => want.has(a.key) && want.get(a.key) !== a.email).length;
+};
+
+// the planned keys that exist now: the truth for what an order delivered
+async function mintedOf(j) {
+  const s = store();
+  const recs = await Promise.all(j.plan.map(p => s.get(orderKeyId(p.key), { type: 'json', consistency: 'strong' })));
+  return recs.filter(a => a && a.rorder === j.id);
+}
+
+function orderBody(rec, p, j) {
+  const short = j.qty - Number(p.minted || 0);
+  return {
+    status: p.minted ? 200 : 500,
+    body: {
+      ok: Boolean(p.minted), keys: (rec.keys || []).filter(k => k.order === j.id),
+      total: cents(j.total - (p.refunded || 0)), refunded: p.refunded || 0, balance: cents(rec.balance), discount: j.discount, order: j.id,
+      ...(short ? { error: 'partial', message: `${short} key(s) could not be issued and were refunded to your balance.` } : {}),
+    },
+  };
+}
+
+/* record what an order delivered and refund what it did not, once: under
+   the reseller lock on a fresh read. a settled order is only reported. */
+async function settle(reseller, j, minted) {
+  return withReseller({ rec: reseller }, async rec => {
+    const p = (rec.purchases || []).find(x => x.id === j.id);
+    if (!p) return { status: 409, body: { error: 'not_charged', order: j.id } };
+    if (p.status !== 'paid') return orderBody(rec, p, j);
+    const short = j.qty - minted.length;
+    const refund = cents(j.unitPrice * short);
+    rec.balance = cents(rec.balance + refund);
+    p.status = short ? (minted.length ? 'partial' : 'refunded') : 'done';
+    p.minted = minted.length;
+    if (refund) p.refunded = refund;
+    const have = new Set((rec.keys || []).map(k => k.key));
+    rec.keys = [...(rec.keys || []), ...minted.filter(a => !have.has(a.key))
+      .map(a => ({ key: a.key, email: a.email, tier: j.tier, issued: a.created || Date.now(), order: j.id }))];
+    rec.totalSpent = cents(Number(rec.totalSpent || 0) + j.total - refund);
+    rec.lastOrder = Date.now();
+    const saved = await commitReseller(rec);
+    return { ...orderBody(saved, p, j), settledNow: true, refund };
+  });
+}
+
+/* key emails go on the mail queue first, so a kill cannot lose one; then as
+   many as time allows go out now, one at a time (resend rate limit), and
+   leave the queue. the rest go out with the next mail queue run. */
+async function mailKeys(j, minted, started) {
+  const s = store();
+  const want = new Map(j.plan.filter(p => p.email).map(p => [p.key, p.email]));
+  const mine = minted.filter(a => want.get(a.key) === a.email);
+  for (const a of mine) await queueEmail(a, { kind: 'key' }, `reseller order ${j.id}`);
+  for (const a of mine) {
+    if (Date.now() - started >= mint.budgetMs + 2000) break;
+    const sent = await sendKeyEmail(a);
+    if (sent.emailed) await s.delete(`mailq:${a.key}`).catch(() => {});
+  }
+}
+
+/* mint what an order still owes, then settle it. safe to run again, and
+   info runs it after a kill: the planned keys are fixed before the order is
+   charged, a key that exists is not minted twice, and settle writes the
+   refund once. one run per order at a time. */
+async function runOrder(reseller, oid) {
+  const s = store();
+  const started = Date.now();
+  const pending = extra => ({ status: 202, body: { ok: true, pending: true, order: oid, message: 'Your keys are still being issued. They show up here in a minute or two.', ...extra } });
+  const run = `${reseller.id}-${oid}`;
+  if (!(await claimPayment('rorder', run))) return pending();
   try {
-    const list = (await s.get(`keys:${email}`, { type: 'json', consistency: 'strong' })) || [];
-    const next = [...list, ...keys.filter(k => !list.includes(k))].slice(-50);
-    await s.setJSON(`keys:${email}`, next);
-  } catch (e) { /* convenience index only */ }
+    const cur = await readByHash(reseller.hash, reseller.legacyToken);
+    const p = cur && (cur.purchases || []).find(x => x.id === oid);
+    // never mint for an order whose charge did not land
+    if (!p) return { status: 409, body: { error: 'not_charged', order: oid } };
+    if (p.status === 'review') return { status: 409, body: { error: 'review', order: oid } };
+    const j = await s.get(rorderKey(cur.id, oid), { type: 'json', consistency: 'strong' });
+    if (!j) {
+      // charged with no plan on file: an order from before plans were kept, cut
+      // off mid-mint. keys may exist, so it is never refunded blind
+      await withReseller({ rec: cur }, async rec => {
+        const q = (rec.purchases || []).find(x => x.id === oid);
+        if (q && q.status === 'paid') { q.status = 'review'; await commitReseller(rec); }
+        return {};
+      });
+      await notify('RESELLER ORDER NEEDS REVIEW', [`reseller: ${cur.name}`, `order: ${oid}`, `${p.qty}x ${p.tier}, $${p.total}`,
+        'no mint record: count the keys with this order in their history, credit back the rest'], 'error').catch(() => {});
+      return { status: 409, body: { error: 'review', order: oid, message: 'This order is being checked by hand.' } };
+    }
+    if (p.status !== 'paid') return orderBody(cur, p, j);
+    j.attempts = Number(j.attempts || 0) + 1;
+    await s.setJSON(rorderKey(cur.id, oid), j, { consistency: 'strong' });
+
+    let failure = null;
+    for (let i = 0; i < j.plan.length && !failure; i += 10) {
+      if (Date.now() - started >= mint.budgetMs) break;
+      for (const g of await Promise.allSettled(j.plan.slice(i, i + 10).map(x => mintPlanned(x, j)))) {
+        if (g.status === 'rejected') failure = failure || g.reason || new Error('mint failed');
+      }
+    }
+    await handOffPlanned(j, started);
+    const minted = await mintedOf(j);
+    const short = j.qty - minted.length;
+    // out of time with tries left: the next run finishes it, nothing refunded yet
+    if ((short || unhandedOf(j, minted)) && !failure && j.attempts < mint.attempts) return pending({ minted: minted.length, qty: j.qty });
+
+    const out = await settle(cur, j, minted);
+    if (out.busy) return pending({ minted: minted.length, qty: j.qty });
+    if (out.missing) return { status: 401, body: { error: 'invalid_token' } };
+    await mailKeys(j, minted, started);
+    if (out.settledNow) {
+      if (failure) console.error('slate reseller: mint failed', failure);
+      if (short) {
+        await notify('RESELLER ORDER SHORT', [`reseller: ${j.name}`, `order: ${oid}`, `minted ${minted.length} of ${j.qty}`, `refunded $${out.refund.toFixed(2)} to balance`], 'error').catch(() => {});
+      }
+      await notify('RESELLER BULK ORDER', [], 'sale', [
+        { name: 'reseller', value: j.name },
+        { name: 'tier', value: (TIERS[j.tier] && TIERS[j.tier].label) || j.tier },
+        { name: 'qty', value: String(minted.length) },
+        { name: 'discount', value: j.discount },
+        { name: 'total', value: `$${cents(j.total - out.refund)}` },
+        { name: 'balance left', value: `$${out.body.balance.toFixed(2)}` },
+      ]).catch(() => {});
+    }
+    return { status: out.status, body: out.body };
+  } finally {
+    await releaseClaim('rorder', run);
+  }
+}
+
+/* orders cut off mid-mint (a kill at the time limit) are finished here. */
+async function resumeOrders(reseller, minAge = 30_000) {
+  let ran = 0;
+  for (const p of (reseller.purchases || []).filter(x => x.status === 'paid' && Date.now() - Number(x.date || 0) > minAge).slice(0, 2)) {
+    try { await runOrder(reseller, p.id); ran++; } catch (e) { console.error('slate reseller: resume failed', e); }
+  }
+  return ran;
 }
 
 async function buy(token, body, reseller) {
   const tier = String(body.tier || '');
   const asked = parseInt(body.qty, 10) || 0;
   const qty = Math.min(Math.max(asked, 1), MAX_PER_ORDER);
-  const emails = (Array.isArray(body.emails) ? body.emails : []).slice(0, qty).map(e => normEmail(e)).filter(isEmail);
+  // emails[i] goes with key i; a blank or bad line leaves that key in stock
+  const emails = (Array.isArray(body.emails) ? body.emails : []).slice(0, qty).map(e => normEmail(e)).map(e => (isEmail(e) ? e : null));
 
   const tierDef = sellableTier(tier);
   if (!tierDef) return json(400, { error: 'bad_tier' });
@@ -193,15 +460,30 @@ async function buy(token, body, reseller) {
     });
   }
 
-  if (await limited(`reseller:buy:${token}`, 1, 10_000)) {
+  // the dashboard sends one order id per confirmed order, so a retry after a
+  // timeout picks up that order instead of paying for a second one
+  const oid = orderIdOk(body.order) ? body.order : randomBytes(6).toString('hex');
+  if ((reseller.purchases || []).some(x => x.id === oid)) {
+    const again = await runOrder(reseller, oid);
+    return json(again.status, again.body);
+  }
+
+  if (await limited(`reseller:buy:${reseller.id}`, 1, 10_000)) {
     return json(429, { error: 'rate_limited', message: 'Wait a few seconds between orders.' });
   }
 
-  const id = randomBytes(6).toString('hex');
+  const slug = String(reseller.name || 'r').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 20) || 'r';
+  const plan = [];
+  for (let i = 0; i < qty; i++) {
+    const holder = `reseller+${slug}-${randomBytes(5).toString('hex')}@useslate.net`;
+    plan.push({ key: (await planIssue(holder, tier, null)).key, holder, email: emails[i] || null });
+  }
+
   let res;
   try {
-    res = await withReseller(token, async fresh => {
+    res = await withReseller({ rec: reseller }, async fresh => {
       if (fresh.banned) return { status: 401, body: { error: 'invalid_token' } };
+      if ((fresh.purchases || []).some(x => x.id === oid)) return { retry: true };
       const balance = cents(fresh.balance);
       if (balance < total) {
         return { status: 402, body: {
@@ -210,80 +492,53 @@ async function buy(token, body, reseller) {
           balance, total,
         } };
       }
-
-      // take the money first and make sure it stuck, then mint.
+      // the plan is written before the money moves, so a charged order can
+      // always be finished or refunded from it
+      await store().setJSON(rorderKey(fresh.id, oid), {
+        id: oid, rid: fresh.id, name: fresh.name, tier, qty, unitPrice, total, discount: pct, at: Date.now(), attempts: 0, plan,
+      }, { consistency: 'strong' });
       fresh.balance = cents(balance - total);
-      fresh.purchases = [...(fresh.purchases || []), { id, date: Date.now(), tier, qty, unitPrice, total, discount: pct, status: 'paid' }];
-      let rec = await commitReseller(fresh);
-
-      const slug = String(rec.name || 'r').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 20) || 'r';
-      const meta = { name: rec.name, slug, unitPrice, orderId: id };
-      const minted = [];
-      let failure = null;
-      for (let i = 0; i < qty && !failure; i += 10) {
-        const batch = [];
-        for (let j = i; j < Math.min(i + 10, qty); j++) batch.push(mintFresh(emails[j] || null, tier, meta));
-        for (const g of await Promise.allSettled(batch)) {
-          if (g.status === 'fulfilled') minted.push(g.value); else failure = failure || g.reason || new Error('mint failed');
-        }
-      }
-
-      // anything that could not be minted goes straight back on the balance
-      const short = qty - minted.length;
-      const refund = cents(unitPrice * short);
-      const keys = minted.map(a => ({ key: a.key, email: a.email, tier, issued: Date.now(), order: id }));
-      rec.balance = cents(rec.balance + refund);
-      const p = (rec.purchases || []).find(x => x.id === id);
-      if (p) { p.status = short ? (minted.length ? 'partial' : 'refunded') : 'done'; p.minted = minted.length; if (refund) p.refunded = refund; }
-      rec.keys = [...(rec.keys || []), ...keys];
-      rec.totalSpent = cents(Number(rec.totalSpent || 0) + total - refund);
-      rec.lastOrder = Date.now();
-      try {
-        rec = await commitReseller(rec);
-      } catch (e) {
-        // the keys exist and were paid for; the dashboard list and any refund are behind
-        await notify('RESELLER ORDER NOT SAVED', [`reseller: ${rec.name}`, `order: ${id}`, `minted: ${minted.length}`, `refund owed: $${refund.toFixed(2)}`], 'error').catch(() => {});
-      }
-
-      const mine = minted.filter(a => emails.includes(a.email));
-      const byEmail = {};
-      for (const a of mine) (byEmail[a.email] ||= []).push(a.key);
-      for (const [e, ks] of Object.entries(byEmail)) await addToKeyList(e, ks);
-      await Promise.allSettled(mine.map(async a => {
-        const sent = await sendKeyEmail(a);
-        if (!sent.emailed) await queueEmail(a, { kind: 'key' }, sent.reason);
-      }));
-
-      if (failure) {
-        console.error('slate reseller: mint failed', failure);
-        await notify('RESELLER ORDER SHORT', [`reseller: ${rec.name}`, `order: ${id}`, `minted ${minted.length} of ${qty}`, `refunded $${refund.toFixed(2)} to balance`], 'error').catch(() => {});
-      }
-      await notify('RESELLER BULK ORDER', [], 'sale', [
-        { name: 'reseller', value: rec.name },
-        { name: 'tier', value: tierDef.label },
-        { name: 'qty', value: String(minted.length) },
-        { name: 'discount', value: pct },
-        { name: 'total', value: `$${cents(total - refund)}` },
-        { name: 'balance left', value: `$${cents(rec.balance).toFixed(2)}` },
-      ]).catch(() => {});
-
-      return { status: minted.length ? 200 : 500, body: {
-        ok: minted.length > 0, keys, total: cents(total - refund), refunded: refund, balance: cents(rec.balance), discount: pct, order: id,
-        ...(short ? { error: 'partial', message: `${short} key(s) could not be issued and were refunded to your balance.` } : {}),
-      } };
+      fresh.purchases = [...(fresh.purchases || []), { id: oid, date: Date.now(), tier, qty, unitPrice, total, discount: pct, status: 'paid' }];
+      await commitReseller(fresh);
+      return { charged: true };
     });
   } catch (e) {
     if (e && e.code === 'balance_write_failed') {
-      // nothing was minted. if the deduction landed anyway, owner credits it back by order id.
-      await notify('RESELLER BALANCE CHECK FAILED', [`reseller: ${reseller.name}`, `order: ${id}`, `total: $${total.toFixed(2)}`, 'no keys issued, check the balance'], 'error').catch(() => {});
-      return json(409, { error: 'busy', message: 'The balance changed while ordering. Nothing was issued. Try again.' });
+      // if the deduction landed after all, the order shows as paid and the next info call finishes it
+      await notify('RESELLER BALANCE CHECK FAILED', [`reseller: ${reseller.name}`, `order: ${oid}`, `total: $${total.toFixed(2)}`, 'finishes on the next info call if the charge landed'], 'error').catch(() => {});
+      return json(409, { error: 'busy', message: 'The balance changed while ordering. Try again: the same order is never charged twice.' });
     }
     throw e;
   }
 
   if (res.busy) return json(409, { error: 'busy', message: 'Another order is still running. Try again in a moment.' });
   if (res.missing) return json(401, { error: 'invalid_token' });
-  return json(res.status, res.body);
+  if (res.status) return json(res.status, res.body);
+  const out = await runOrder(reseller, oid);
+  return json(out.status, out.body);
+}
+
+/* give a key from stock (still on its holder address) to a buyer. */
+async function assign(body, reseller) {
+  if (await limited(`reseller:assign:${reseller.id}`, 30, 60_000)) return json(429, { error: 'rate_limited' });
+  const key = String(body.key || '').trim().toUpperCase();
+  const email = normEmail(body.email);
+  if (!isEmail(email)) return json(400, { error: 'invalid_email' });
+  const entry = (reseller.keys || []).find(k => k.key === key);
+  if (!entry) return json(404, { error: 'no_key' });
+  if (!isHolder(entry.email)) return json(409, { error: 'already_assigned', message: 'That key already belongs to a buyer.' });
+  const cur = await store().get(orderKeyId(key), { type: 'json', consistency: 'strong' });
+  if (!cur || cur.revoked) return json(409, { error: 'revoked', message: 'That key is revoked.' });
+  const moved = await handOff(key, entry.email, email);
+  if (!moved) return json(409, { error: 'busy', message: 'Try again in a moment.' });
+  await withReseller({ rec: reseller }, async rec => {
+    const k = (rec.keys || []).find(x => x.key === key);
+    if (k) { k.email = email; await commitReseller(rec); }
+    return {};
+  }).catch(e => console.error('slate reseller: assign list update failed', e));
+  const sent = await sendKeyEmail(moved);
+  if (!sent.emailed) await queueEmail(moved, { kind: 'key' }, sent.reason);
+  return json(200, { ok: true, key, email, emailed: sent.emailed });
 }
 
 const handle = async event => {
@@ -299,13 +554,14 @@ const handle = async event => {
 
   if (!token) return json(401, { error: 'no_token' });
 
-  const reseller = await getReseller(token);
+  let reseller = await getReseller(token);
   if (!reseller || reseller.banned) {
     if (!reseller) await limited(`reseller:fail:${ip}`, 10, 900_000);
     return json(401, { error: 'invalid_token' });
   }
 
   if (action === 'info') {
+    if (await resumeOrders(reseller)) reseller = (await getReseller(token)) || reseller;
     return json(200, {
       ok: true,
       name: reseller.name,
@@ -320,13 +576,20 @@ const handle = async event => {
       },
       volumeTiers: VOLUME_TIERS,
       maxPerOrder: MAX_PER_ORDER,
+      // what can be bought right now, so the form never offers a tier the server refuses
+      tiers: Object.keys(TIERS).filter(id => { const t = sellableTier(id); return t && !t.bundle; })
+        .map(id => ({ id, product: TIERS[id].product, label: TIERS[id].label, price: TIERS[id].price })),
     });
   }
 
   if (action === 'buy') return buy(token, body, reseller);
+  if (action === 'assign') return assign(body, reseller);
 
   return json(400, { error: 'bad_action' });
 };
 
 export default serve(handle);
-export { getReseller, saveReseller, listResellers, creditReseller, setResellerBanned, withReseller, VOLUME_TIERS };
+export {
+  getReseller, listResellers, createReseller, rotateReseller, migrateResellers, creditReseller,
+  setResellerBanned, withReseller, runOrder, resumeOrders, VOLUME_TIERS,
+};
