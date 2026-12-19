@@ -204,3 +204,115 @@ test('the key list for an email never includes a key another address holds', asy
   assert.equal(r.data.count, 1);
   assert.equal((await core.getOrderByKey(theirs.key)).revoked, false);
 });
+
+/* ---------- console auth ---------- */
+
+test('a 2FA code works once, and a dead session never locks the admin out', async () => {
+  process.env.ADMIN_TOTP_SECRET = 'JBSWY3DPEHPK3PXP';
+  const ip = { 'x-nf-client-connection-ip': '10.9.9.9' };
+  try {
+    await core.store().delete('admin-auth:totp');
+    const code = core.totpCode(process.env.ADMIN_TOTP_SECRET);
+    const first = await admin({ action: 'login' }, { ...ip, 'x-admin-totp': code });
+    assert.equal(first.status, 200);
+    assert.ok(first.data.session);
+    const replay = await admin({ action: 'login' }, { ...ip, 'x-admin-totp': code });
+    assert.equal(replay.status, 403, 'a used code is refused');
+    assert.equal(replay.data.error, 'bad_token');
+    // a console left open past its session: many calls with a dead session alone
+    const dead = `${Date.now() - 1000}.${'0'.repeat(24)}.x`;
+    for (let i = 0; i < 12; i++) {
+      const r = await call(ADMIN, { action: 'stats' }, { ...ip, 'x-admin-session': dead });
+      assert.equal(r.status, 403);
+      assert.equal(r.data.error, 'session_expired');
+    }
+    const ok = await call(ADMIN, { action: 'stats' }, { ...ip, 'x-admin-session': first.data.session });
+    assert.equal(ok.status, 200, 'the address is not locked out');
+  } finally {
+    delete process.env.ADMIN_TOTP_SECRET;
+  }
+});
+
+test('the right token with a wrong code counts toward the lockout and alerts once', async () => {
+  process.env.ADMIN_TOTP_SECRET = 'JBSWY3DPEHPK3PXP';
+  process.env.DISCORD_WEBHOOK_ERRORS = 'https://discord.test/api/webhooks/1/x';
+  const saved = globalThis.fetch;
+  const posts = [];
+  globalThis.fetch = async (u, o) => { posts.push(JSON.parse(o.body)); return new Response('', { status: 204 }); };
+  const ip = { 'x-nf-client-connection-ip': '10.9.9.8' };
+  try {
+    await core.store().delete('rl:admin:codealert');
+    for (let i = 0; i < 10; i++) {
+      const r = await admin({ action: 'stats' }, { ...ip, 'x-admin-totp': '000000' });
+      assert.equal(r.status, 403);
+      assert.equal(r.data.error, 'bad_token', 'answers like a wrong token');
+    }
+    assert.equal(posts.length, 1, 'one alert, not one per try');
+    assert.match(posts[0].embeds[0].title, /right token, wrong code/);
+    await core.store().delete('admin-auth:totp');
+    const locked = await admin({ action: 'login' }, { ...ip, 'x-admin-totp': core.totpCode(process.env.ADMIN_TOTP_SECRET) });
+    assert.equal(locked.status, 429, 'ten wrong codes lock the address out');
+  } finally {
+    globalThis.fetch = saved;
+    delete process.env.ADMIN_TOTP_SECRET;
+    delete process.env.DISCORD_WEBHOOK_ERRORS;
+  }
+});
+
+test('a session works on its own, is listed, and stops working once revoked', async () => {
+  assert.equal(core.adminTokenOk, undefined, 'the sync check is gone');
+  const login = await admin({ action: 'login' });
+  assert.ok(login.data.session, 'token-only unlock also gets a session');
+  const s = { 'x-admin-session': login.data.session };
+  assert.equal((await call(ADMIN, { action: 'stats' }, s)).status, 200, 'no token needed with a session');
+  assert.equal((await call(ADMIN, { action: 'login' }, s)).data.session, undefined, 'a session cannot renew itself');
+  const list = await call(ADMIN, { action: 'sessions' }, s);
+  assert.ok(list.data.rows.some(r => r.current));
+  assert.ok(!JSON.stringify(list.data).includes('admin-secret-token'));
+  // the other admin endpoints take the session too
+  assert.equal((await call('../netlify/functions/backup.mjs', {}, s)).status, 200);
+  assert.equal((await call(ADMIN, { action: 'session-revoke' }, s)).data.revoked, 1);
+  const gone = await call(ADMIN, { action: 'stats' }, s);
+  assert.equal(gone.status, 403);
+  assert.equal(gone.data.error, 'session_expired');
+  assert.equal((await call('../netlify/functions/backup.mjs', {}, s)).status, 403);
+  // a forged signature on a stored id is refused
+  const [exp, sid] = login.data.session.split('.');
+  const again = await admin({ action: 'login' });
+  const [, sid2] = again.data.session.split('.');
+  const forged = await call(ADMIN, { action: 'stats' }, { 'x-admin-session': `${exp}.${sid2}.${'0'.repeat(64)}` });
+  assert.equal(forged.status, 403);
+  assert.ok(sid && sid2 && sid !== sid2);
+  // end all
+  const all = await call(ADMIN, { action: 'session-revoke', all: true }, { 'x-admin-session': again.data.session });
+  assert.ok(all.data.revoked >= 1);
+  assert.equal((await call(ADMIN, { action: 'stats' }, { 'x-admin-session': again.data.session })).status, 403);
+  assert.equal(backup.isDurable('admin-auth:s:0123456789abcdef01234567'), false, 'sessions are never backed up');
+  assert.equal(backup.isDurable('admin-auth:totp'), false);
+});
+
+test('a stored manifest that set-manifest would refuse is not served', async () => {
+  const s = core.store();
+  const upd = (await import('../netlify/functions/update-check.mjs')).default;
+  const check = async n => (await upd(new Request('https://useslate.net/.netlify/functions/update-check?product=flint&version=0.0.1',
+    { headers: { 'x-nf-client-connection-ip': `10.2.0.${n}` } }))).json();
+  await s.setJSON('manifest:flint', { version: '9.9.9', url: 'http://files.example.net/flint.exe', hash: null, notes: 'old' });
+  const bad = await check(1);
+  assert.equal(bad.latest, '0.1.0', 'falls back to the default');
+  assert.notEqual(bad.url, 'http://files.example.net/flint.exe');
+  const good = { version: '0.2.0', url: 'https://useslate.net/dl/flint-0.2.0.zip', hash: 'a'.repeat(64) };
+  await s.setJSON('manifest:flint', good);
+  assert.equal((await check(2)).url, good.url);
+  await s.delete('manifest:flint');
+});
+
+test('the console page frames nothing and carries no playbook before sign-in', async () => {
+  const { readFileSync } = await import('node:fs');
+  const toml = readFileSync(new URL('../netlify.toml', import.meta.url), 'utf8');
+  assert.match(toml, /frame-src 'none'/);
+  assert.ok(!toml.includes('claude.site'));
+  const html = readFileSync(new URL('../public/admin/index.html', import.meta.url), 'utf8');
+  assert.ok(!/<iframe/i.test(html));
+  assert.ok(!/claude\.site/i.test(html));
+  assert.ok(!/playbook/i.test(html));
+});
