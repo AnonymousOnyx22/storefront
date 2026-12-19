@@ -14,7 +14,9 @@ import { store, notify, pool } from './core.mjs';
 // artifact:* is the product build (binary, tens of mb): read as text it would
 // be mangled, bloat every snapshot and a restore would write the mangled copy
 // back. it is re-uploaded from the build with scripts/upload-artifact.mjs.
-export const SKIP = ['rl:', 'telemetry:', 'hits:', 'claim:', 'backup:', 'health:', 'widget:', 'artifact:', 'index:'];
+// admin-auth:* (console sessions, last used 2FA step) is never backed up or
+// restored, so a revoked session or an older code step cannot come back.
+export const SKIP = ['rl:', 'telemetry:', 'hits:', 'claim:', 'backup:', 'health:', 'widget:', 'artifact:', 'index:', 'admin-auth:'];
 // records the code deletes once they are used: a restore that creates them
 // again re-sends key emails (mailq:) and lists paid checkouts as pending
 // (pay:). they are only created when the restore names their prefix.

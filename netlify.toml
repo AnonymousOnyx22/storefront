@@ -285,7 +285,7 @@
     x-frame-options = "DENY"
     strict-transport-security = "max-age=31536000; includeSubDomains"
     permissions-policy = "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
-    content-security-policy = "default-src 'self'; object-src 'none'; script-src 'self' 'sha256-196RCn54MQjqQB1KB9oP/KH7IsBBhp/c/AW0E4nu6iQ='; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; frame-src https://claude.site; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+    content-security-policy = "default-src 'self'; object-src 'none'; script-src 'self' 'sha256-196RCn54MQjqQB1KB9oP/KH7IsBBhp/c/AW0E4nu6iQ='; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; frame-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
 
 [[headers]]
   for = "/.netlify/functions/*"
