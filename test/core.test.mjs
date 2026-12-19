@@ -382,3 +382,16 @@ test('public posts need json and this site\'s origin', async () => {
     delete process.env.SLATE_SITE_URL;
   }
 });
+
+test('verify takes the key in a POST body, and GET still answers', async () => {
+  const a = await core.issueKey('verify-post@test.dev', 'week', null);
+  const mod = '../netlify/functions/verify.mjs';
+  const post = await call(mod, { key: a.key });
+  assert.equal(post.status, 200);
+  assert.equal(post.data.valid, true);
+  const get = await call(mod, null, { method: 'GET', query: `?key=${a.key}` });
+  assert.equal(get.status, 200);
+  assert.deepEqual(get.data, post.data);
+  assert.equal((await call(mod, { key: a.key }, { method: 'PUT' })).status, 405);
+  assert.equal((await call(mod, { key: 'nope' })).status, 400);
+});

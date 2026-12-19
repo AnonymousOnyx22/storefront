@@ -1,11 +1,14 @@
-// GET /verify?key=SLT-XXXX-XXXX-XXXX-XXXX
-// read only. the CLI calls this on activation and on a periodic re-check.
-import { json, normKey, isKey, getOrderByKey, expiresAt, isRevoked, limited, clientIp } from '../lib/core.mjs';
+// POST /verify { key }   (GET /verify?key= still answers for builds already
+// shipped). read only. the CLI calls this on activation and on a re-check.
+import { json, normKey, isKey, getOrderByKey, expiresAt, isRevoked, limited, clientIp, readBody } from '../lib/core.mjs';
 
 const handle = async event => {
-  if (event.httpMethod !== 'GET') return json(405, { error: 'method_not_allowed' });
+  // a key in a query string lands in request logs and proxies, so new builds
+  // post it. GET stays until every shipped build does.
+  const get = event.httpMethod === 'GET';
+  if (!get && event.httpMethod !== 'POST') return json(405, { error: 'method_not_allowed' });
 
-  const q = event.queryStringParameters || {};
+  const q = get ? (event.queryStringParameters || {}) : readBody(event);
   const key = normKey(q.key);
   if (!isKey(key)) return json(400, { error: 'invalid_key' });
   if (await limited(`verify:ip:${clientIp(event)}`, 120, 300_000)) return json(429, { error: 'rate_limited' });
