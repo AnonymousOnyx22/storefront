@@ -247,4 +247,7 @@ test('a watcher stopped on a fatal code does not fail the bot health check', asy
   assert.equal(healthOf([good, { gatewayUp: false, lastCheckAt: now }], started, now).ok, false);
   assert.equal(healthOf([good, { gatewayUp: true, lastCheckAt: now - 20 * 60_000 }], started, now).ok, false);
   assert.equal(healthOf([{ gatewayUp: false }], now - 1000, now).ok, true);
+  // every watcher stopped: the bot does nothing, so it is not healthy
+  assert.equal(healthOf([{ fatal: 4004 }], started, now).ok, false);
+  assert.deepEqual(healthOf([{ fatal: 4004 }, { fatal: 4014 }], started, now), { ok: false, stopped: 2 });
 });

@@ -531,6 +531,21 @@ test('bot reconnect, gateway url, guild filter and markdown escaping', async () 
   assert.equal(b.validate('html', 200, '<html>'), true);
   assert.equal(b.validate('api', 400, '{"error":"x"}'), true);
   assert.equal(b.validate('api', 400, 'nope'), false);
+  assert.equal(b.validate('health', 200, '{"status":"ok"}'), true);
+  assert.equal(b.validate('health', 503, '{"status":"degraded"}'), false);
+  assert.equal(b.validate('health', 200, '<html>'), false);
+});
+
+test('bot heartbeat goes only while connected, and only to the site over https', async () => {
+  const b = await import('../bot/helpers.mjs');
+  const env = { HEALTH_SECRET: 's' };
+  const up = { gatewayUp: true, url: 'http://elsewhere.example/page' };
+  assert.equal(b.heartbeatTo(up, env), 'https://useslate.net/.netlify/functions/health');
+  assert.equal(b.heartbeatTo({ ...up, gatewayUp: false }, env), null);
+  assert.equal(b.heartbeatTo({ ...up, fatal: 4004 }, env), null);
+  assert.equal(b.heartbeatTo(up, { ...env, SLATE_SITE_URL: 'http://x.example' }), null);
+  assert.equal(b.heartbeatTo(up, { ...env, SLATE_SITE_URL: 'https://shop.example/path' }), 'https://shop.example/.netlify/functions/health');
+  assert.equal(b.heartbeatTo(up, {}), null);
 });
 
 test('restore fetch', () => { globalThis.fetch = realFetch; });
