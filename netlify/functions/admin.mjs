@@ -264,10 +264,15 @@ const handle = async event => {
         let role = 'not configured';
         if (roleId && process.env.DISCORD_BOT_TOKEN) {
           const now = Date.now();
-          const { rows: others } = await orderRows({ budgetMs: READ_BUDGET });
+          // an index still being built may miss the account's other live key
+          const { rows: others, complete } = await orderRows({ budgetMs: READ_BUDGET });
+          need(complete, 'index_building');
           const other = others.some(o => o.key !== acct.key && String(o.discordId || '') === String(was)
             && !isRevoked(o) && !(expiresAt(o) != null && now > expiresAt(o)));
           role = other ? 'kept (another live key)' : ((await removeRole(was, roleId)) ? 'removed' : 'failed');
+          // the daily sweep finds the account through discordId: keep it
+          // (and the claim) so a retry or the sweep can still take the role off
+          if (role === 'failed') return json(502, { error: 'role_remove_failed', was });
         }
         // the claim goes first: if the save then fails, the record still
         // names the old id, so verify keeps refusing others until a retry
