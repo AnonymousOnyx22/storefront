@@ -4,9 +4,12 @@
 //   node scripts/preflight.mjs            read the env, report what is missing
 //   node scripts/preflight.mjs --live     also validate keys against their apis
 //   node scripts/preflight.mjs --json     machine readable, for a deploy hook
+//   node scripts/preflight.mjs --env-only skip .env.local/.env, read process.env only
+//                                         (the netlify build, tests, `netlify dev:exec`)
 //
 // reads .env.local then .env, then process.env. later
 // wins. never prints a secret, only whether it is present and shaped right.
+// --live also needs NETLIFY_SITE_ID and NETLIFY_AUTH_TOKEN to see the uploaded build.
 //
 // exit 0 = a sale can complete end to end
 // exit 1 = something on the critical path is missing
@@ -23,6 +26,7 @@ const STOREFRONT = resolve(HERE, '..');
 const args = new Set(process.argv.slice(2));
 const LIVE = args.has('--live');
 const JSON_OUT = args.has('--json');
+const ENV_ONLY = args.has('--env-only');
 
 // --------------------------------------------------------------- env load
 
@@ -44,7 +48,7 @@ function parseEnv(text) {
 
 const env = {};
 const sources = [];
-for (const name of ['.env.local', '.env']) {
+for (const name of ENV_ONLY ? [] : ['.env.local', '.env']) {
   const path = resolve(STOREFRONT, name);
   if (!existsSync(path)) continue;
   Object.assign(env, parseEnv(readFileSync(path, 'utf8')));
@@ -63,7 +67,9 @@ const rows = [];
 const add = (group, name, state, note = '') => rows.push({ group, name, state, note });
 
 const PLACEHOLDER = /your-domain|example\.com|changeme|xxx/i;
-const masked = v => (v.length <= 8 ? '*'.repeat(v.length) : `${v.slice(0, 3)}…${v.slice(-2)} (${v.length})`);
+// length only: this output can land in a build log.
+const masked = v => `set (${v.length} chars)`;
+const hostOf = u => { try { return new URL(u).hostname; } catch { return ''; } };
 
 // ---- payments: at least one complete provider --------------------------
 // the var lists are the same ones checkout uses (netlify/lib/provider-env.mjs),
@@ -102,9 +108,14 @@ add('email', 'SLATE_FROM', from && !PLACEHOLDER.test(from) ? 'OK' : 'MISSING',
 // ---- delivery: the gated download -------------------------------------
 const dl = get('SLATE_DOWNLOAD_URL');
 const dlOk = !dl || (/^https:\/\//.test(dl) && !PLACEHOLDER.test(dl));
+// same rule as download.mjs isExternal(): an https url on another host is a
+// redirect, anything else streams the artifact blob.
+const siteHost = hostOf(get('SLATE_SITE_URL') || get('URL'));
+const dlExternal = /^https:\/\//.test(dl) && !!hostOf(dl) && hostOf(dl) !== siteHost;
 add('delivery', 'SLATE_DOWNLOAD_URL', dlOk ? 'OK' : 'MISSING',
-  !dl ? 'serving from Netlify Blobs (upload with scripts/upload-artifact.mjs)'
-    : dlOk ? dl : 'not an https url, or still a placeholder');
+  !dlOk ? 'not an https url, or still a placeholder'
+    : dlExternal ? `redirects to ${hostOf(dl)}`
+      : 'streams the artifact blob: not checked offline, --live checks the upload exists');
 
 const site = get('SLATE_SITE_URL');
 add('delivery', 'SLATE_SITE_URL',
@@ -116,7 +127,14 @@ const token = get('ADMIN_TOKEN');
 add('console', 'ADMIN_TOKEN',
   token.length >= 24 ? 'OK' : token ? 'WEAK' : 'MISSING',
   token ? (token.length >= 24 ? masked(token) : `${token.length} chars, use 32+`) : 'admin.html refuses every call');
-// TOTP removed: admin console uses token-only auth
+// same cleanup as core.mjs base32(): only A-Z and 2-7 count.
+const totp = get('ADMIN_TOTP_SECRET').toUpperCase().replace(/[^A-Z2-7]/g, '');
+add('console', 'ADMIN_TOTP_SECRET',
+  !has('ADMIN_TOTP_SECRET') ? 'off' : totp.length >= 16 ? 'OK' : 'WEAK',
+  !has('ADMIN_TOTP_SECRET') ? 'token-only unlock'
+    : totp.length >= 16 ? 'unlock also needs a 6 digit code' : `${totp.length} base32 chars, use the 16+ char secret the authenticator shows`);
+add('console', 'HEALTH_SECRET', has('HEALTH_SECRET') ? 'OK' : 'off',
+  has('HEALTH_SECRET') ? masked(get('HEALTH_SECRET')) : 'the status bot heartbeat is never recorded');
 
 // ---- optional ----------------------------------------------------------
 // DISCORD_WEBHOOK_URL is the public announcements hook: private alerts never
@@ -127,6 +145,9 @@ add('optional', 'discord feeds',
   hooks.length ? hooks.map(h => h.replace('DISCORD_WEBHOOK_', '').toLowerCase()).join(' + ')
     : has('DISCORD_WEBHOOK_URL') ? 'only the public announcements hook is set; sales and error alerts are off'
       : 'no notifications, the console is the only signal');
+const dcMissing = ['DISCORD_APP_PUBLIC_KEY', 'DISCORD_BOT_TOKEN'].filter(k => !has(k));
+add('optional', 'discord bot', dcMissing.length ? 'off' : 'OK',
+  dcMissing.length ? `missing ${dcMissing.join(', ')}: ticket, verify and buyer-role actions fail` : 'interactions and roles');
 
 // ---- safety ------------------------------------------------------------
 add('safety', 'SLATE_DEMO', get('SLATE_DEMO') === '1' ? 'DANGER' : 'OK',
@@ -178,10 +199,11 @@ await probe('resend', async () => {
   return `${sendDomain} verified`;
 });
 
+const paypalBase = get('PAYPAL_SANDBOX') === '1' ? 'https://api-m.sandbox.paypal.com' : 'https://api-m.paypal.com';
+let paypalToken = '';
 await probe('paypal', async () => {
   if (!live.some(p => p.id === 'paypal')) return 'not configured';
-  const base = get('PAYPAL_SANDBOX') === '1' ? 'https://api-m.sandbox.paypal.com' : 'https://api-m.paypal.com';
-  const r = await fetch(`${base}/v1/oauth2/token`, {
+  const r = await fetch(`${paypalBase}/v1/oauth2/token`, {
     method: 'POST',
     headers: {
       authorization: `Basic ${Buffer.from(`${get('PAYPAL_CLIENT_ID')}:${get('PAYPAL_SECRET')}`).toString('base64')}`,
@@ -192,7 +214,32 @@ await probe('paypal', async () => {
   });
   if (r.status === 401) throw new Error('client id or secret rejected');
   if (!r.ok) throw new Error(`status ${r.status}`);
+  paypalToken = (await r.json()).access_token || '';
   return 'credentials accepted';
+});
+
+// the events payment-webhook.mjs acts on (listed in payments.mjs). without the
+// first two buyers pay and get no key; without the rest refunds and
+// chargebacks never revoke.
+const PAYPAL_EVENTS = ['CHECKOUT.ORDER.APPROVED', 'PAYMENT.CAPTURE.COMPLETED', 'PAYMENT.CAPTURE.REFUNDED', 'PAYMENT.CAPTURE.REVERSED', 'CUSTOMER.DISPUTE.CREATED'];
+await probe('paypal webhook', async () => {
+  if (!live.some(p => p.id === 'paypal')) return 'not configured';
+  if (!paypalToken) throw new Error('no paypal token, see the paypal check');
+  const r = await fetch(`${paypalBase}/v1/notifications/webhooks/${encodeURIComponent(get('PAYPAL_WEBHOOK_ID'))}`, {
+    headers: { authorization: `Bearer ${paypalToken}` }, ...timeout(8000),
+  });
+  if (r.status === 404) throw new Error('PAYPAL_WEBHOOK_ID is not a webhook of this paypal app');
+  if (!r.ok) throw new Error(`status ${r.status}`);
+  const j = await r.json();
+  const hookUrl = String(j.url || '');
+  if (!/^https:\/\/[^/]+\/\.netlify\/functions\/payment-webhook(\?|$)/.test(hookUrl)) {
+    throw new Error(`webhook posts to ${hostOf(hookUrl) || 'an unknown url'}, not https://<site>/.netlify/functions/payment-webhook`);
+  }
+  const names = new Set((j.event_types || []).map(e => e && e.name));
+  const missing = names.has('*') ? [] : PAYPAL_EVENTS.filter(e => !names.has(e));
+  if (missing.length) throw new Error(`not subscribed to ${missing.join(', ')}`);
+  const host = hostOf(hookUrl);
+  return `subscribed, posts to ${host}${siteHost && host !== siteHost ? ` (site is ${siteHost})` : ''}`;
 });
 
 const hook = get('DISCORD_WEBHOOK_SALES') || get('DISCORD_WEBHOOK_ERRORS') || get('DISCORD_WEBHOOK_TICKETS');
@@ -206,14 +253,29 @@ if (hook) {
 }
 
 await probe('download', async () => {
-  if (dl) {
-    const url = dl.replace('{key}', 'SLT-TEST-TEST-TEST-TEST');
+  if (dlExternal) {
+    const url = dl.replace('{key}', 'SLT-TEST-TEST-TEST-TEST').replace('{product}', 'onyx');
     const r = await fetch(url, { method: 'HEAD', redirect: 'follow', ...timeout(10000) });
     if (!r.ok) throw new Error(`status ${r.status}`);
     const len = r.headers.get('content-length');
     return len ? `${Math.round(Number(len) / 1048576)} MB (external)` : 'reachable';
   }
-  return 'blob-based (artifact:latest)';
+  // the blob keys download.mjs and upload-artifact.mjs use
+  const siteID = get('NETLIFY_SITE_ID');
+  const authToken = get('NETLIFY_AUTH_TOKEN');
+  if (!siteID || !authToken) throw new Error('set NETLIFY_SITE_ID and NETLIFY_AUTH_TOKEN to check the uploaded build');
+  // imported only here, so preflight still runs without node_modules
+  const { getStore } = await import('@netlify/blobs');
+  const s = getStore({ name: 'slate', siteID, token: authToken });
+  const want = { onyx: 'artifact:latest', ...(get('FLINT_ON_SALE') === '1' ? { flint: 'artifact:flint:latest' } : {}) };
+  const found = [];
+  for (const [product, key] of Object.entries(want)) {
+    const m = await s.getMetadata(key);
+    if (!m) throw new Error(`no ${product} build uploaded (${key}): buyers get "download not ready"`);
+    const md = m.metadata || {};
+    found.push(`${product} ${md.filename || key}${md.size ? ` ${Math.round(md.size / 1048576)} MB` : ''}${md.uploadedAt ? ` (${String(md.uploadedAt).slice(0, 10)})` : ''}`);
+  }
+  return found.join(', ');
 });
 
 // ---- dns: email deliverability -----------------------------------------
@@ -249,9 +311,10 @@ await probe('dkim record', async () => {
 
 const CRITICAL = new Set(['MISSING', 'WEAK', 'DANGER', 'PARTIAL']);
 const bad = rows.filter(r => CRITICAL.has(r.state));
+const liveBad = liveResults.filter(r => !r.ok);
 
 if (JSON_OUT) {
-  console.log(JSON.stringify({ sources, rows, live: liveResults, ok: !bad.length }, null, 2));
+  console.log(JSON.stringify({ sources, rows, live: liveResults, ok: !bad.length, liveOk: !liveBad.length }, null, 2));
 } else {
   const C = { OK: '\x1b[32m', off: '\x1b[90m', MISSING: '\x1b[31m', WEAK: '\x1b[33m', PARTIAL: '\x1b[33m', DANGER: '\x1b[35m', reset: '\x1b[0m', dim: '\x1b[90m' };
   console.log('');
@@ -285,11 +348,12 @@ if (JSON_OUT) {
   console.log('  ' + '─'.repeat(66));
   if (bad.length) {
     console.log(`  ${C.MISSING}${bad.length} blocker${bad.length === 1 ? '' : 's'}${C.reset}: ${bad.map(r => r.name).join(', ')}`);
+  } else if (liveBad.length) {
+    console.log(`  ${C.MISSING}env complete, ${liveBad.length} live check${liveBad.length === 1 ? '' : 's'} failed${C.reset}: ${liveBad.map(r => r.name).join(', ')}`);
   } else {
     console.log(`  ${C.OK}clear to sell${C.reset}: a buyer can pay, get a key, and download.`);
   }
   console.log('');
 }
 
-const liveFailed = LIVE && liveResults.some(r => !r.ok);
-process.exit(bad.length ? 1 : liveFailed ? 2 : 0);
+process.exit(bad.length ? 1 : liveBad.length ? 2 : 0);

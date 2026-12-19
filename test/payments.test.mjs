@@ -338,7 +338,7 @@ test('paypal counts as live only with its webhook id, same as preflight', async 
   assert.equal(providerById('paypal').configured(), false);
   const here = dirname(fileURLToPath(import.meta.url));
   const env = { PATH: process.env.PATH, PAYPAL_CLIENT_ID: 'c', PAYPAL_SECRET: 's', NOWPAYMENTS_API_KEY: 'a', NOWPAYMENTS_IPN_SECRET: 'b' };
-  const out = spawnSync(process.execPath, [join(here, '../scripts/preflight.mjs'), '--json'], { env, encoding: 'utf8' });
+  const out = spawnSync(process.execPath, [join(here, '../scripts/preflight.mjs'), '--env-only', '--json'], { env, encoding: 'utf8' });
   const rep = JSON.parse(out.stdout);
   assert.equal(rep.ok, false, 'a half set up paypal is a blocker, not clear to sell');
   assert.equal(rep.rows.find(r => r.name === 'paypal').state, 'PARTIAL');
