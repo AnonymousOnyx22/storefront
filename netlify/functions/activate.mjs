@@ -10,7 +10,7 @@
 import {
   json, readBody, badJson, normKey, isKey, getOrderByKey, saveOrder, expiresAt,
   isRevoked, touch, limited, normHwid, normMachineName, TIERS, rlHeaders, clientIp,
-  readKeyRecord, withEmailLock,
+  readKeyRecord, withEmailLock, PRODUCTS,
 } from '../lib/core.mjs';
 
 const clean = (v, n) => String(v || '').replace(/[^\w .:\-]/g, '').trim().slice(0, n);
@@ -30,7 +30,11 @@ const handle = async event => {
   const hwid = normHwid(body.hwid);
   if (hwid.length < 8) return json(400, { error: 'bad_hwid' });
 
-  const requestProduct = clean(body.product, 20).toLowerCase() || 'onyx';
+  // the app names its product and a key only opens that product. no field,
+  // or the old "auto", is the onyx app.
+  let requestProduct = clean(body.product, 20).toLowerCase() || 'onyx';
+  if (requestProduct === 'auto') requestProduct = 'onyx';
+  if (!Object.hasOwn(PRODUCTS, requestProduct) || requestProduct === 'bundle') return json(400, { error: 'bad_product' });
   // every check, run on the first read and again on the fresh copy under the lock
   const gate = acct => {
     if (!acct) return json(404, { error: 'no_order' });
@@ -38,7 +42,7 @@ const handle = async event => {
     // product check: a flint key cannot activate onyx and vice versa
     const tierDef = TIERS[acct.tier];
     const keyProduct = (tierDef && tierDef.product) || 'onyx';
-    if (requestProduct !== 'auto' && requestProduct !== keyProduct) {
+    if (requestProduct !== keyProduct) {
       return json(403, { error: 'wrong_product', reason: `this key is for ${keyProduct}, not ${requestProduct}` });
     }
     const exp = expiresAt(acct);

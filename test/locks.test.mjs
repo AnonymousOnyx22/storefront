@@ -70,6 +70,22 @@ test('activate binds only under the address lock, on a fresh copy', async () => 
   assert.equal(again.status, 200);
 });
 
+test('activate has no product wildcard', async () => {
+  const flint = await core.issueKey('act-prod@test.dev', 'flint-week', null);
+  const base = { key: flint.key, hwid: 'hwid-0003-aaaa', machine: 'PC1', version: '1.0' };
+  const auto = await call('../netlify/functions/activate.mjs', { ...base, product: 'auto' });
+  assert.equal(auto.status, 403);
+  assert.equal(auto.data.error, 'wrong_product');
+  const none = await call('../netlify/functions/activate.mjs', base);
+  assert.equal(none.status, 403, 'no product is the onyx app');
+  const ok = await call('../netlify/functions/activate.mjs', { ...base, product: 'flint' });
+  assert.equal(ok.status, 200);
+  const onyx = await core.issueKey('act-prod2@test.dev', 'week', null);
+  const bogus = await call('../netlify/functions/activate.mjs', { key: onyx.key, hwid: 'hwid-0004-aaaa', machine: 'PC1', version: '1.0', product: 'bogus' });
+  assert.equal(bogus.status, 400);
+  assert.equal(bogus.data.error, 'bad_product');
+});
+
 test('a hwid reset waits for the address lock and keeps a renewal', async () => {
   const email = 'reset-lock@test.dev';
   const acct = await core.issueKey(email, 'month', null);
