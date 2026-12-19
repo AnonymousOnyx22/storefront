@@ -16,10 +16,11 @@
 import { randomBytes } from 'node:crypto';
 import {
   TIERS, PRODUCTS, maskKey, maskEmail, json, readBody, normEmail, isEmail, getOrder, issueKey,
-  sendKeyEmail, queueEmail, expiresAt, touch, listOrders, searchOrders,
+  sendKeyEmail, queueEmail, expiresAt, touch, searchOrders,
   adminRow, adminTokenOk, adminSession, totpOk, overLimit, toCsv, limited, refOf, store,
   notifyRelease, peekPending, dropPending, claimPayment, releaseClaim, alreadyFulfilled, markFulfilled,
   readIntent, writeIntent, planOrder, commitIssue, notify, clientIp, serve, readKeyRecord, withEmailLock,
+  orderRows, pool,
 } from '../lib/core.mjs';
 import { refreshPlan, applied } from './payment-webhook.mjs';
 import { listResellers, saveReseller, creditReseller, setResellerBanned } from './reseller.mjs';
@@ -30,17 +31,21 @@ import { dueReminders } from './expiry-reminder.mjs';
 const DAY = 864e5;
 
 const need = (cond, msg) => { if (!cond) throw Object.assign(new Error(msg), { code: msg }); };
+// a sync function has 10 s: index and scan reads stop well before that
+const READ_BUDGET = 4000;
 
 /* every ticket the support form has opened, newest first */
 async function ticketRows() {
   const s = store();
-  const out = [];
+  const keys = [];
   for await (const page of s.list({ prefix: 'ticket:', paginate: true })) {
-    for (const b of page.blobs || []) {
-      const t = await s.get(b.key, { type: 'json' });
-      if (t) out.push(t);
-    }
+    for (const b of page.blobs || []) keys.push(b.key);
   }
+  const out = [];
+  await pool(keys, 16, async k => {
+    const t = await s.get(k, { type: 'json' }).catch(() => null);
+    if (t) out.push(t);
+  });
   return out.sort((a, b) => (b.at || 0) - (a.at || 0));
 }
 
@@ -143,19 +148,22 @@ const handle = async event => {
 
   try {
     if (action === 'login') {
-      const rows = await listOrders();
-      const tickets = await ticketRows();
+      // refreshes the order index first, so the console's next calls find
+      // little left to read. stats come from the index; the keys tab repaints them.
+      const { rows, complete } = await orderRows({ budgetMs: 6000 });
       return json(200, {
         ok: true,
         // a session is only minted against a fresh code: renewing one from a
         // session alone would let a stolen session live forever
         session: process.env.ADMIN_TOTP_SECRET && totpOk((event.headers || {})['x-admin-totp']) ? adminSession() : undefined,
-        stats: { ...stats(rows), ticketsOpen: tickets.filter(t => t.status !== 'closed').length },
+        stats: stats(rows),
+        indexComplete: complete,
       });
     }
 
     if (action === 'stats') {
-      return json(200, { ok: true, stats: stats(await listOrders()) });
+      const { rows, complete } = await orderRows({ budgetMs: READ_BUDGET });
+      return json(200, { ok: true, stats: stats(rows), indexComplete: complete });
     }
 
     if (action === 'health') {
@@ -168,7 +176,8 @@ const handle = async event => {
     }
 
     if (action === 'list') {
-      const rows = searchOrders(await listOrders(), body.q);
+      const all = await orderRows({ budgetMs: READ_BUDGET });
+      const rows = searchOrders(all.rows, body.q);
       const per = Math.min(Math.max(Number(body.per) || 40, 1), 200);
       const page = Math.max(Number(body.page) || 1, 1);
       const slice = rows.slice((page - 1) * per, page * per);
@@ -177,12 +186,16 @@ const handle = async event => {
         total: rows.length,
         page, per,
         rows: slice.map(adminRow),
-        stats: { ...stats(rows), ticketsOpen: (await ticketRows()).filter(t => t.status !== 'closed').length },
+        indexComplete: all.complete,
+        // the dashboard figures are for the whole shop, not the search
+        stats: { ...stats(all.rows), ticketsOpen: (await ticketRows()).filter(t => t.status !== 'closed').length },
       });
     }
 
     if (action === 'export') {
-      const rows = searchOrders(await listOrders(), body.q).map(adminRow);
+      const all = await orderRows({ budgetMs: READ_BUDGET });
+      need(all.complete, 'index_building');
+      const rows = searchOrders(all.rows, body.q).map(adminRow);
       const csv = toCsv(rows, ['email', 'key', 'tier', 'created', 'started', 'expires', 'resets', 'revoked', 'spent', 'orders', 'note']);
       return json(200, { ok: true, csv, count: rows.length });
     }
@@ -433,13 +446,15 @@ const handle = async event => {
     if (action === 'pending') {
       // list pending manual payments awaiting confirmation
       const s = store();
-      const rows = [];
+      const keys = [];
       for await (const page of s.list({ prefix: 'pay:paypal:', paginate: true })) {
-        for (const { key } of page.blobs || []) {
-          const data = await s.get(key, { type: 'json' });
-          if (data) rows.push({ ref: key.replace('pay:paypal:', ''), email: data.email, tier: data.tier, at: data.at });
-        }
+        for (const { key } of page.blobs || []) keys.push(key);
       }
+      const rows = [];
+      await pool(keys, 16, async key => {
+        const data = await s.get(key, { type: 'json' }).catch(() => null);
+        if (data) rows.push({ ref: key.replace('pay:paypal:', ''), email: data.email, tier: data.tier, at: data.at });
+      });
       return json(200, { ok: true, rows: rows.sort((a, b) => (b.at || 0) - (a.at || 0)).slice(0, 200) });
     }
 
@@ -455,16 +470,37 @@ const handle = async event => {
       const product = String(body.product || 'onyx').toLowerCase();
       need(Object.hasOwn(PRODUCTS, product) && product !== 'bundle', 'bad_product');
       const extendDays = Math.max(1, Math.min(Math.floor(Number(body.extend)) || 3, 30));
-      const message = String(body.message || '').slice(0, 500) || `A ban wave has been detected. All active ${product} keys have been extended by ${extendDays} day(s) as compensation.`;
-      // a double click must not pay out twice
-      if (!body.force && await limited(`admin:banwave:${product}`, 1, 600_000)) return json(409, { error: 'banwave_ran_recently' });
+      // one run per click: the console sends a run id and sends it again until
+      // done, so a call cut off by the time limit, a retry or a double click
+      // carries on the same run. each key it extends is stamped with the id
+      // (banwaves), so no key is extended twice by one run.
+      const s = store();
+      const runId = /^[\w-]{8,40}$/.test(String(body.run || '')) ? String(body.run) : randomBytes(8).toString('hex');
+      const runKey = `banwave:${product}:${runId}`;
+      let run = await s.get(runKey, { type: 'json', consistency: 'strong' });
+      if (!run) {
+        // a second click within 10 minutes is a new run: refused unless forced
+        if (!body.force && await limited(`admin:banwave:${product}`, 1, 600_000)) return json(409, { error: 'banwave_ran_recently' });
+        const message = String(body.message || '').slice(0, 500) || `A ban wave has been detected. All active ${product} keys have been extended by ${extendDays} day(s) as compensation.`;
+        run = { product, extendDays, message, at: Date.now(), extended: 0, done: false };
+        await s.setJSON(runKey, run, { consistency: 'strong' });
+      }
+      const reply = skipped => json(200, { ok: true, run: runId, done: run.done, extended: run.extended, extendDays: run.extendDays, message: run.message, skipped });
+      if (run.done) return reply(run.skipped || []);
+      const { extendDays: days, message } = run;
 
-      const rows = await listOrders();
-      const now = Date.now();
-      let extended = 0;
-      const skipped = [];
+      // an index still being built may miss keys: the run is not done until it is whole
+      const { rows, complete: indexed } = await orderRows({ budgetMs: 2000 });
+      // keys an earlier call of this run already extended: not locked again
+      const before = new Set(Array.isArray(run.keys) ? run.keys : []);
+      // the wave's own time: a resumed call extends the same keys by the same days
+      const now = run.at;
+      const stop = Date.now() + 5000;
+      let extended = 0, cut = false;
+      const skipped = [], doneKeys = [];
       const due = acct => {
         if (!acct || acct.revoked) return false;
+        if (Array.isArray(acct.banwaves) && acct.banwaves.includes(runId)) return false;
         const t = TIERS[acct.tier];
         if (!t || (t.product || 'onyx') !== product) return false;
         if (t.days == null) return false; // permanent keys
@@ -475,13 +511,14 @@ const handle = async event => {
       // addresses in parallel so a large run fits the function's time limit.
       const byEmail = new Map();
       for (const row of rows) {
-        if (!due(row)) continue;
+        if (before.has(row.key) || !due(row)) continue;
         const e = normEmail(row.email);
         if (!byEmail.has(e)) byEmail.set(e, []);
         byEmail.get(e).push(row.key);
       }
       const groups = [...byEmail.entries()];
       const work = async ([email, keys]) => {
+        if (Date.now() >= stop) { cut = true; return; }
         const done = new Set();
         let res;
         try {
@@ -489,10 +526,12 @@ const handle = async event => {
             for (const key of keys) {
               const acct = await readKeyRecord(key);
               if (!due(acct) || normEmail(acct.email) !== email) continue;
-              shiftExpiry(acct, extendDays, now);
-              touch(acct, 'banwave', `+${extendDays}d compensation`);
+              shiftExpiry(acct, days, now);
+              acct.banwaves = [...(Array.isArray(acct.banwaves) ? acct.banwaves : []), runId].slice(-20);
+              touch(acct, 'banwave', `+${days}d compensation · ${runId}`);
               await saveKeyRecord(acct);
               done.add(key);
+              doneKeys.push(key);
               extended++;
             }
           });
@@ -500,10 +539,21 @@ const handle = async event => {
         // a held or failed address is reported, never written without the lock
         if (res.busy) skipped.push(...keys.filter(k => !done.has(k)).map(maskKey));
       };
-      for (let i = 0; i < groups.length; i += 16) await Promise.all(groups.slice(i, i + 16).map(work));
+      await pool(groups, 16, work);
+      if (!indexed) cut = true;
 
-      // post to Discord announcements
-      const announceHook = process.env.DISCORD_WEBHOOK_URL || '';
+      // two calls of one run at once may race on these counts; the per-key
+      // stamp is what stops a double payout
+      const latest = (await s.get(runKey, { type: 'json', consistency: 'strong' }).catch(() => null)) || run;
+      run = { ...latest, extended: (latest.extended || 0) + extended, keys: [...(latest.keys || []), ...doneKeys],
+        done: !cut && !skipped.length, skipped: cut ? latest.skipped || [] : skipped };
+      const announce = !cut && !latest.announced;
+      if (announce) run.announced = Date.now();
+      await s.setJSON(runKey, run, { consistency: 'strong' });
+      if (cut) return reply([]);
+
+      // post to Discord announcements, once per run after its first full pass
+      const announceHook = announce ? process.env.DISCORD_WEBHOOK_URL || '' : '';
       if (announceHook) {
         await fetch(announceHook, {
           method: 'POST',
@@ -517,7 +567,7 @@ const handle = async event => {
               color: 0xc0464f,
               fields: [
                 { name: 'product', value: product, inline: true },
-                { name: 'keys extended', value: `${extended} (+${extendDays}d)`, inline: true },
+                { name: 'keys extended', value: `${run.extended} (+${days}d)`, inline: true },
               ],
               timestamp: new Date().toISOString(),
             }],
@@ -526,9 +576,9 @@ const handle = async event => {
       }
 
       if (skipped.length) {
-        await notify('BAN WAVE: some keys not extended', [`product: ${product}`, `busy, extend by hand: ${skipped.join(', ')}`], 'error').catch(() => {});
+        await notify('BAN WAVE: some keys not extended', [`product: ${product}`, `run: ${runId}`, `busy, run it again with this run id or extend by hand: ${skipped.join(', ')}`], 'error').catch(() => {});
       }
-      return json(200, { ok: true, extended, extendDays, message, skipped });
+      return reply(skipped);
     }
 
     if (action === 'reseller-list') {
@@ -572,7 +622,8 @@ const handle = async event => {
     }
 
     if (action === 'backup') {
-      const out = await runBackup({ reason: 'admin' });
+      // incomplete when the reads run out of time; the hourly job finishes it
+      const out = await runBackup({ reason: 'admin', budgetMs: READ_BUDGET });
       return json(out.ok ? 200 : 500, out);
     }
 
@@ -581,15 +632,20 @@ const handle = async event => {
     }
 
     /* dry run unless apply:true. never deletes; a record that changed since
-       the backup is kept unless force:true. prefix limits it to one kind. */
+       the backup is kept unless force:true. prefix limits it to one kind.
+       a big restore comes back with next: call again with after:next until
+       next is null (the console does). */
     if (action === 'backup-restore') {
       const snap = await readBackup(String(body.name || ''));
       const prefix = String(body.prefix || '').slice(0, 40);
       const apply = body.apply === true;
-      if (apply && await limited('admin:restore', 3, 600_000)) return json(429, { error: 'rate_limited' });
-      const out = await restore(snap, { prefix, apply, force: body.force === true });
-      if (apply) {
-        await notify('BACKUP RESTORED', [`from: ${body.name}`, `prefix: ${prefix || 'all'}`, `written: ${out.written}`, `kept newer: ${out.keptNewer.n}`, body.force ? 'forced' : ''], 'error').catch(() => {});
+      const after = typeof body.after === 'string' ? body.after.slice(0, 300) : '';
+      // the limit counts restores, not the calls that carry one on
+      if (apply && !after && await limited('admin:restore', 3, 600_000)) return json(429, { error: 'rate_limited' });
+      const out = await restore(snap, { prefix, apply, force: body.force === true, after, budgetMs: 5000 });
+      if (apply && (out.written || !out.next)) {
+        await notify('BACKUP RESTORED', [`from: ${body.name}`, `prefix: ${prefix || 'all'}`, `written: ${out.written}`, `kept newer: ${out.keptNewer.n}`,
+          out.next ? `part, continues after ${out.next}` : 'done', body.force ? 'forced' : ''], 'error').catch(() => {});
       }
       return json(200, { ok: true, from: body.name, createdAt: snap.createdAt, ...out });
     }
@@ -599,15 +655,32 @@ const handle = async event => {
       const acct = await load(body);
       const s = store();
       const t = TIERS[acct.tier] || {};
-      const payments = [];
-      for (const prefix of ['paidref:', 'cap:']) {
-        for await (const page of s.list({ prefix, paginate: true })) {
-          for (const b of page.blobs || []) {
-            const idx = await s.get(b.key, { type: 'json' }).catch(() => null);
-            if (idx && Array.isArray(idx.keys) && idx.keys.includes(acct.key)) payments.push({ index: b.key, keys: idx.keys, email: idx.email });
-          }
+      // the key's own payment evidence names its paidref: and cap: records, so
+      // those are read directly. deep:true also scans every index for older
+      // payments, within the time budget (paymentIndexComplete says if it got
+      // through them all).
+      const ids = new Set();
+      for (const e of Array.isArray(acct.evidence) ? acct.evidence : []) {
+        if (e && e.provider && e.ref) ids.add(`paidref:${e.provider}:${e.ref}`);
+        if (e && e.captureId) ids.add(`cap:${e.captureId}`);
+      }
+      // scope: 'evidence' (direct reads only), 'all' (every index read) or 'partial'
+      let scope = 'evidence';
+      const stop = Date.now() + 6000;
+      if (body.deep === true) {
+        scope = 'all';
+        for (const prefix of ['paidref:', 'cap:']) {
+          for await (const page of s.list({ prefix, paginate: true })) for (const b of page.blobs || []) ids.add(b.key);
         }
       }
+      const payments = [];
+      await pool([...ids], 16, async id => {
+        if (scope === 'all' && Date.now() >= stop) { scope = 'partial'; return; }
+        if (scope === 'partial') return;
+        const idx = await s.get(id, { type: 'json' }).catch(() => null);
+        if (idx && Array.isArray(idx.keys) && idx.keys.includes(acct.key)) payments.push({ index: id, keys: idx.keys, email: idx.email });
+      });
+      payments.sort((a, b) => (a.index < b.index ? -1 : 1));
       const others = (await keysForEmail(acct.email)).filter(a => a.key !== acct.key)
         .map(a => ({ key: a.key, tier: a.tier, created: a.created || null, revoked: Boolean(a.revoked) }));
       const tickets = (await ticketRows()).filter(x => normEmail(x.email) === normEmail(acct.email) || x.key === acct.key);
@@ -618,7 +691,7 @@ const handle = async event => {
         created: acct.created || null, started: acct.started || null, expires: expiresAt(acct),
         revoked: Boolean(acct.revoked), revokedAt: acct.revokedAt || null, reseller: acct.reseller || null,
         machine: acct.machine || null, lastReset: acct.lastReset || null, discordId: acct.discordId || null,
-        history: acct.history || [], payments: acct.evidence || [], paymentIndex: payments,
+        history: acct.history || [], payments: acct.evidence || [], paymentIndex: payments, paymentIndexScope: scope,
         otherKeys: others, tickets,
       } });
     }
@@ -709,7 +782,7 @@ const handle = async event => {
     }
 
     if (action === 'revenue-analytics') {
-      const rows = await listOrders();
+      const { rows } = await orderRows({ budgetMs: READ_BUDGET });
       const days = Math.min(Math.max(Number(body.days) || 30, 1), 90);
       const now = Date.now();
       const daily = [];
@@ -745,7 +818,7 @@ const handle = async event => {
 
     if (action === 'send-reminders') {
       // a preview only: the scheduled job sends them
-      const orders = await listOrders();
+      const { rows: orders } = await orderRows({ budgetMs: READ_BUDGET });
       const now = Date.now();
       const due = await dueReminders(orders, now);
       const pending1 = due.filter(a => expiresAt(a) - now <= DAY).length;

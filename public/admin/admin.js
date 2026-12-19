@@ -352,8 +352,9 @@
       pageNext.disabled = j.page >= totalPages;
       pageInfo.textContent = 'page ' + j.page + ' / ' + (totalPages || 1);
       if (state.selected) {
+        // list rows are a summary: the open key is read again in full
         var still = j.rows.filter(function (r) { return r.key === state.selected; })[0];
-        if (still) paintDetail(still);
+        if (still) openKey(still.key, still.email);
       }
     }).catch(function (err) {
       rowsBox.classList.remove('adm-loading');
@@ -819,13 +820,37 @@
     var product = $('#bwProduct').value;
     var days = parseInt($('#bwDays').value, 10) || 3;
     var msg = $('#bwMsg').value.trim();
-    if (!confirm('trigger ban wave response for ' + product + '? this will extend all active keys by ' + days + ' day(s) and post to Discord.')) return;
-    call('banwave', { product: product, extend: days, message: msg || undefined }).then(function (j) {
-      toast(j.extended + ' keys extended by ' + j.extendDays + ' day(s)');
-      loadKeys();
-    }).catch(function (err) {
-      toast(err.message === 'banwave_ran_recently' ? 'a ban wave ran in the last 10 minutes, so nothing was extended' : err.message);
-    });
+    // a run id kept until the run is done: a call cut off by the time limit,
+    // or a second click, carries on the same run instead of paying out twice
+    var run = state.bwRun && state.bwRun.product === product ? state.bwRun.id : null;
+    if (!run) {
+      if (!confirm('trigger ban wave response for ' + product + '? this will extend all active keys by ' + days + ' day(s) and post to Discord.')) return;
+      var b = new Uint8Array(8);
+      crypto.getRandomValues(b);
+      run = Array.prototype.map.call(b, function (x) { return ('0' + x.toString(16)).slice(-2); }).join('');
+      state.bwRun = { product: product, id: run };
+    }
+    var tries = 0;
+    (function go() {
+      call('banwave', { product: product, extend: days, message: msg || undefined, run: run }).then(function (j) {
+        if (j.done) {
+          state.bwRun = null;
+          toast(j.extended + ' keys extended by ' + j.extendDays + ' day(s)');
+          return loadKeys();
+        }
+        // cut by the time limit, or some addresses were busy: try again
+        if (++tries < 30 && !(j.skipped && j.skipped.length && tries > 3)) {
+          toast(j.extended + ' keys extended so far, carrying on');
+          return go();
+        }
+        toast('ban wave stopped with ' + j.extended + ' extended; click again to carry on' + (j.skipped && j.skipped.length ? ' (busy: ' + j.skipped.length + ')' : ''));
+      }).catch(function (err) {
+        // refused before it started: the next click asks again
+        if (err.message === 'banwave_ran_recently') state.bwRun = null;
+        toast(err.message === 'banwave_ran_recently' ? 'a ban wave ran in the last 10 minutes, so nothing was extended'
+          : err.message + ' (click again to carry on the same run)');
+      });
+    })();
   });
 
   /* dashboard quick actions */
@@ -1145,18 +1170,37 @@
       var name = prompt('restore from which backup? newest first:\n\n' + list.slice(0, 12).join('\n'), list[0]);
       if (!name) return;
       var prefix = prompt('only records starting with (blank = everything), e.g. order-k: or reseller:', '') || '';
-      return call('backup-restore', { name: name.trim(), prefix: prefix.trim() }).then(function (d) {
-        var summary = 'from ' + d.from + '\n' + d.total + ' records in backup\n' +
-          d.create.n + ' missing now, would be restored\n' +
-          d.overwrite.n + ' older now, would be overwritten\n' +
-          d.keptNewer.n + ' changed since, kept\n' + d.same + ' unchanged';
-        sysOut.textContent = summary;
-        if (!d.create.n && !d.overwrite.n) { toast('nothing to restore'); return; }
-        if (!confirm(summary + '\n\nwrite these now?')) return;
-        return call('backup-restore', { name: name.trim(), prefix: prefix.trim(), apply: true }).then(function (w) {
-          sysOut.textContent = summary + '\n\nwritten: ' + w.written;
-          toast(w.written + ' records restored');
+      // the dry run also comes back in parts: add them up
+      var d = null;
+      var look = function (after) {
+        return call('backup-restore', { name: name.trim(), prefix: prefix.trim(), after: after || undefined }).then(function (p) {
+          if (!d) d = { from: p.from, total: p.total, create: 0, overwrite: 0, keptNewer: 0, consumed: 0, same: 0 };
+          d.create += p.create.n; d.overwrite += p.overwrite.n; d.keptNewer += p.keptNewer.n;
+          d.consumed += p.consumed ? p.consumed.n : 0; d.same += p.same;
+          sysOut.textContent = 'checking ' + p.total + ' records' + (p.next ? '...' : '');
+          return p.next ? look(p.next) : d;
         });
+      };
+      return look('').then(function (d) {
+        var summary = 'from ' + d.from + '\n' + d.total + ' records in backup\n' +
+          d.create + ' missing now, would be restored\n' +
+          d.overwrite + ' older now, would be overwritten\n' +
+          d.keptNewer + ' changed since, kept\n' +
+          d.consumed + ' used up since (pending payments, sent mail), not restored\n' + d.same + ' unchanged';
+        sysOut.textContent = summary;
+        if (!d.create && !d.overwrite) { toast('nothing to restore'); return; }
+        if (!confirm(summary + '\n\nwrite these now?')) return;
+        // a big restore comes back in parts: carry on after the last key until done
+        var written = 0;
+        var part = function (after) {
+          return call('backup-restore', { name: name.trim(), prefix: prefix.trim(), apply: true, after: after || undefined }).then(function (w) {
+            written += w.written;
+            sysOut.textContent = summary + '\n\nwritten: ' + written + (w.next ? ' (carrying on)' : '');
+            if (w.next) return part(w.next);
+            toast(written + ' records restored');
+          });
+        };
+        return part('');
       });
     }).catch(function (e) { toast(e.message); });
   });
