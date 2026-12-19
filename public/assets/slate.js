@@ -173,6 +173,11 @@ function say(box, html) { box.insertAdjacentHTML('beforeend', `<div>${html}</div
   const refIn = $('#buyReferral');
   const refParam = (params.get('ref') || '').trim().toUpperCase();
   if (refIn && /^[A-Z0-9]{4,16}$/.test(refParam)) refIn.value = refParam;
+  // the discord purchase ticket sends the email it collected, so the buyer
+  // does not have to type it again (for a gift it fills "your email")
+  const emailIn = $('#buyEmail');
+  const emailParam = (params.get('email') || '').trim().toLowerCase();
+  if (emailIn && !emailIn.value && emailParam.length <= 254 && isEmail(emailParam)) emailIn.value = emailParam;
 
   const SLATE_TIERS = ['day', 'week', 'month', 'life'];
   const FLINT_TIERS = ['flint-day', 'flint-week', 'flint-month', 'flint-life'];

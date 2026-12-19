@@ -255,7 +255,7 @@ async function handlePurchaseEmail(interaction, tier, { email, t }) {
         `**Price:** $${t.price} USD`,
         `**Email:** \`${email}\``,
         '',
-        `Click the link below to complete your purchase. Your key will be emailed to \`${email}\` automatically after payment.`,
+        `Click the link below to complete your purchase. The checkout page is filled in with \`${email}\`; your key is emailed to the address entered there as soon as the payment clears.`,
         '',
         `**[Pay Now](${checkoutUrl})**`,
       ].join('\n'),
@@ -266,8 +266,8 @@ async function handlePurchaseEmail(interaction, tier, { email, t }) {
   }) : null;
 
   // if the ticket post failed, the buyer still gets the link, privately
-  if (!posted) return ephemeral(`Pay here and your key emails to ${email} automatically: ${checkoutUrl}`);
-  return ephemeral('Checkout link posted in the ticket. Pay there and your key emails automatically.');
+  if (!posted) return ephemeral(`Pay here (the page is filled in with ${email}): ${checkoutUrl}`);
+  return ephemeral('Checkout link posted in the ticket. Your key is emailed to the address on the checkout page once you pay.');
 }
 
 async function handleTicketButton(customId, interaction, defer, appId) {

@@ -270,7 +270,9 @@ test('purchase email falls back to a private link when the ticket post fails', a
   }), c);
   assert.equal((await res.json()).type, 5);
   await c.done();
-  assert.match(calls.find(x => x.url.endsWith(`/webhooks/${APP}/itok`)).body.content, /checkout\.html\?tier=month&email=a%40example\.com/);
+  const fallback = calls.find(x => x.url.endsWith(`/webhooks/${APP}/itok`)).body.content;
+  assert.match(fallback, /checkout\.html\?tier=month&email=a%40example\.com/);
+  assert.doesNotMatch(fallback, /automatically/);
   const bad = await interactions.default(signed({
     ...base, type: 5, member: { user },
     data: { custom_id: 'purchase:email:month', components: [{ type: 1, components: [{ custom_id: 'email_input', value: 'nope' }] }] },
