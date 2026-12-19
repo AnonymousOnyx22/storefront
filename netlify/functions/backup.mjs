@@ -16,7 +16,9 @@ const handle = async event => {
     return json(403, { error: 'unauthorized' });
   }
 
-  const out = await runBackup({ reason: 'manual' });
+  // a sync function has 10 s: an incomplete snapshot is saved and the hourly
+  // job finishes it
+  const out = await runBackup({ reason: 'manual', budgetMs: 4000 });
   return json(out.ok ? 200 : 500, out);
 };
 
