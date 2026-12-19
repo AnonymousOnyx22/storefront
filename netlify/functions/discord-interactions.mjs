@@ -88,13 +88,16 @@ const COOLDOWN_MS = 60_000;
 const userTicketId = id => `dticket:user:${id}`;
 const coolId = id => `dticket:cool:${id}`;
 
-export async function ticketGate(user, settle = 300) {
+// the second argument is no longer used: the marker is a conditional write
+export async function ticketGate(user) {
   const s = store();
   const strong = { type: 'json', consistency: 'strong' };
+  let cool = null;
+  let unread = false;
   try {
-    const cool = await s.get(coolId(user.id), strong);
-    if (cool && Date.now() - Number(cool.at || 0) < COOLDOWN_MS) return 'Wait a minute before opening another ticket.';
-  } catch (e) { /* store trouble: let them try */ }
+    cool = await s.getWithMetadata(coolId(user.id), strong);
+    if (cool && cool.data && Date.now() - Number(cool.data.at || 0) < COOLDOWN_MS) return 'Wait a minute before opening another ticket.';
+  } catch (e) { unread = true; /* store trouble: let them try */ }
   let open = null;
   try { open = await s.get(userTicketId(user.id), strong); } catch (e) {}
   if (open && open.channelId) {
@@ -104,15 +107,14 @@ export async function ticketGate(user, settle = 300) {
     if (ch.status !== 404 && !closed) return `You already have an open ticket: <#${open.channelId}>`;
     await s.delete(userTicketId(user.id)).catch(() => {});
   }
-  /* two clicks that both got here: each writes its own marker and reads it
-     back after a moment; only the one whose marker stuck goes on. */
-  const mine = `${Date.now()}:${Math.random().toString(36).slice(2)}`;
+  /* two clicks that both got here: the marker is written only if it is new,
+     or only over the stale one that was read, so exactly one goes on. */
+  const stale = cool && cool.data;
+  if (unread || (stale && !cool.etag)) return null; // cannot write it safely: let them try
   try {
-    await s.setJSON(coolId(user.id), { at: Date.now(), n: mine });
-    if (settle) await new Promise(r => setTimeout(r, settle));
-    const back = await s.get(coolId(user.id), strong);
-    if (back && back.n && back.n !== mine) return 'Wait a minute before opening another ticket.';
-  } catch (e) {}
+    const w = await s.set(coolId(user.id), JSON.stringify({ at: Date.now() }), stale ? { onlyIfMatch: cool.etag } : { onlyIfNew: true });
+    if (w && w.modified === false) return 'Wait a minute before opening another ticket.';
+  } catch (e) { /* store trouble: let them try */ }
   return null;
 }
 async function rememberTicket(user, channelId) {
@@ -410,20 +412,24 @@ function handleVerifyStart() {
 
 /* the order record is read, changed and written whole, so two accounts that
    submit one unbound key together would both pass the "not bound yet" check
-   and both get the role. a separate claim blob, written only if new (a
-   compare-and-set), picks exactly one of them; the loser reads the winner.
-   answers the discord id that owns the key, or null on store trouble. */
+   and both get the role. a separate claim blob, written only if new (or only
+   over the released claim that was read: a compare-and-set), picks exactly
+   one of them; the loser reads the winner. answers the discord id that owns
+   the key, or null on store trouble or a client with no write result. */
 export const bindId = key => `dbind:${key}`;
 export async function claimBind(key, userId) {
   const s = store();
   const strong = { type: 'json', consistency: 'strong' };
   try {
-    const cur = await s.get(bindId(key), strong);
-    if (cur && cur.id) return String(cur.id);
-    const w = await s.set(bindId(key), JSON.stringify({ id: userId, at: Date.now() }), { onlyIfNew: true });
-    if (w && w.modified === true) return String(userId);
+    const cur = await s.getWithMetadata(bindId(key), strong);
+    const was = cur && cur.data;
+    if (was && was.id && !was.released) return String(was.id);
+    if (was && !cur.etag) return null;
+    const w = await s.set(bindId(key), JSON.stringify({ id: userId, at: Date.now() }), was ? { onlyIfMatch: cur.etag } : { onlyIfNew: true });
+    if (!w || typeof w.modified !== 'boolean') return null;
+    if (w.modified) return String(userId);
     const back = await s.get(bindId(key), strong);
-    return back && back.id ? String(back.id) : null;
+    return back && back.id && !back.released ? String(back.id) : null;
   } catch (e) {
     return null;
   }
@@ -435,8 +441,10 @@ export async function claimBind(key, userId) {
 export async function releaseBind(key, userId) {
   const s = store();
   try {
-    const cur = await s.get(bindId(key), { type: 'json', consistency: 'strong' });
-    if (cur && String(cur.id) === String(userId)) await s.delete(bindId(key));
+    // only over the claim that was read, so a newer claim is never dropped
+    const cur = await s.getWithMetadata(bindId(key), { type: 'json', consistency: 'strong' });
+    if (!cur || !cur.data || cur.data.released || String(cur.data.id) !== String(userId) || !cur.etag) return;
+    await s.set(bindId(key), JSON.stringify({ released: true, at: Date.now() }), { onlyIfMatch: cur.etag });
   } catch (e) { /* the admin discord-unbind clears it by hand */ }
 }
 
