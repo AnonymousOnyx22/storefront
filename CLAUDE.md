@@ -26,7 +26,7 @@ Storefront for Slate products (useslate.net). Static HTML pages served by Netlif
 
 All backend logic is in Netlify Functions (ESM). Shared core in `netlify/lib/core.mjs` handles: key issuance, tier definitions, Netlify Blobs persistence, email via Resend, Discord webhook notifications, rate limiting, TOTP admin auth.
 
-Payment flow: `checkout.mjs` creates an invoice with the first configured provider (paypal > payop > nowpayments > cryptomus > hosted) -> provider callback hits `payment-webhook.mjs` (or `stripe-webhook.mjs`) -> signature verified -> key issued -> email sent -> Discord sale notification.
+Payment flow: `checkout.mjs` creates an invoice with the first configured provider (paypal > payop > nowpayments > cryptomus > hosted) -> provider callback hits `payment-webhook.mjs` -> signature verified -> key issued -> email sent -> Discord sale notification.
 
 Admin console: `public/admin/index.html` (noindex, unlinked) unlocks `admin.mjs` once with `x-admin-token` (plus a one-time 6 digit code when `ADMIN_TOTP_SECRET` is set) and then sends only the returned 12 hour `x-admin-session`, which settings can list and revoke. Nothing operational (runbooks, internal notes) goes in `public/`.
 
