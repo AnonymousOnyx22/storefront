@@ -4,7 +4,7 @@
 // (core remindable), since "expires soon" would land within hours of buying it.
 import {
   serve, json, store, listOrders, expiresAt, TIERS, siteUrl, adminTokenOk,
-  sendEmail, limited, overLimit, clientIp, remindable,
+  sendEmail, limited, overLimit, clientIp, remindable, readKeyRecord,
 } from '../lib/core.mjs';
 
 const DAY = 864e5;
@@ -119,11 +119,20 @@ export async function dueReminders(orders, now = Date.now(), s = store()) {
   return due;
 }
 
-export async function runReminders({ now = Date.now(), s = store(), orders } = {}) {
-  const list = orders || await listOrders();
-  const due = await dueReminders(list, now, s);
-  let sent = 0, failed = 0;
+export async function runReminders({ now = Date.now(), s = store(), orders, budgetMs = 4000 } = {}) {
+  // the order index is a copy: each due key is read again before its mail,
+  // so a key renewed or revoked since is not reminded
+  const stop = Date.now() + budgetMs;
+  const list = orders || await listOrders({ s, budgetMs: Math.floor(budgetMs / 2) });
+  let sent = 0, failed = 0, deferred = 0;
+  const due = [];
+  for (const row of await dueReminders(list, now, s)) {
+    if (Date.now() >= stop) { deferred++; continue; }
+    const fresh = orders ? row : await readKeyRecord(row.key).catch(() => null);
+    if (fresh && (await dueReminders([fresh], now, s)).length) due.push(fresh);
+  }
   for (const acct of due) {
+    if (Date.now() >= stop) { deferred++; continue; }
     const left = expiresAt(acct) - now;
     const daysLeft = left < DAY ? 0 : Math.round(left / DAY);
     const { subject, text, html } = reminderEmail(acct, daysLeft);
@@ -133,8 +142,8 @@ export async function runReminders({ now = Date.now(), s = store(), orders } = {
       sent++;
     } else failed++;
   }
-  await s.set('health:reminders', JSON.stringify({ ran: new Date(now).toISOString(), sent, failed, due: due.length, scanned: list.length })).catch(() => {});
-  return { sent, failed, due: due.length, scanned: list.length };
+  await s.set('health:reminders', JSON.stringify({ ran: new Date(now).toISOString(), sent, failed, due: due.length, deferred, scanned: list.length })).catch(() => {});
+  return { sent, failed, due: due.length, deferred, scanned: list.length };
 }
 
 export default serve(async event => {

@@ -12,6 +12,11 @@ import { removeRole, deleteChannel } from '../lib/discord.mjs';
 
 export const config = { schedule: '30 9 * * *' };
 
+// the scheduled limit is 30 s. tickets go first (a full closed category
+// stops ticket closing); role removals stop starting new work at this and
+// carry on the next day, since each removal is marked on its key.
+const ROLE_BUDGET_MS = 15_000;
+
 const DAY = 864e5;
 
 const deadAt = (acct, now) => {
@@ -23,13 +28,17 @@ async function sweepRoles() {
   const roleId = process.env.DISCORD_VERIFIED_ROLE_ID || '';
   if (!roleId || !process.env.DISCORD_BOT_TOKEN) return { removed: 0, skipped: 'not configured' };
   const now = Date.now();
-  let removed = 0, failed = 0, kept = 0;
-  const all = await listOrders();
+  const stop = now + ROLE_BUDGET_MS;
+  let removed = 0, failed = 0, kept = 0, later = 0;
+  const all = await listOrders({ budgetMs: 5000 });
   // one discord account can hold several keys: a live one keeps the role
   const live = new Set(all.filter(a => a.discordId && !deadAt(a, now)).map(a => String(a.discordId)));
   for (const listed of all) {
     if (!listed.discordId || listed.discordRoleRemoved || !deadAt(listed, now)) continue;
-    // the listing reads are not strong: a key renewed a moment ago must not be
+    // checked on the listed copy first, so these are not read again every day
+    if (live.has(String(listed.discordId))) { kept++; continue; }
+    if (Date.now() >= stop) { later++; continue; }
+    // the listing is a copy: a key renewed a moment ago must not be
     // overwritten with the stale copy, so read it again before changing it
     const acct = (await getOrderByKey(listed.key)) || listed;
     if (!acct.discordId || acct.discordRoleRemoved || !deadAt(acct, now)) continue;
@@ -51,7 +60,7 @@ async function sweepRoles() {
     if (res.busy || res.value === 'failed') failed++;
     else if (res.value === 'removed') removed++;
   }
-  return { removed, failed, kept };
+  return { removed, failed, kept, later };
 }
 
 async function cleanTickets() {
@@ -100,8 +109,8 @@ async function cleanTickets() {
 
 export default async () => {
   const out = {};
-  try { out.roles = await sweepRoles(); } catch (e) { out.roles = { error: String(e && e.message || e) }; }
   try { out.tickets = await cleanTickets(); } catch (e) { out.tickets = { error: String(e && e.message || e) }; }
+  try { out.roles = await sweepRoles(); } catch (e) { out.roles = { error: String(e && e.message || e) }; }
   if (out.roles?.error || out.tickets?.error || out.roles?.failed || out.tickets?.stuck) {
     await notify('DISCORD HOUSEKEEPING PROBLEM', [JSON.stringify(out).slice(0, 900)], 'error').catch(() => {});
   }

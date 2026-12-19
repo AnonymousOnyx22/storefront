@@ -2,7 +2,7 @@
 // posted to the Discord info webhook, so there is no manual weekly review.
 //   sales and renewals with their list-price total, refunds and revokes,
 //   flagged disputes, uptime per service, key emails still waiting to retry.
-import { store, notify, listOrders, isActive } from '../lib/core.mjs';
+import { store, notify, orderRows, isActive } from '../lib/core.mjs';
 
 export const config = { schedule: '0 13 * * 1' };
 
@@ -15,7 +15,9 @@ const money = note => {
 export async function weeklySummary(now = Date.now()) {
   const since = now - 7 * DAY;
   const sum = { sales: 0, renewals: 0, gross: 0, revoked: 0, flagged: 0, activeKeys: 0, resellerKeys: 0 };
-  for (const acct of await listOrders()) {
+  // index rows keep every history entry from the last 8 days
+  const { rows, complete } = await orderRows({ budgetMs: 15_000 });
+  for (const acct of rows) {
     if (isActive(acct)) sum.activeKeys++;
     for (const h of acct.history || []) {
       if (!h || h.at < since) continue;
@@ -52,13 +54,19 @@ export async function weeklySummary(now = Date.now()) {
     `revoked: ${sum.revoked} (refunds, chargebacks, manual), disputes flagged: ${sum.flagged}`,
     `active keys: ${sum.activeKeys}, reseller keys issued: ${sum.resellerKeys}`,
     `key emails waiting to retry: ${mailWaiting}`,
+    ...(complete ? [] : ['the order index was still being built: the figures are short']),
     ...Object.entries(up).map(([k, v]) => `uptime ${k}: ${(100 * v.ok / v.n).toFixed(1)}%`),
   ];
   return { sum, up, mailWaiting, lines };
 }
 
 export default async () => {
-  const out = await weeklySummary();
-  await notify('Weekly summary', out.lines, 'info').catch(() => {});
-  return new Response(JSON.stringify(out.sum), { headers: { 'content-type': 'application/json' } });
+  try {
+    const out = await weeklySummary();
+    await notify('Weekly summary', out.lines, 'info').catch(() => {});
+    return new Response(JSON.stringify(out.sum), { headers: { 'content-type': 'application/json' } });
+  } catch (e) {
+    await notify('WEEKLY SUMMARY PROBLEM', [String((e && e.message) || e).slice(0, 300)], 'error').catch(() => {});
+    return new Response(JSON.stringify({ ok: false }), { status: 500, headers: { 'content-type': 'application/json' } });
+  }
 };
