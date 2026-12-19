@@ -7,7 +7,7 @@ import { randomBytes } from 'node:crypto';
 import {
   json, readBody, store, limited, overLimit, issueKey, sendKeyEmail, queueEmail, notify,
   sellableTier, normEmail, isEmail, touch, serve, getOrder, saveOrder, clientIp,
-  orderId, orderKeyId, keyId, takeLock, dropLock,
+  orderId, orderKeyId, keyId, takeLock, dropLock, withEmailLock,
 } from '../lib/core.mjs';
 
 const VOLUME_TIERS = [
@@ -121,10 +121,13 @@ async function setResellerBanned(token, banned) {
 
 /* a reseller key is always a brand new key record. it is minted under a
    throwaway address and then handed to the buyer's email, so an existing
-   customer's key is never renewed, re-tiered or pointed away from. */
+   customer's key is never renewed, re-tiered or pointed away from. with an
+   email, the caller holds that address's lock (see mintFor). */
 async function mintFresh(email, tier, meta) {
   const s = store();
   const holder = `reseller+${meta.slug}-${randomBytes(5).toString('hex')}@useslate.net`;
+  // read before minting: a store error then mints nothing
+  const had = email ? await getOrder(email) : null;
   const acct = await issueKey(holder, tier, null);
   acct.reseller = meta.name;
   acct.spent = meta.unitPrice;
@@ -137,7 +140,7 @@ async function mintFresh(email, tier, meta) {
   await s.setJSON(orderKeyId(acct.key), acct, { consistency: 'strong' });
   await s.set(keyId(acct.key), email, { consistency: 'strong' });
   // a new customer gets an email record; an existing one keeps theirs
-  if (!(await getOrder(email))) await s.setJSON(orderId(email), acct, { consistency: 'strong' });
+  if (!had) await s.setJSON(orderId(email), acct, { consistency: 'strong' });
   await s.delete(orderId(holder)).catch(() => {});
   await s.delete(`keys:${holder}`).catch(() => {});
   return acct;
@@ -148,8 +151,33 @@ async function addToKeyList(email, keys) {
   try {
     const list = (await s.get(`keys:${email}`, { type: 'json', consistency: 'strong' })) || [];
     const next = [...list, ...keys.filter(k => !list.includes(k))].slice(-50);
-    await s.setJSON(`keys:${email}`, next);
-  } catch (e) { /* convenience index only */ }
+    await s.setJSON(`keys:${email}`, next, { consistency: 'strong' });
+  } catch (e) { console.error('slate reseller: key index write failed', e && e.message); }
+}
+
+/* one recipient's keys, minted one after another under that address's lock
+   (the one payments, refunds and edits take), so a payment for the same
+   address cannot drop a key from keys:{email}. a held lock mints nothing
+   for that address: its keys are refunded like any other short mint. */
+async function mintFor(email, n, tier, meta) {
+  const minted = [];
+  if (!email) {
+    try { minted.push(await mintFresh(null, tier, meta)); } catch (e) { return { minted, error: e }; }
+    return { minted };
+  }
+  const res = await withEmailLock(email, async () => {
+    try {
+      for (let k = 0; k < n; k++) minted.push(await mintFresh(email, tier, meta));
+      return null;
+    } catch (e) {
+      return e;
+    } finally {
+      if (minted.length) await addToKeyList(email, minted.map(a => a.key));
+    }
+  });
+  // busy: a payment is writing that address now. a shortfall, not a failure.
+  if (res.busy) return { minted };
+  return res.value ? { minted, error: res.value } : { minted };
 }
 
 async function buy(token, body, reseller) {
@@ -203,13 +231,23 @@ async function buy(token, body, reseller) {
 
       const slug = String(rec.name || 'r').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 20) || 'r';
       const meta = { name: rec.name, slug, unitPrice, orderId: id };
+      // one job per recipient address (keys with none are one job each)
+      const jobs = [];
+      const byRecipient = new Map();
+      for (let j = 0; j < qty; j++) {
+        const e = emails[j] || null;
+        if (!e) { jobs.push({ email: null, n: 1 }); continue; }
+        if (!byRecipient.has(e)) { const job = { email: e, n: 0 }; byRecipient.set(e, job); jobs.push(job); }
+        byRecipient.get(e).n++;
+      }
       const minted = [];
       let failure = null;
-      for (let i = 0; i < qty && !failure; i += 10) {
-        const batch = [];
-        for (let j = i; j < Math.min(i + 10, qty); j++) batch.push(mintFresh(emails[j] || null, tier, meta));
+      for (let i = 0; i < jobs.length && !failure; i += 10) {
+        const batch = jobs.slice(i, i + 10).map(job => mintFor(job.email, job.n, tier, meta));
         for (const g of await Promise.allSettled(batch)) {
-          if (g.status === 'fulfilled') minted.push(g.value); else failure = failure || g.reason || new Error('mint failed');
+          if (g.status !== 'fulfilled') { failure = failure || g.reason || new Error('mint failed'); continue; }
+          minted.push(...g.value.minted);
+          if (g.value.error) failure = failure || g.value.error;
         }
       }
 
@@ -230,10 +268,8 @@ async function buy(token, body, reseller) {
         await notify('RESELLER ORDER NOT SAVED', [`reseller: ${rec.name}`, `order: ${id}`, `minted: ${minted.length}`, `refund owed: $${refund.toFixed(2)}`], 'error').catch(() => {});
       }
 
+      // keys:{email} was written under each address's lock in mintFor
       const mine = minted.filter(a => emails.includes(a.email));
-      const byEmail = {};
-      for (const a of mine) (byEmail[a.email] ||= []).push(a.key);
-      for (const [e, ks] of Object.entries(byEmail)) await addToKeyList(e, ks);
       await Promise.allSettled(mine.map(async a => {
         const sent = await sendKeyEmail(a);
         if (!sent.emailed) await queueEmail(a, { kind: 'key' }, sent.reason);

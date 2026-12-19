@@ -104,6 +104,28 @@ test('reseller keys for an existing customer are new records and leave theirs al
   assert.ok(list.includes(mine.key) && list.includes(theirs.key));
 });
 
+test('reseller keys for a buyer are written under the buyer\'s address lock', async () => {
+  const e = 'reseller-locked@test.dev';
+  const unit = Math.round(14.99 * 0.75 * 100) / 100;
+  assert.ok(await core.claimPayment('email', e));
+  let r;
+  try {
+    r = await call(RESELLER, { action: 'buy', token: await newReseller(200), tier: 'week', qty: 5, emails: [e, e], confirm: true });
+  } finally { await core.releaseClaim('email', e); }
+  assert.equal(r.status, 200);
+  assert.equal(r.data.keys.filter(k => k.email === e).length, 0, 'nothing minted for a locked address');
+  assert.equal(r.data.refunded, Math.round(unit * 2 * 100) / 100);
+  assert.equal((await core.keysFor(e)).length, 0);
+  // a second reseller: the buy limiter is per token
+  const again = await call(RESELLER, { action: 'buy', token: await newReseller(200), tier: 'week', qty: 5, emails: [e, e], confirm: true });
+  assert.equal(again.status, 200);
+  const theirs = again.data.keys.filter(k => k.email === e).map(k => k.key);
+  assert.equal(theirs.length, 2);
+  const list = await core.store().get(`keys:${e}`, { type: 'json' });
+  for (const k of theirs) assert.ok(list.includes(k));
+  assert.ok(theirs.includes((await core.getOrder(e)).key));
+});
+
 test('bad reseller tokens lock the address out', async () => {
   const h = { 'x-nf-client-connection-ip': '6.6.6.6' };
   for (let i = 0; i < 10; i++) await call(RESELLER, { action: 'info', token: 'x'.repeat(32) }, { headers: h });

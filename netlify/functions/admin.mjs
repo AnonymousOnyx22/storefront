@@ -21,7 +21,7 @@ import {
   notifyRelease, peekPending, dropPending, claimPayment, releaseClaim, alreadyFulfilled, markFulfilled,
   readIntent, writeIntent, planOrder, commitIssue, notify, clientIp, serve, readKeyRecord, withEmailLock,
 } from '../lib/core.mjs';
-import { refreshPlan, applied } from './payment-webhook.mjs';
+import { refreshPlan, applied, liveOf } from './payment-webhook.mjs';
 import { listResellers, saveReseller, creditReseller, setResellerBanned } from './reseller.mjs';
 import { saveKeyRecord, loadByKey, keysForEmail } from '../lib/records.mjs';
 import { runBackup, listBackups, readBackup, restore } from '../lib/backup.mjs';
@@ -262,7 +262,8 @@ const handle = async event => {
 
     if (action === 'retier') {
       const t = Object.hasOwn(TIERS, String(body.tier)) ? TIERS[body.tier] : null;
-      need(t && !t.bundle, 'bad_tier');
+      // retired tiers only resolve old records: a key is never moved onto one
+      need(t && !t.bundle && !t.retired, 'bad_tier');
       return await withKey(body, async acct => {
         acct.tier = body.tier;
         acct.resets = t.resets === Infinity ? null : t.resets;
@@ -393,10 +394,13 @@ const handle = async event => {
           // a retry after a crash: the keys may have moved on since the plan
           // was saved (another payment, a refund), so a slot not yet written
           // is planned again from the live record, as the webhook does.
-          if (resumed && await refreshPlan(intent, provider, ref, paid)) await writeIntent(provider, ref, intent);
+          const refreshed = resumed ? await refreshPlan(intent, provider, ref, paid) : false;
+          need(refreshed !== 'upgrade_lost', 'upgrade_key_missing');
+          if (refreshed) await writeIntent(provider, ref, intent);
           for (const a of intent.accts) {
-            if (resumed && applied(await readKeyRecord(a.key), a, provider, ref)) continue;
-            await commitIssue(a);
+            // a slot already written is finished, not planned again
+            const live = resumed ? await liveOf(email, a.key) : null;
+            await commitIssue(live && applied(live, a, provider, ref) ? live : a);
           }
           intent.committed = true;
           intent.committedAt = Date.now();

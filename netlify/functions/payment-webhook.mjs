@@ -187,6 +187,15 @@ export const applied = (live, a, providerId, ref) => {
   return live.paidAt === a.paidAt && Number(live.orders || 0) === Number(a.orders || 0);
 };
 
+/* the live record of a planned key. a crash under the older write order
+   could leave only the email record written, so a copy there counts too. */
+export async function liveOf(email, key) {
+  const live = await readKeyRecord(key);
+  if (live) return live;
+  const cur = await getOrder(email);
+  return cur && cur.key === key ? cur : null;
+}
+
 const absorbed = a => {
   const h = (a.history || [])[0];
   return Boolean(h && /already permanent, kept\)$/.test(String(h.note || '')));
@@ -195,7 +204,9 @@ const absorbed = a => {
 /* a saved plan that was never fully written, picked up by a retry. the key
    records may have moved on since (another payment renewed the key, a
    refund revoked it), so a slot not yet written is planned again from the
-   live record instead of writing the old snapshot over it. */
+   live record instead of writing the old snapshot over it. an upgrade
+   whose key is gone, revoked, moved or for another product by now answers
+   'upgrade_lost': nothing is planned in its place. */
 export async function refreshPlan(intent, providerId, ref, paid) {
   const slots = slotsOf(intent.tier, paid);
   if (!Array.isArray(intent.accts) || slots.length !== intent.accts.length) return false;
@@ -203,13 +214,16 @@ export async function refreshPlan(intent, providerId, ref, paid) {
   let changed = false;
   for (let i = 0; i < slots.length; i++) {
     const a = intent.accts[i];
-    const live = await readKeyRecord(a.key);
+    const live = await liveOf(intent.email, a.key);
     if (applied(live, a, providerId, ref)) continue;
+    // an upgrade pays for one key only: never a fresh key of the new tier,
+    // and never another key the buyer holds.
+    if (upgrade && (!live || live.revoked || normEmail(live.email) !== normEmail(intent.email)
+      || productOfTier(live.tier) !== productOfTier(slots[i].tier))) return 'upgrade_lost';
     const opts = { renew: true, paid: slots[i].paid };
     let next = null;
     if (live) {
-      try { next = await planIssue(intent.email, slots[i].tier, live, { ...opts, upgrade }); }
-      catch (e) { next = await planIssue(intent.email, slots[i].tier, null, opts); }
+      next = await planIssue(intent.email, slots[i].tier, live, { ...opts, upgrade });
     } else {
       // a new key that was never written: keep it, unless a key for that
       // product turned up since, which this payment should renew instead.
@@ -376,13 +390,22 @@ async function fulfilLocked(provider, ref, body, headers, intent, pending, email
 
   let accts;
   if (!intent.committed) {
-    if (resumed && await refreshPlan(intent, provider.id, ref, Number.isFinite(expected) && expected > 0 ? expected : undefined)) {
-      await writeIntent(provider.id, ref, intent);
+    const refreshed = resumed ? await refreshPlan(intent, provider.id, ref, Number.isFinite(expected) && expected > 0 ? expected : undefined) : false;
+    if (refreshed === 'upgrade_lost') {
+      await notify('UPGRADE NOT APPLIED', [
+        `provider: ${provider.id}`, `ref: ${mdSafe(ref)}`, `buyer: ${maskEmail(email)}`,
+        `key: ${maskKey(pending.key)}`,
+        'the key was revoked, moved or changed while this payment was finishing. nothing was issued; refund or fix by hand.',
+      ], 'error').catch(() => {});
+      return { ok: true, ignored: 'upgrade_key_missing', ref };
     }
+    if (refreshed) await writeIntent(provider.id, ref, intent);
     for (const a of intent.accts) {
-      // a slot an earlier attempt already wrote is left as it is now.
-      if (resumed && applied(await readKeyRecord(a.key), a, provider.id, ref)) continue;
-      await commitIssue(a);
+      // a slot an earlier attempt already wrote is left as it is now, and
+      // its remaining writes are finished: that attempt may have died
+      // between them. commitIssue writes the same thing twice harmlessly.
+      const live = resumed ? await liveOf(email, a.key) : null;
+      await commitIssue(live && applied(live, a, provider.id, ref) ? live : a);
     }
     intent.committed = true;
     intent.committedAt = Date.now();
@@ -606,15 +629,17 @@ async function revokeKeys(providerId, c, keys, onlyThisPayment, closed) {
     }
     if (revoke) {
       if (!acct.revoked) {
+        const roleId = process.env.DISCORD_VERIFIED_ROLE_ID || '';
+        // the same discord account may hold another live key: keep the role then.
+        // read before the revoke is saved: a store error throws here and the
+        // retry does the whole key again, role included.
+        const other = acct.discordId && roleId
+          && (await keysFor(acct.email)).some(o => o.key !== acct.key && o.discordId === acct.discordId && isActive(o));
         acct.revoked = true;
         acct.revokedAt = Date.now();
         acct.revokedReason = c.kind;
         touch(acct, 'revoked', `${providerId} ${c.kind}`);
         await saveOrder(acct);
-        const roleId = process.env.DISCORD_VERIFIED_ROLE_ID || '';
-        // the same discord account may hold another live key: keep the role then.
-        const other = acct.discordId && roleId
-          && (await keysFor(acct.email)).some(o => o.key !== acct.key && o.discordId === acct.discordId && isActive(o));
         if (acct.discordId && roleId && !other) await removeRole(acct.discordId, roleId).catch(() => {});
       }
     } else {

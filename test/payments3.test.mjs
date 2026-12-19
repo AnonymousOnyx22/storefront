@@ -199,3 +199,75 @@ test('the mail queue alert names no buyer address', async () => {
   assert.ok(posts.some(p => p.includes('KEY EMAIL FAILED')));
   assert.ok(!posts.join('\n').includes(email));
 });
+
+test('a resumed upgrade whose key was revoked meanwhile issues nothing', async () => {
+  const email = 'up-lost@test.dev';
+  const a = await core.issueKey(email, 'month', null);
+  const b = await core.issueKey(email, 'flint-week', null);
+  const pending = { email, key: a.key, tier: 'life', upgrade: true, fromTier: 'month', priceDiff: 40, price: 40 };
+  await core.putPending('nowpayments', 'ul-1', pending);
+  const evidence = { provider: 'nowpayments', ref: 'ul-1', price: 40 };
+  const accts = await core.planOrder(email, 'life', a, { upgrade: true, renew: true, paid: 40 });
+  for (const x of accts) x.evidence = [{ ...evidence }, ...(Array.isArray(x.evidence) ? x.evidence : [])];
+  await core.writeIntent('nowpayments', 'ul-1', { v: 2, email, tier: 'life', ref: 'ul-1', provider: 'nowpayments', keys: accts.map(x => x.key), accts, pending, evidence, committed: false });
+  // refunded before the retry
+  const dead = await core.getOrderByKey(a.key);
+  dead.revoked = true;
+  await core.saveOrder(dead);
+  const r = await call(HOOK, ...nowpay('ul-1'));
+  assert.equal(r.status, 200);
+  assert.equal(r.data.ignored, 'upgrade_key_missing');
+  assert.equal((await core.keysFor(email)).some(k => k.tier === 'life'), false, 'no fresh life key');
+  assert.equal((await core.getOrderByKey(a.key)).revoked, true);
+  assert.equal((await core.getOrderByKey(b.key)).tier, 'flint-week', 'the other key is left alone');
+});
+
+test('an unreadable email record stops the payment instead of being written over', async () => {
+  const email = 'legacy-broken@test.dev';
+  const s = core.store();
+  // an older key that lives only in the email record
+  const legacy = await core.planIssue(email, 'month', null, {});
+  await s.setJSON(core.orderId(email), legacy);
+  await s.set(core.keyId(legacy.key), email);
+  const good = await s.get(core.orderId(email), { type: 'text' });
+  await s.set(core.orderId(email), '{broken');
+  await core.putPending('nowpayments', 'lb-1', { email, tier: 'week', price: 14.24 });
+  const r = await call(HOOK, ...nowpay('lb-1'));
+  assert.equal(r.status, 500);
+  assert.equal(await s.get(core.orderId(email), { type: 'text' }), '{broken');
+  await s.set(core.orderId(email), good);
+  assert.equal((await call(HOOK, ...nowpay('lb-1'))).data.issued, true);
+  const rec = await core.getOrderByKey(legacy.key);
+  assert.ok(rec);
+  assert.equal(rec.orders, 2, 'renewed, not replaced');
+  assert.ok(await s.get(core.orderKeyId(legacy.key), { type: 'json' }));
+});
+
+test('a refund that cannot read the buyer\'s other keys is retried before revoking', async () => {
+  const email = 'role-read@test.dev';
+  await core.putPending('nowpayments', 'rl-1', { email, tier: 'week', price: 14.24 });
+  assert.equal((await call(HOOK, ...nowpay('rl-1'))).data.issued, true);
+  const acct = await core.getOrder(email);
+  acct.discordId = '424242';
+  await core.saveOrder(acct);
+  const s = core.store();
+  const list = await s.get(`keys:${email}`, { type: 'text' });
+  await s.set(`keys:${email}`, '{broken');
+  Object.assign(process.env, { DISCORD_VERIFIED_ROLE_ID: 'role-v', DISCORD_BOT_TOKEN: 'test-bot-token', DISCORD_GUILD_ID: '111' });
+  const calls = [];
+  globalThis.fetch = (url, opts = {}) => {
+    if (String(url).includes('discord.com')) { calls.push({ url: String(url), method: opts.method }); return Promise.resolve(new Response(null, { status: 204 })); }
+    return realFetch(url, opts);
+  };
+  try {
+    const r = await call(HOOK, ...nowpay('rl-1', { payment_status: 'refunded' }));
+    assert.equal(r.status, 500);
+    assert.equal((await core.getOrderByKey(acct.key)).revoked, false);
+    await s.set(`keys:${email}`, list);
+    assert.equal((await call(HOOK, ...nowpay('rl-1', { payment_status: 'refunded' }))).status, 200);
+    assert.equal((await core.getOrderByKey(acct.key)).revoked, true);
+    assert.ok(calls.some(c => c.method === 'DELETE' && c.url.includes('/members/424242/roles/role-v')));
+  } finally {
+    for (const k of ['DISCORD_VERIFIED_ROLE_ID', 'DISCORD_BOT_TOKEN', 'DISCORD_GUILD_ID']) delete process.env[k];
+  }
+});

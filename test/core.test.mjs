@@ -299,3 +299,27 @@ test('opening a ticket answers discord at once and finishes in a follow-up', asy
     for (const k of ['DISCORD_APP_PUBLIC_KEY', 'DISCORD_APP_ID', 'DISCORD_BOT_TOKEN', 'DISCORD_OPEN_TICKETS_CATEGORY', 'DISCORD_GUILD_ID']) delete process.env[k];
   }
 });
+
+test('keysFor and renewal planning throw on a store error', async () => {
+  const email = 'keys-broken@test.dev';
+  const a = await core.issueKey(email, 'month', null);
+  const s = core.store();
+  const good = await s.get(core.orderKeyId(a.key), { type: 'text' });
+  await s.set(core.orderKeyId(a.key), '{broken');
+  try {
+    await assert.rejects(core.keysFor(email));
+    await assert.rejects(core.planIssue(email, 'week', null, { renew: true }));
+  } finally {
+    await s.set(core.orderKeyId(a.key), good);
+  }
+  assert.equal((await core.keysFor(email)).length, 1);
+  // same for the admin's list of an address's keys
+  const list = await s.get(`keys:${email}`, { type: 'text' });
+  await s.set(`keys:${email}`, '{broken');
+  try {
+    const records = await import('../netlify/lib/records.mjs');
+    await assert.rejects(records.keysForEmail(email));
+  } finally {
+    await s.set(`keys:${email}`, list);
+  }
+});

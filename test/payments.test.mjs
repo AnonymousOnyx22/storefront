@@ -184,6 +184,38 @@ test('a crash after the keys were written does not stack a renewal twice', async
   assert.ok(core.expiresAt(rec) < Date.now() + 61 * DAY);
 });
 
+test('a crash between a new key\'s writes finishes it on retry, never renews it twice', async () => {
+  const email = 'half@test.dev', ref = 'half-ref', pending = { email, tier: 'month', price: 29.99 };
+  await core.putPending('nowpayments', ref, pending);
+  const accts = await core.planOrder(email, 'month', null, { renew: true, paid: 29.99 });
+  const evidence = { provider: 'nowpayments', ref };
+  for (const a of accts) a.evidence = [{ ...evidence }];
+  await core.writeIntent('nowpayments', ref, { v: 2, email, tier: 'month', keys: accts.map(a => a.key), accts, pending, evidence, committed: false });
+  // the older write order: only the email record landed
+  await core.store().setJSON(core.orderId(email), accts[0]);
+  assert.equal((await call(HOOK, ...nowpay(ref))).data.issued, true);
+  const rec = await core.getOrderByKey(accts[0].key);
+  assert.equal(rec.orders, 1);
+  assert.ok(core.expiresAt(rec) < Date.now() + 31 * DAY);
+  assert.deepEqual(await core.store().get(`keys:${email}`, { type: 'json' }), [accts[0].key]);
+  assert.ok(await core.store().get(core.orderKeyId(accts[0].key), { type: 'json' }), 'the key record is written now');
+});
+
+test('a crash after only the key record was written finishes the rest on retry', async () => {
+  const email = 'half2@test.dev', ref = 'half-ref-2', pending = { email, tier: 'month', price: 29.99 };
+  await core.putPending('nowpayments', ref, pending);
+  const accts = await core.planOrder(email, 'month', null, { renew: true, paid: 29.99 });
+  const evidence = { provider: 'nowpayments', ref };
+  for (const a of accts) a.evidence = [{ ...evidence }];
+  await core.writeIntent('nowpayments', ref, { v: 2, email, tier: 'month', keys: accts.map(a => a.key), accts, pending, evidence, committed: false });
+  // the new write order's first write
+  await core.store().setJSON(core.orderKeyId(accts[0].key), accts[0]);
+  assert.equal((await call(HOOK, ...nowpay(ref))).data.issued, true);
+  assert.equal((await core.getOrder(email)).key, accts[0].key);
+  assert.deepEqual(await core.store().get(`keys:${email}`, { type: 'json' }), [accts[0].key]);
+  assert.equal((await core.getOrderByKey(accts[0].key)).orders, 1);
+});
+
 test('a store error before issuing is a 5xx (the processor retries), never an ack', async () => {
   const ref = 'store-down';
   await core.putPending('nowpayments', ref, { email: 'down@test.dev', tier: 'week' });

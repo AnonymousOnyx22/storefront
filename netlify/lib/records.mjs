@@ -3,7 +3,7 @@
 // whatever key was saved last. here the email record only follows the key
 // it already points at, so acting on a second key never hides the first.
 import {
-  store, getOrder, getOrderByKey, orderId, orderKeyId, keyId, normEmail, normKey, isKey,
+  store, getOrder, getOrderByKey, readKeyRecord, orderId, orderKeyId, keyId, normEmail, normKey, isKey,
 } from './core.mjs';
 
 const strong = { consistency: 'strong' };
@@ -25,20 +25,20 @@ export async function loadByKey(raw) {
   return acct && acct.key === key ? acct : null;
 }
 
-// every key an email holds: its email record plus the keys:{email} index
+// every key an email holds: its email record plus the keys:{email} index.
+// a store error throws: revoke all:true must never skip a key it could not read.
 export async function keysForEmail(email) {
   const e = normEmail(email);
   const out = [];
   const seen = new Set();
   const primary = await getOrder(e);
   if (primary && primary.key) { out.push(primary); seen.add(primary.key); }
-  let list = [];
-  try { list = (await store().get(`keys:${e}`, { type: 'json', consistency: 'strong' })) || []; } catch (err) { list = []; }
+  const list = (await store().get(`keys:${e}`, { type: 'json', consistency: 'strong' })) || [];
   for (const k of list) {
-    if (seen.has(k)) continue;
-    const a = await loadByKey(k);
+    if (seen.has(k) || !isKey(k)) continue;
+    const a = await readKeyRecord(k);
     // a stale index entry never pulls in a key held by another address
-    if (a && normEmail(a.email) === e) { out.push(a); seen.add(a.key); }
+    if (a && a.key === k && normEmail(a.email) === e) { out.push(a); seen.add(a.key); }
   }
   return out;
 }

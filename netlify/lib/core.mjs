@@ -428,8 +428,10 @@ export async function markFulfilled(provider, ref) {
 
 // strong reads: a buyer can activate or open their download link within seconds
 // of paying, and the default eventual reads will occasionally miss the write.
+// a store error throws: read as "no record", it let a write move the email
+// record over a key that only lived there, and the webhook mint a second key.
 export async function getOrder(email) {
-  try { return await store().get(orderId(email), { type: 'json', consistency: 'strong' }); } catch (e) { return null; }
+  return store().get(orderId(email), { type: 'json', consistency: 'strong' });
 }
 
 export async function getOrderByKey(key) {
@@ -473,16 +475,16 @@ const cents = n => Math.round(Number(n) * 100) / 100;
 const strong = { consistency: 'strong' };
 
 /* every key record an email holds. keys:{email} is the index; the email
-   record is folded in so keys from before the index still count. */
+   record is folded in so keys from before the index still count. a store
+   error throws: a key missed here makes a renewal mint a second key. */
 export async function keysFor(email) {
   email = normEmail(email);
   const s = store();
-  let list = [];
-  try { list = (await s.get(`keys:${email}`, { type: 'json', ...strong })) || []; } catch (e) { list = []; }
+  let list = (await s.get(`keys:${email}`, { type: 'json', ...strong })) || [];
   const cur = await getOrder(email);
   if (cur && cur.key && !list.includes(cur.key)) list = [cur.key, ...list];
   const recs = await Promise.all(list.map(k =>
-    s.get(orderKeyId(k), { type: 'json', ...strong }).catch(() => null)));
+    s.get(orderKeyId(k), { type: 'json', ...strong })));
   return recs
     .map((a, i) => a || (cur && cur.key === list[i] ? cur : null))
     .filter(a => a && a.key && normEmail(a.email) === email);
@@ -585,23 +587,24 @@ async function keepLegacy(s, current, nextKey) {
 /* write a planned record. the email record only moves to this key when it
    points nowhere, at this key, at a key that is no longer usable, or at an
    older key for the same product; every key stays reachable by key and
-   keys:{email} lists them all. same input, same writes, so a retry is safe. */
+   keys:{email} lists them all. same input, same writes, so a retry is safe.
+   the key's own records go first and the email record last: a crash
+   halfway leaves a key the retry finds by key and finishes, never a key
+   seen only through the email record and planned again as a renewal. */
 export async function commitIssue(acct) {
   const s = store();
   const email = acct.email;
   const current = await getOrder(email);
   const takeOver = !current || current.key === acct.key || !isActive(current)
     || productOf(current) === productOf(acct);
-  if (takeOver) {
-    await keepLegacy(s, current, acct.key);
-    await s.setJSON(orderId(email), acct, strong);
-  }
-  await s.set(keyId(acct.key), email, strong);
+  if (takeOver) await keepLegacy(s, current, acct.key);
   await s.setJSON(orderKeyId(acct.key), acct, strong);
-  try {
-    const list = (await s.get(`keys:${email}`, { type: 'json', ...strong })) || [];
-    if (!list.includes(acct.key)) await s.setJSON(`keys:${email}`, [...list, acct.key].slice(-50), strong);
-  } catch (e) { /* the list is a convenience index; the key records are the truth */ }
+  await s.set(keyId(acct.key), email, strong);
+  // renewals, refunds and /resend find keys through this index, so a failed
+  // write throws and the retry adds it.
+  const list = (await s.get(`keys:${email}`, { type: 'json', ...strong })) || [];
+  if (!list.includes(acct.key)) await s.setJSON(`keys:${email}`, [...list, acct.key].slice(-50), strong);
+  if (takeOver) await s.setJSON(orderId(email), acct, strong);
   return acct;
 }
 
@@ -638,12 +641,12 @@ export async function issueOrder(email, tier, existing = null, opts = {}) {
 export async function saveOrder(acct) {
   const s = store();
   const current = await getOrder(acct.email);
-  if (!current || current.key === acct.key || (!isActive(current) && isActive(acct))) {
-    await keepLegacy(s, current, acct.key);
-    await s.setJSON(orderId(acct.email), acct, strong);
-  }
-  await s.set(keyId(acct.key), acct.email, strong);
+  const takeOver = !current || current.key === acct.key || (!isActive(current) && isActive(acct));
+  if (takeOver) await keepLegacy(s, current, acct.key);
+  // the per-key record is the truth (activate, refunds read it): it goes first.
   await s.setJSON(orderKeyId(acct.key), acct, strong);
+  await s.set(keyId(acct.key), acct.email, strong);
+  if (takeOver) await s.setJSON(orderId(acct.email), acct, strong);
   return acct;
 }
 

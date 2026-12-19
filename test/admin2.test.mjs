@@ -204,3 +204,13 @@ test('the key list for an email never includes a key another address holds', asy
   assert.equal(r.data.count, 1);
   assert.equal((await core.getOrderByKey(theirs.key)).revoked, false);
 });
+
+test('retier refuses retired tiers', async () => {
+  const a = await core.issueKey('retier-retired@test.dev', 'month', null);
+  for (const tier of ['quarter', 'once', 'basalt-month']) {
+    const r = await admin({ action: 'retier', key: a.key, tier });
+    assert.equal(r.status, 400, tier);
+    assert.equal(r.data.error, 'bad_tier', tier);
+    assert.equal((await core.getOrderByKey(a.key)).tier, 'month', tier);
+  }
+});

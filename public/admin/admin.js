@@ -491,6 +491,10 @@
         '<div class="adm-inline">' +
           '<label>tier</label>' +
           '<select id="detailTier">' +
+            /* a retired tier has no option below: show it, so the select does
+               not silently fall back to day */
+            (['day', 'week', 'month', 'life', 'flint-day', 'flint-week', 'flint-month', 'flint-life'].indexOf(r.tier) < 0
+              ? '<option value="' + esc(r.tier) + '" selected disabled>' + esc(r.tier) + ' (retired)</option>' : '') +
             '<optgroup label="onyx">' +
             '<option value="day"' + (r.tier === 'day' ? ' selected' : '') + '>day</option>' +
             '<option value="week"' + (r.tier === 'week' ? ' selected' : '') + '>week</option>' +
