@@ -468,8 +468,24 @@ export async function markFulfilled(provider, ref) {
 // of paying, and the default eventual reads will occasionally miss the write.
 // a store error throws: read as "no record", it let a write move the email
 // record over a key that only lived there, and the webhook mint a second key.
-export async function getOrder(email) {
-  return store().get(orderId(email), { type: 'json', consistency: 'strong' });
+// the email record is a copy: when its key has its own record (the one
+// written first), that record is the answer, so a copy left behind by a
+// failed last write never stands in for the key.
+// key: the caller's key. only then is an unparseable email record read past,
+// through that key's own record; a store error still throws.
+export async function getOrder(email, key) {
+  const s = store();
+  let cur;
+  try {
+    cur = await s.get(orderId(email), { type: 'json', consistency: 'strong' });
+  } catch (e) {
+    if (!(key && e && e.name === 'SyntaxError')) throw e;
+    const own = await readKeyRecord(key);
+    return own && normEmail(own.email) === normEmail(email) ? own : null;
+  }
+  if (!cur || !cur.key) return cur;
+  const own = await s.get(orderKeyId(cur.key), { type: 'json', consistency: 'strong' });
+  return own && normEmail(own.email) === normEmail(cur.email) ? own : cur;
 }
 
 export async function getOrderByKey(key) {
