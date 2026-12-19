@@ -361,14 +361,25 @@ async function settle(reseller, j, minted) {
   });
 }
 
-/* key emails go on the mail queue first, so a kill cannot lose one; then as
-   many as time allows go out now, one at a time (resend rate limit), and
-   leave the queue. the rest go out with the next mail queue run. */
-async function mailKeys(j, minted, started) {
-  const s = store();
+/* the keys of an order that are with the buyer they were bought for */
+const deliveredOf = (j, minted) => {
   const want = new Map(j.plan.filter(p => p.email).map(p => [p.key, p.email]));
-  const mine = minted.filter(a => want.get(a.key) === a.email);
-  for (const a of mine) await queueEmail(a, { kind: 'key' }, `reseller order ${j.id}`);
+  return minted.filter(a => want.get(a.key) === a.email);
+};
+
+/* key emails go on the mail queue before the order is marked done, so a
+   kill after that cannot lose one. mailq:<key> is one record per key, so
+   queueing again on a later run is safe. throws if any write failed. */
+async function queueKeys(j, mine) {
+  const ok = await Promise.all(mine.map(a => queueEmail(a, { kind: 'key' }, `reseller order ${j.id}`)));
+  if (ok.includes(false)) throw Object.assign(new Error('mail queue write failed'), { code: 'mailq_failed' });
+}
+
+/* as many queued key emails as time allows go out now, one at a time
+   (resend rate limit), and leave the queue. the rest go out with the next
+   mail queue run. */
+async function sendKeys(mine, started) {
+  const s = store();
   for (const a of mine) {
     if (Date.now() - started >= mint.budgetMs + 2000) break;
     const sent = await sendKeyEmail(a);
@@ -422,10 +433,23 @@ async function runOrder(reseller, oid) {
     // out of time with tries left: the next run finishes it, nothing refunded yet
     if ((short || unhandedOf(j, minted)) && !failure && j.attempts < mint.attempts) return pending({ minted: minted.length, qty: j.qty });
 
+    const mine = deliveredOf(j, minted);
+    try { await queueKeys(j, mine); } catch (e) {
+      // nothing is marked done until every buyer's email is on the queue
+      console.error('slate reseller: key emails not queued', e && e.message);
+      return pending({ minted: minted.length, qty: j.qty });
+    }
     const out = await settle(cur, j, minted);
     if (out.busy) return pending({ minted: minted.length, qty: j.qty });
     if (out.missing) return { status: 401, body: { error: 'invalid_token' } };
-    await mailKeys(j, minted, started);
+    if (out.status === 409) {
+      // the charge is no longer on record: hold the emails and tell staff
+      await Promise.all(mine.map(a => s.delete(`mailq:${a.key}`).catch(() => {})));
+      await notify('RESELLER ORDER NOT ON RECORD', [`reseller: ${j.name}`, `order: ${oid}`, `${minted.length} key(s) minted, emails held`,
+        'the charge is missing from the reseller record: check it before sending or revoking these keys'], 'error').catch(() => {});
+      return { status: out.status, body: out.body };
+    }
+    await sendKeys(mine, started);
     if (out.settledNow) {
       if (failure) console.error('slate reseller: mint failed', failure);
       if (short) {
