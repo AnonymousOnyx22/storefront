@@ -219,6 +219,58 @@ test('closing a ticket locks members out but keeps the bot in', async () => {
   assert.deepEqual(interactions.lockOverwrites([{ id: 'a', type: 1 }], 'a'), [{ id: 'a', type: 1 }]);
 });
 
+// closes channel `id` as staff, with `msgs` as discord's answer for its messages
+async function closeWith(id, msgs) {
+  route = c => {
+    if (c.method === 'GET' && c.url.endsWith(`/channels/${id}`)) return jsonRes(200, { id, name: `t-${id}`, parent_id: 'cat-open', permission_overwrites: [{ id: 'u1', type: 1, allow: '3072', deny: '0' }] });
+    if (c.method === 'GET' && c.url.includes(`/channels/${id}/messages`)) return jsonRes(200, msgs);
+    if (c.method === 'PATCH') return jsonRes(200, {});
+    // anything that is not discord is the dead store of the next test
+    if (!c.url.startsWith('https://discord.com') && !c.url.startsWith('https://discord.example')) return new Response('denied', { status: 401 });
+    return new Response(null, { status: 204 });
+  };
+  const c = ctx();
+  await interactions.default(signed({
+    ...base, type: 3, channel_id: id, member: { user: { id: 'staff' }, roles: ['role-staff'], permissions: '0' },
+    data: { custom_id: 'ticket:close' },
+  }), c);
+  await c.done();
+  return calls.find(x => x.url.endsWith(`/webhooks/${APP}/itok`)).body;
+}
+
+test('a transcript cut at discord\'s 100 message limit is marked as cut', async () => {
+  const msgs = Array.from({ length: 100 }, (_, i) => ({ id: String(i), timestamp: new Date().toISOString(), author: { id: 'u1', username: 'b' }, content: `m${i}` }));
+  const out = await closeWith('chan-long', msgs);
+  assert.match(out.embeds[0].description, /A transcript was saved/);
+  const t = await store().get('transcript:chan-long', { type: 'json' });
+  assert.equal(t.truncated, true);
+  assert.equal(t.messages.length, 100);
+  calls = [];
+  await closeWith('chan-short', [{ id: '1', author: { id: 'u1', username: 'b' }, content: 'hi' }]);
+  assert.equal((await store().get('transcript:chan-short', { type: 'json' })).truncated, false);
+});
+
+test('a transcript that could not be stored is not reported as saved', async () => {
+  const ctxRaw = process.env.NETLIFY_BLOBS_CONTEXT;
+  const dead = JSON.parse(Buffer.from(ctxRaw, 'base64').toString('utf8'));
+  dead.edgeURL = 'https://blobs.invalid';
+  dead.uncachedEdgeURL = 'https://blobs.invalid';
+  process.env.DISCORD_WEBHOOK_ERRORS = 'https://discord.example/api/webhooks/1/x';
+  process.env.NETLIFY_BLOBS_CONTEXT = Buffer.from(JSON.stringify(dead)).toString('base64');
+  let out;
+  try {
+    out = await closeWith('chan-nostore', []);
+  } finally {
+    process.env.NETLIFY_BLOBS_CONTEXT = ctxRaw;
+    delete process.env.DISCORD_WEBHOOK_ERRORS;
+  }
+  assert.match(out.embeds[0].description, /could not be saved/);
+  assert.doesNotMatch(out.embeds[0].description, /A transcript was saved/);
+  const alert = calls.find(x => x.url.startsWith('https://discord.example/'));
+  assert.ok(alert, 'staff were alerted');
+  assert.match(alert.body.embeds[0].title, /TRANSCRIPT NOT SAVED/);
+});
+
 test('non staff cannot close a ticket', async () => {
   const res = await interactions.default(signed({
     ...base, type: 3, channel_id: 'c', member: { user, roles: [], permissions: 'junk' },

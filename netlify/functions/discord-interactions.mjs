@@ -339,24 +339,28 @@ async function closeTicket(channelId, user, closedCat, appId) {
   }
 
   // transcript: kept for 180 days as evidence for disputes and refunds
-  const transcript = (msgs.ok && Array.isArray(msgs.data) ? msgs.data : []).slice().reverse().map(m => ({
+  const got = msgs.ok && Array.isArray(msgs.data) ? msgs.data : [];
+  const transcript = got.slice().reverse().map(m => ({
     at: m.timestamp, author: m.author?.username || '?', authorId: m.author?.id || null,
     content: String(m.content || '').slice(0, 2000),
     embeds: (m.embeds || []).map(e => [e.title, e.description].filter(Boolean).join(': ')).slice(0, 3),
   }));
   const s = store();
-  await Promise.all([
+  const [saved] = await Promise.all([
     s.setJSON(`transcript:${channelId}`, {
       channelId, name: ch.data.name || null, closedBy: user.id, closedAt: Date.now(), members, messages: transcript,
-    }).catch(() => {}),
+      // discord answers at most 100: older messages, the first ones, are not in it
+      truncated: got.length >= 100, readFailed: !msgs.ok,
+    }).then(() => true, () => false),
     s.setJSON(`dticket:closed:${channelId}`, { channelId, closedAt: Date.now() }).catch(() => {}),
     ...members.map(id => s.delete(userTicketId(id)).catch(() => {})),
   ]);
+  if (!saved) await notify('DISCORD TRANSCRIPT NOT SAVED', [`ticket ${ch.data.name || channelId} was closed but its transcript could not be stored. the channel is deleted in 7 days.`], 'error').catch(() => {});
 
   return respond(CHANNEL_MSG, {
     embeds: [{
       title: 'Ticket Closed',
-      description: `Closed by <@${user.id}>. A transcript was saved. This channel is deleted after 7 days.`,
+      description: `Closed by <@${user.id}>. ${saved ? 'A transcript was saved.' : 'The transcript could not be saved; staff were told.'} This channel is deleted after 7 days.`,
       color: 0x8c8c8c,
       timestamp: new Date().toISOString(),
     }],
