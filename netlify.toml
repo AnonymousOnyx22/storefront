@@ -3,6 +3,13 @@
 [build]
   publish = "public"
   functions = "netlify/functions"
+  # the tests run on every build; a failing test fails the build, and a failed
+  # build is never published. env -i: the tests never see the site's real keys
+  # or webhooks. same suite as `npm test`, run by the node binary itself so it
+  # needs no npm or version-manager env inside env -i.
+  # preflight (offline) runs only in production and only when
+  # PREFLIGHT_IN_BUILD=1 is set in the netlify UI (needs secrets scoped to Builds).
+  command = "env -i PATH=\"$PATH\" HOME=\"$HOME\" \"$(node -p process.execPath)\" --test test/*.test.mjs && if [ \"$CONTEXT\" = production ] && [ \"$PREFLIGHT_IN_BUILD\" = 1 ]; then node scripts/preflight.mjs --env-only; fi"
 
 [functions]
   node_bundler = "esbuild"
