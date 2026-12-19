@@ -1,7 +1,7 @@
 // small helpers for the public endpoints (health, widget, hit, telemetry, ticket,
 // version, update-check).
 import { createHmac } from 'node:crypto';
-import { clientIp } from './core.mjs';
+import { clientIp, hashSalt } from './core.mjs';
 
 /* rate limit keys must not hold raw ip addresses, since they sit in the blob
    store. a keyed hash still tells two callers apart but cannot be reversed by
@@ -9,8 +9,7 @@ import { clientIp } from './core.mjs';
 export function ipTag(event) {
   const ip = clientIp(event);
   if (ip === 'unknown') return 'unknown';
-  const salt = process.env.IP_HASH_SALT || process.env.ADMIN_TOKEN || 'slate-ip';
-  return createHmac('sha256', salt).update(ip).digest('hex').slice(0, 16);
+  return createHmac('sha256', hashSalt()).update(ip).digest('hex').slice(0, 16);
 }
 
 /* an in-memory limiter for endpoints that must not write a blob on every hit

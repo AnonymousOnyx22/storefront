@@ -299,3 +299,19 @@ test('opening a ticket answers discord at once and finishes in a follow-up', asy
     for (const k of ['DISCORD_APP_PUBLIC_KEY', 'DISCORD_APP_ID', 'DISCORD_BOT_TOKEN', 'DISCORD_OPEN_TICKETS_CATEGORY', 'DISCORD_GUILD_ID']) delete process.env[k];
   }
 });
+
+test('rate counter names hold no ip, email or key', async () => {
+  const a = 'signin:a@b.co:203.0.113.9';
+  const b = 'activate:key:SLT-AAAA-BBBB-CCCC-DDDD';
+  for (let i = 0; i < 5; i++) { await core.limited(a, 5); await core.limited(b, 5); }
+  const { blobs } = await core.store().list({ prefix: 'rl:' });
+  const names = blobs.map(x => x.key);
+  assert.ok(names.length >= 2);
+  for (const n of names) {
+    assert.ok(!n.includes('203.0.113.9') && !n.includes('a@b.co') && !n.includes('SLT-'), n);
+    assert.match(n, /^rl:[a-z]+:[0-9a-f]{32}$/);
+  }
+  assert.ok(names.some(n => n.startsWith('rl:signin:')) && names.some(n => n.startsWith('rl:activate:')));
+  assert.equal(await core.overLimit(a, 5, 60_000), true, 'overLimit reads the same counter');
+  assert.equal(await core.overLimit('signin:other@b.co:203.0.113.9', 5, 60_000), false);
+});

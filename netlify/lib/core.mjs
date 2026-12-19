@@ -790,7 +790,7 @@ export function adminTokenOk(headers = {}) {
 /* read a rate counter without adding to it. */
 export async function overLimit(key, max, windowMs) {
   try {
-    const rec = await store().get(`rl:${key}`, { type: 'json' });
+    const rec = await store().get(rlId(key), { type: 'json' });
     return Boolean(rec && Date.now() - rec.t <= windowMs && Number(rec.n) >= max);
   } catch (e) { return false; }
 }
@@ -1190,8 +1190,29 @@ export function clientIp(event) {
   return /^[0-9a-f:.]{3,45}$/i.test(ip) ? ip : 'unknown';
 }
 
+/* the secret behind every keyed hash of an ip or address kept in the store
+   (rate counters, ipTag, the terms record). IP_HASH_SALT only: the admin
+   token is not reused, so rotating it changes no stored hash. without it
+   the hashes still work but use a public constant. */
+let warnedSalt = false;
+export const hashSalt = () => {
+  const s = process.env.IP_HASH_SALT;
+  if (s) return s;
+  if (!warnedSalt) { warnedSalt = true; console.error('slate: IP_HASH_SALT is not set; ip hashes use a public constant'); }
+  return 'slate-ip';
+};
+export const hashTag = (v, n = 32) => createHmac('sha256', hashSalt()).update(String(v)).digest('hex').slice(0, n);
+
+/* a rate counter's blob name: the namespace (checkout, resend, ...) and a
+   keyed hash of the rest, so no ip, email or key sits in a blob name. */
+function rlId(key) {
+  const s = String(key);
+  const i = s.indexOf(':');
+  return `rl:${i > 0 ? s.slice(0, i) : 'x'}:${hashTag(s)}`;
+}
+
 export async function limited(key, max = 12, windowMs = 60_000) {
-  const id = `rl:${key}`;
+  const id = rlId(key);
   const now = Date.now();
   let rec = null;
   try {
