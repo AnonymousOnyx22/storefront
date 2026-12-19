@@ -247,14 +247,16 @@ function say(box, html) { box.insertAdjacentHTML('beforeend', `<div>${html}</div
     }
   }
 
-  /* payment methods: ask the backend which processors are live. on a static
-     preview this 404s and the page keeps its demo copy. */
+  /* payment methods: ask the backend which processors are live, and show
+     only those. nothing live, or no answer: say so up front. a local preview
+     keeps its demo path quietly. */
   const methods = $('#payMethods');
   let provider = null;
+  const unavailable = () => { if (!LOCAL) say(status, humanError('no_payment')); };
   fetch('/.netlify/functions/checkout')
     .then(r => r.json())
     .then(j => {
-      if (!j || !j.live || !j.live.length) return;
+      if (!j || !j.live || !j.live.length) { unavailable(); return; }
       if (methods && j.methods && j.methods.length) {
         const PAY_ICON = {
           paypal: ['PayPal', '<svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none"><path d="M7.4 21.5l.6-3.8h-2L8.6 3h6c2.5 0 4.2 1.6 3.8 4-.5 3-3 4.5-5.8 4.5H11l-1 6.5H7.4z" fill="#009cde"/><path d="M9.2 14.5l.6-3.8h1.8c1.8 0 3.3-.8 3.6-3 .2-1.5-.8-2.5-2.5-2.5h-3L7.4 18h2.4l-.6 3.5" fill="#003087" opacity=".6"/></svg>'],
@@ -270,6 +272,7 @@ function say(box, html) { box.insertAdjacentHTML('beforeend', `<div>${html}</div
         };
         const icons = j.methods.map(m => { const p = PAY_ICON[m]; return p ? `<span class="pay-icon" data-pay="${esc(m)}">${p[1]}${p[0]}</span>` : `<span class="pay-icon" data-pay="${esc(m)}">${esc(m)}</span>`; }).join('');
         methods.innerHTML = `<div class="co-pay-track">${icons}${icons}</div>`;
+        methods.hidden = false;
       }
       provider = j.live[0];
       /* more than one processor live: let the buyer pick, otherwise every
@@ -296,7 +299,7 @@ function say(box, html) { box.insertAdjacentHTML('beforeend', `<div>${html}</div
         methods.after(pick);
       }
     })
-    .catch(() => {});
+    .catch(unavailable);
 
   function inboxFor(acct, email, local) {
     const exp = expiresAt(acct);
