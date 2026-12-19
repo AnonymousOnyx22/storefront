@@ -14,7 +14,7 @@ import {
   TIERS, tierOf, maskKey, maskEmail, json, getOrder, planOrder, planIssue, commitIssue,
   readPending, dropPending, claimPayment, releaseClaim, readIntent, writeIntent,
   normEmail, notify, siteUrl, alreadyFulfilled, markFulfilled, saveOrder, touch,
-  deliverEmail, queueEmail, store, limited, mdSafe, clientIp, serve, keysFor, isActive, readKeyRecord,
+  deliverEmail, queueEmail, store, limited, mdSafe, clientIp, serve, keysFor, isActive, readKeyRecord, expiresAt,
 } from '../lib/core.mjs';
 import { providerById, paypalCaptureOf } from '../lib/payments.mjs';
 import { removeRole } from '../lib/discord.mjs';
@@ -65,6 +65,7 @@ function refOf(providerId, body) {
 }
 
 const productOfTier = id => tierOf(id)?.product || null;
+const DAY = 864e5;
 
 const handle = async event => {
   if (event.httpMethod !== 'POST') return json(405, { error: 'method_not_allowed' });
@@ -103,7 +104,7 @@ const handle = async event => {
   try { body = JSON.parse(raw); } catch (e) { return json(400, { error: 'bad_json' }); }
   if (!body || typeof body !== 'object') return json(400, { error: 'bad_json' });
 
-  // money taken back: revoke the key it paid for.
+  // money taken back: take back what it paid for.
   const clawback = clawbackOf(provider.id, body);
   if (clawback) return handleClawback(provider.id, clawback);
 
@@ -201,6 +202,67 @@ const absorbed = a => {
   return Boolean(h && /already permanent, kept\)$/.test(String(h.note || '')));
 };
 
+/* what a planned record does to the key it lands on. saved with the payment
+   (intent.effects, the cap: index) before anything is written, so a refund
+   takes back exactly that and nothing the key had before:
+   - created: a key this payment minted. revoked, or only shortened when a
+     later payment that still stands renewed it.
+   - absorbed: already permanent, nothing added. left as it is.
+   - changed: an existing key renewed or upgraded. the added time comes off
+     and the tier goes back to the one it had. */
+export function payEffect(prev, next) {
+  const base = { key: next.key, newTier: next.tier, newEnd: expiresAt(next), at: Number(next.paidAt) || Date.now() };
+  if (!prev) return { ...base, kind: 'created' };
+  if (absorbed(next)) return { key: next.key, kind: 'absorbed' };
+  return {
+    ...base, kind: 'changed',
+    prevTier: prev.tier, prevStarted: prev.started, prevResets: prev.resets ?? null,
+    prevEnd: isActive(prev) ? expiresAt(prev) : null,
+  };
+}
+
+function shorten(acct, ms, tier, resets) {
+  const end = expiresAt(acct) - Math.max(0, ms);
+  if (tier) { acct.tier = tier; acct.resets = resets ?? null; }
+  acct.started = end - TIERS[acct.tier].days * DAY;
+  return 'shortened';
+}
+
+/* undo one payment on one key record (changes acct, writes nothing). answers
+   revoke, shortened, reverted, nothing, or manual (the owner decides). eff is
+   null for a payment saved before effects were kept. */
+export function takeBack(acct, eff, providerId, ref) {
+  const mine = e => e && e.ref === ref && e.provider === providerId;
+  if (!eff) {
+    // older payment: revoke only a key that was never renewed or upgraded.
+    const renewed = (acct.history || []).some(h => h && (h.what === 'repurchase' || h.what === 'upgrade'));
+    return Number(acct.orders || 0) <= 1 && !renewed ? 'revoke' : 'manual';
+  }
+  if (eff.kind === 'absorbed') return 'nothing';
+  const undone = Array.isArray(acct.undone) ? acct.undone : [];
+  const curEnd = expiresAt(acct);
+  if (eff.kind === 'created') {
+    const others = (acct.evidence || []).some(e => e && !mine(e) && !undone.includes(`${e.provider}:${e.ref}`));
+    if (!others) return 'revoke';
+    // a later payment renewed this key and still stands: take off only this one's term.
+    if (eff.newEnd == null || curEnd == null) return 'manual';
+    return shorten(acct, eff.newEnd - eff.at, null);
+  }
+  if (eff.kind !== 'changed' || !TIERS[eff.prevTier]) return 'manual';
+  if (eff.newEnd == null) {
+    // this payment made the key permanent: put back the timed key it was.
+    if (curEnd != null || acct.tier !== eff.newTier) return 'manual';
+    acct.tier = eff.prevTier;
+    acct.started = eff.prevStarted;
+    acct.resets = eff.prevResets ?? null;
+    return 'reverted';
+  }
+  if (curEnd == null) return 'manual';
+  const added = eff.newEnd - Math.max(Number(eff.prevEnd) || 0, eff.at);
+  const back = acct.tier === eff.newTier && TIERS[eff.prevTier].days != null ? eff.prevTier : null;
+  return shorten(acct, added, back, eff.prevResets);
+}
+
 /* a saved plan that was never fully written, picked up by a retry. the key
    records may have moved on since (another payment renewed the key, a
    refund revoked it), so a slot not yet written is planned again from the
@@ -211,6 +273,7 @@ export async function refreshPlan(intent, providerId, ref, paid) {
   const slots = slotsOf(intent.tier, paid);
   if (!Array.isArray(intent.accts) || slots.length !== intent.accts.length) return false;
   const upgrade = Boolean(intent.pending && intent.pending.upgrade);
+  const gift = Boolean(intent.pending && intent.pending.gift);
   let changed = false;
   for (let i = 0; i < slots.length; i++) {
     const a = intent.accts[i];
@@ -220,7 +283,8 @@ export async function refreshPlan(intent, providerId, ref, paid) {
     // and never another key the buyer holds.
     if (upgrade && (!live || live.revoked || normEmail(live.email) !== normEmail(intent.email)
       || productOfTier(live.tier) !== productOfTier(slots[i].tier))) return 'upgrade_lost';
-    const opts = { renew: true, paid: slots[i].paid };
+    // a gift is always its own new key, never a renewal of the recipient's.
+    const opts = { renew: !gift, paid: slots[i].paid };
     let next = null;
     if (live) {
       next = await planIssue(intent.email, slots[i].tier, live, { ...opts, upgrade });
@@ -235,6 +299,8 @@ export async function refreshPlan(intent, providerId, ref, paid) {
       .filter(e => !(e && e.ref === ref && e.provider === providerId));
     next.evidence = [{ ...intent.evidence }, ...prior].slice(0, 10);
     intent.accts[i] = next;
+    // the key the new plan lands on may not be a.key (that one was revoked since).
+    if (Array.isArray(intent.effects)) intent.effects[i] = payEffect(await readKeyRecord(next.key), next);
     changed = true;
   }
   if (changed) intent.keys = intent.accts.map(a => a.key);
@@ -367,22 +433,32 @@ async function fulfilLocked(provider, ref, body, headers, intent, pending, email
       webhookReceivedAt: new Date().toISOString(),
       transmissionId: headers['paypal-transmission-id'] || null,
     };
+    // the money is in from here: point the capture at this order now, so a
+    // refund that lands while the keys are being written finds the order and
+    // waits for its claim instead of answering "no matching key".
+    if (cap.id) await store().setJSON(`cap:${cap.id}`, { keys: [], email, ref, provider: provider.id });
   }
 
   // plan once, save the plan, then write it. a retry reuses the plan.
   if (!intent) {
-    const existing = pending.upgrade ? target : await getOrder(email);
+    // a gift is always its own new key: it never renews, upgrades or lands on
+    // a key the recipient already holds, so taking it back touches only it.
+    const gift = Boolean(pending.gift);
+    const existing = pending.upgrade ? target : gift ? null : await getOrder(email);
     const accts = await planOrder(email, tier, existing, {
       upgrade: Boolean(pending.upgrade),
-      renew: true,
+      renew: !gift,
       paid: Number.isFinite(expected) && expected > 0 ? expected : undefined,
     });
+    // what each record does to its key, read before anything is written.
+    const effects = [];
     for (const a of accts) {
+      effects.push(payEffect(await readKeyRecord(a.key), a));
       a.evidence = [{ ...evidence }, ...(Array.isArray(a.evidence) ? a.evidence : [])].slice(0, 10);
     }
     intent = {
       v: 2, email, tier, ref, provider: provider.id,
-      keys: accts.map(a => a.key), accts, pending, evidence,
+      keys: accts.map(a => a.key), accts, effects, pending, evidence,
       committed: false, at: Date.now(),
     };
     await writeIntent(provider.id, ref, intent);
@@ -418,7 +494,7 @@ async function fulfilLocked(provider, ref, body, headers, intent, pending, email
   }
 
   if (intent.evidence?.captureId) {
-    await store().setJSON(`cap:${intent.evidence.captureId}`, { keys: intent.keys, email, ref, provider: provider.id });
+    await store().setJSON(`cap:${intent.evidence.captureId}`, { keys: intent.keys, effects: intent.effects || null, email, ref, provider: provider.id });
   }
 
   const job = pending.gift && pending.senderEmail ? { kind: 'gift', senderEmail: pending.senderEmail }
@@ -482,7 +558,7 @@ async function finish(provider, ref, { intent, accts, allEmailed, pending, email
     await notify('PAID BUT NOTHING ADDED: key already permanent', [
       `provider: ${provider.id}`, `ref: ${mdSafe(ref)}`, `buyer: ${maskEmail(email)}`,
       `key(s): ${kept.map(a => maskKey(a.key)).join(', ')}`,
-      'the buyer already owns this product for good. refund this payment.',
+      'the buyer already owns this product for good. refund this payment: a refund leaves the permanent key as it is.',
     ], 'error').catch(() => {});
   }
 
@@ -513,25 +589,38 @@ async function finish(provider, ref, { intent, accts, allEmailed, pending, email
 
 /* ---------- refunds, reversals, chargebacks ----------
    paypal sends these once the webhook is subscribed to PAYMENT.CAPTURE.REFUNDED,
-   PAYMENT.CAPTURE.REVERSED and CUSTOMER.DISPUTE.CREATED. nowpayments sends
-   payment_status "refunded", cryptomus status "refund_paid". the keys that
-   money paid for are revoked and the owner is told; a dispute only flags
-   (the owner may win it), and so does a partial refund. a revoked key stays
-   dead: a later purchase mints a fresh key instead of reviving it. */
+   PAYMENT.CAPTURE.REVERSED, CUSTOMER.DISPUTE.CREATED and
+   CUSTOMER.DISPUTE.RESOLVED. nowpayments sends
+   payment_status "refunded", cryptomus status "refund_paid". what that
+   payment added is taken back (see takeBack) and the owner is told; a
+   dispute only flags (the owner may win it), and so does a partial refund.
+   a dispute decided for the buyer takes the payment back. a revoked key
+   stays dead: a later purchase mints a fresh key instead of reviving it. */
+// a refund object's capture: its rel=up link, never an order's link.
+const captureOfRefund = r => {
+  const up = (r.links || []).find(l => l && l.rel === 'up' && /\/payments\/captures\/[^/]+$/.test(String(l.href || '')));
+  return up ? String(up.href).split('/').pop() : null;
+};
+
 function clawbackOf(providerId, body) {
   if (providerId === 'paypal') {
     const t = body.event_type || '';
     const r = body.resource || {};
-    if (t === 'PAYMENT.CAPTURE.REVERSED') return { kind: 'reversal', captureId: r.id, orderRef: r.custom_id || null, revoke: true };
+    // a reversal's resource is a refund object, like a refund's: r.id is the
+    // refund's own id. fall back to r.id only for a capture-shaped resource.
+    if (t === 'PAYMENT.CAPTURE.REVERSED') return { kind: 'reversal', captureId: captureOfRefund(r) || r.id || null, orderRef: r.custom_id || null, revoke: true };
     if (t === 'PAYMENT.CAPTURE.REFUNDED') {
-      const up = (r.links || []).find(l => l.rel === 'up');
-      const captureId = up?.href ? up.href.split('/').pop() : null;
+      const captureId = captureOfRefund(r);
       const total = r.seller_payable_breakdown?.total_refunded_amount?.value ?? r.amount?.value;
       return { kind: 'refund', captureId, orderRef: r.custom_id || null, refunded: total == null ? null : Number(total), revoke: true };
     }
     if (t === 'CUSTOMER.DISPUTE.CREATED') {
       const tx = (r.disputed_transactions || [])[0] || {};
       return { kind: 'dispute', captureId: tx.seller_transaction_id, revoke: false };
+    }
+    if (t === 'CUSTOMER.DISPUTE.RESOLVED' && r.dispute_outcome?.outcome_code === 'RESOLVED_BUYER_FAVOUR') {
+      const tx = (r.disputed_transactions || [])[0] || {};
+      return { kind: 'dispute lost', captureId: tx.seller_transaction_id || null, revoke: true };
     }
     return null;
   }
@@ -545,6 +634,14 @@ function clawbackOf(providerId, body) {
 }
 
 async function handleClawback(providerId, c) {
+  // a paypal refund often carries no custom_id: the capture index names the
+  // order, so the claim below and the intent lookup still work.
+  if (!c.orderRef && c.captureId) {
+    try {
+      const idx = await store().get(`cap:${c.captureId}`, { type: 'json', consistency: 'strong' });
+      if (idx && idx.provider === providerId && idx.ref) c.orderRef = String(idx.ref);
+    } catch (e) { return json(500, { error: 'store_unavailable' }); }
+  }
   // never at the same time as the payment's own fulfilment: a refund read
   // halfway through issuing would miss the keys it is about to write.
   const lockRef = c.orderRef || null;
@@ -556,9 +653,17 @@ async function handleClawback(providerId, c) {
   }
 }
 
+/* a refund given by hand or a dispute settled outside paypal: the admin
+   console takes one payment back exactly like the webhook does. */
+export function undoPayment(providerId, ref) {
+  return handleClawback(providerId, { kind: 'manual refund', orderRef: ref, revoke: true });
+}
+
 async function clawback(providerId, c) {
   let keys = [];
   let owner = null;
+  let effects = null;
+  let payAmt = null;
   let onlyThisPayment = false;
   let closed = false;
   try {
@@ -566,11 +671,15 @@ async function clawback(providerId, c) {
       const idx = await store().get(`cap:${c.captureId}`, { type: 'json', consistency: 'strong' });
       keys = idx?.keys || [];
       owner = idx?.email || null;
+      if (Array.isArray(idx?.effects)) effects = idx.effects;
     }
     if (c.orderRef) {
       const idx = await readIntent(providerId, c.orderRef);
       if (!keys.length) keys = idx?.keys || [];
       owner = owner || idx?.email || null;
+      if (!effects && Array.isArray(idx?.effects)) effects = idx.effects;
+      // the whole payment's amount, which the per-key evidence (cut to 10) may have lost.
+      payAmt = idx?.evidence?.amount ?? null;
       // the money went back before the keys were all written: close the
       // order so a retried payment callback can never issue them now, and
       // touch only the keys this payment had already written.
@@ -602,7 +711,7 @@ async function clawback(providerId, c) {
   const lockEmail = owner ? normEmail(owner) : null;
   if (lockEmail && !(await claimPayment('email', lockEmail))) return json(503, { error: 'busy' });
   try {
-    return await revokeKeys(providerId, c, keys, onlyThisPayment, closed);
+    return await revokeKeys(providerId, c, keys, onlyThisPayment, closed, effects, payAmt);
   } catch (e) {
     console.error('slate webhook: clawback failed', providerId, e && e.message);
     return json(500, { error: 'store_unavailable' });
@@ -611,9 +720,11 @@ async function clawback(providerId, c) {
   }
 }
 
-async function revokeKeys(providerId, c, keys, onlyThisPayment, closed) {
+async function revokeKeys(providerId, c, keys, onlyThisPayment, closed, effects = null, payAmt = null) {
   const done = [];
+  const manual = [];
   let partial = false;
+  const mark = `${providerId}:${c.orderRef}`;
   for (const key of keys) {
     // a read error throws: answering 200 on a key that could not be read
     // would leave a refunded key working.
@@ -624,37 +735,56 @@ async function revokeKeys(providerId, c, keys, onlyThisPayment, closed) {
     if (revoke && c.kind === 'refund' && c.refunded != null && c.captureId) {
       // a partial refund (goodwill credit) flags the key instead of killing it.
       const ev = (acct.evidence || []).find(e => e && e.captureId === c.captureId);
-      const paidAmt = Number(ev?.amount);
+      const paidAmt = Number(payAmt ?? ev?.amount);
       if (Number.isFinite(paidAmt) && c.refunded + 0.005 < paidAmt) { revoke = false; partial = true; }
     }
     if (revoke) {
-      if (!acct.revoked) {
-        const roleId = process.env.DISCORD_VERIFIED_ROLE_ID || '';
-        // the same discord account may hold another live key: keep the role then.
-        // read before the revoke is saved: a store error throws here and the
-        // retry does the whole key again, role included.
-        const other = acct.discordId && roleId
-          && (await keysFor(acct.email)).some(o => o.key !== acct.key && o.discordId === acct.discordId && isActive(o));
-        acct.revoked = true;
-        acct.revokedAt = Date.now();
-        acct.revokedReason = c.kind;
-        touch(acct, 'revoked', `${providerId} ${c.kind}`);
+      const undone = Array.isArray(acct.undone) ? acct.undone : [];
+      // a retried refund: this payment was already taken back on this key.
+      if (c.orderRef && undone.includes(mark)) { done.push(`${maskKey(key)} (already done)`); continue; }
+      const eff = effects ? (effects.find(x => x && x.key === key) || { kind: 'unknown' }) : null;
+      const how = takeBack(acct, eff, providerId, c.orderRef);
+      if (how === 'revoke') {
+        if (!acct.revoked) {
+          const roleId = process.env.DISCORD_VERIFIED_ROLE_ID || '';
+          // the same discord account may hold another live key: keep the role then.
+          // read before the revoke is saved: a store error throws here and the
+          // retry does the whole key again, role included.
+          const other = acct.discordId && roleId
+            && (await keysFor(acct.email)).some(o => o.key !== acct.key && o.discordId === acct.discordId && isActive(o));
+          acct.revoked = true;
+          acct.revokedAt = Date.now();
+          acct.revokedReason = c.kind;
+          if (c.orderRef) acct.undone = [...undone, mark].slice(-20);
+          touch(acct, 'revoked', `${providerId} ${c.kind}`);
+          await saveOrder(acct);
+          if (acct.discordId && roleId && !other) await removeRole(acct.discordId, roleId).catch(() => {});
+        }
+      } else if (how === 'manual') {
+        touch(acct, 'flagged', `${providerId} ${c.kind}: key had other payments, adjust by hand`);
         await saveOrder(acct);
-        if (acct.discordId && roleId && !other) await removeRole(acct.discordId, roleId).catch(() => {});
+        manual.push(maskKey(key));
+      } else {
+        // shortened, reverted or nothing: the key keeps what it had before this payment.
+        if (c.orderRef) acct.undone = [...undone, mark].slice(-20);
+        touch(acct, 'refund-undo', `${providerId} ${c.kind}: ${how === 'nothing' ? 'nothing to take back' : how}`);
+        await saveOrder(acct);
       }
+      done.push(`${maskKey(key)} ${how === 'revoke' ? 'revoked' : how === 'nothing' ? 'left as it was' : how}`);
     } else {
       touch(acct, 'flagged', `${providerId} ${partial ? 'partial refund' : `${c.kind} opened`}`);
       await saveOrder(acct);
+      done.push(maskKey(key));
     }
-    done.push(maskKey(key));
   }
 
-  const verb = c.revoke && !partial ? 'revoked' : 'flagged';
+  const verb = c.revoke && !partial ? 'taken back' : 'flagged';
   await notify(`PAYMENT ${c.kind.toUpperCase()}${partial ? ' (PARTIAL)' : ''}`, [
     `provider: ${providerId}`,
     done.length
       ? `${verb}: ${done.join(', ')}`
       : `no matching key found automatically (ref ${mdSafe(c.captureId || c.orderRef || 'none')}). check the admin console.`,
+    manual.length ? `check by hand, nothing changed: ${manual.join(', ')}` : '',
     closed ? 'the order was not finished yet; it is now closed and will not issue a key.' : '',
     c.kind === 'dispute' ? 'answer the dispute with the evidence saved on the order.' : '',
   ], 'error').catch(() => {});

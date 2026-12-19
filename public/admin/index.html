@@ -263,10 +263,10 @@
           <div class="adm-pb-bd">
             <p><b>trigger:</b> PayPal dispute or chargeback notification.</p>
             <ol>
-              <li>Revoke the key immediately. Do not wait for dispute resolution.</li>
+              <li>The key is flagged automatically. A chargeback (reversal) or a dispute decided for the buyer takes the payment back by itself. To act before that, use "take back payment" with the payment ref from the evidence file. Do not use "revoke all keys": it also kills keys and time the buyer paid for separately.</li>
               <li>Press evidence on the key: payment ref, paid time, price, terms acceptance (time, browser, IP hash), history and tickets.</li>
               <li>Submit evidence to PayPal within 24 hours: delivery proof (email sent timestamp), digital goods description, ToS acceptance.</li>
-              <li>If the customer contacts Discord: explain the key was revoked due to chargeback. Offer to restore if they withdraw the dispute.</li>
+              <li>If the customer contacts Discord: explain what was taken back and why. If they withdraw the dispute, put it back with restore (a revoked key) or extend (removed days).</li>
               <li>Log the chargeback in activity. Flag the email for future orders.</li>
             </ol>
             <p><b>prevention:</b> Evidence logging is automatic. Email delivery is not stored on the key, so take the send time from the Resend log. ToS covers digital goods non-refund policy.</p>

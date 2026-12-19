@@ -214,3 +214,17 @@ test('retier refuses retired tiers', async () => {
     assert.equal((await core.getOrderByKey(a.key)).tier, 'month', tier);
   }
 });
+
+test('undo-payment takes back one payment like the webhook, and needs a ref', async () => {
+  const email = 'undo@test.dev';
+  const base = await core.issueKey(email, 'month', null);
+  const end = core.expiresAt(base);
+  await core.putPending('paypal', 'ff-1', { email, tier: 'week', price: 14.99 });
+  assert.equal((await admin({ action: 'confirm', ref: 'ff-1', provider: 'paypal' })).status, 200);
+  assert.equal((await admin({ action: 'undo-payment', provider: 'paypal' })).status, 400);
+  const r = await admin({ action: 'undo-payment', ref: 'ff-1', provider: 'paypal' });
+  assert.equal(r.status, 200);
+  const after = await core.getOrderByKey(base.key);
+  assert.equal(after.revoked, false);
+  assert.ok(Math.abs(core.expiresAt(after) - end) < 5000);
+});

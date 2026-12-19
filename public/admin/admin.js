@@ -476,6 +476,7 @@
             ? '<button data-a="unrevoke">restore</button>'
             : '<button data-a="revoke" class="danger">revoke</button>') +
           (others.length ? '<button data-a="revoke-all" class="danger">revoke all keys</button>' : '') +
+          '<button data-a="undo-payment" class="danger">take back payment</button>' +
           '<button data-a="evidence">evidence</button>' +
         '</div>' +
 
@@ -546,7 +547,19 @@
       return;
     }
     if (what === 'revoke' && !confirm('revoke ' + r.key + ' (' + email + ')? this key stops working immediately.')) return;
-    if (what === 'revoke-all' && !confirm('revoke every key ' + email + ' holds? use this for a refund. they all stop working immediately.')) return;
+    if (what === 'revoke-all' && !confirm('revoke every key ' + email + ' holds? this is a ban, not a refund: use take back payment for a refund. they all stop working immediately.')) return;
+
+    if (what === 'undo-payment') {
+      var pref = prompt('payment ref to take back (from the evidence file, payments[].ref):');
+      if (!pref) return;
+      var pprov = prompt('provider (paypal, nowpayments, cryptomus, payop):', 'paypal');
+      if (!pprov) return;
+      call('undo-payment', { ref: pref.trim(), provider: pprov.trim() }).then(function (j) {
+        toast('payment taken back' + (j.keys ? ' (' + j.keys + ' key' + (j.keys > 1 ? 's' : '') + ')' : ': no key found'));
+        openKey(r.key); loadKeys();
+      }).catch(function (err) { toast(err.message); });
+      return;
+    }
 
     if (what === 'evidence') {
       call('evidence', { key: r.key }).then(function (j) {
@@ -606,7 +619,7 @@
       reset: ['reset', { note: note || 'support reset' }],
       unbind: ['unbind', {}],
       revoke: ['revoke', { note: note }],
-      'revoke-all': ['revoke', { note: note || 'refund', all: true }],
+      'revoke-all': ['revoke', { note: note || 'revoke all', all: true }],
       unrevoke: ['unrevoke', { note: note }],
       note: ['note', { note: note }]
     };

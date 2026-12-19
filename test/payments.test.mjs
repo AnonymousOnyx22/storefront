@@ -364,6 +364,38 @@ test('paypal: a full refund revokes, a partial refund only flags, and a re-buy m
   assert.equal((await core.getOrderByKey(acct.key)).revoked, true);
 });
 
+test('paypal: a reversal (refund-shaped resource, no custom_id) takes the payment back', async () => {
+  const state = { order: ppOrder('PP9', 'pp-ref-9', 'COMPLETED', '14.99') };
+  globalThis.fetch = paypalMock(state);
+  await core.putPending('paypal', 'pp-ref-9', { email: 'rev@test.dev', tier: 'week', price: 14.99, paypalOrderId: 'PP9' });
+  await call(HOOK, { event_type: 'CHECKOUT.ORDER.APPROVED', resource: { id: 'PP9', purchase_units: [{ reference_id: 'pp-ref-9' }] } }, { headers: ppHeaders });
+  const acct = await core.getOrder('rev@test.dev');
+  const reversal = { event_type: 'PAYMENT.CAPTURE.REVERSED', resource: { id: 'RV-1', status: 'COMPLETED', amount: { value: '14.99', currency_code: 'USD' },
+    links: [{ rel: 'self', href: 'https://api.paypal.com/v2/payments/refunds/RV-1' }, { rel: 'up', href: 'https://api.paypal.com/v2/payments/captures/CAP-PP9' }] } };
+  // while the order holds its claim, the reversal waits (it found the order through cap:)
+  assert.ok(await core.claimPayment('paypal', 'pp-ref-9'));
+  try { assert.equal((await call(HOOK, reversal, { headers: ppHeaders })).status, 503); }
+  finally { await core.releaseClaim('paypal', 'pp-ref-9'); }
+  const r = await call(HOOK, reversal, { headers: ppHeaders });
+  assert.equal(r.data.clawback, 'reversal');
+  assert.equal((await core.getOrderByKey(acct.key)).revoked, true);
+});
+
+test('paypal: a dispute only flags; a dispute decided for the buyer takes the payment back', async () => {
+  const state = { order: ppOrder('PP10', 'pp-ref-10', 'COMPLETED', '14.99') };
+  globalThis.fetch = paypalMock(state);
+  await core.putPending('paypal', 'pp-ref-10', { email: 'dsp@test.dev', tier: 'week', price: 14.99, paypalOrderId: 'PP10' });
+  await call(HOOK, { event_type: 'CHECKOUT.ORDER.APPROVED', resource: { id: 'PP10', purchase_units: [{ reference_id: 'pp-ref-10' }] } }, { headers: ppHeaders });
+  const key = (await core.getOrder('dsp@test.dev')).key;
+  const tx = { disputed_transactions: [{ seller_transaction_id: 'CAP-PP10' }] };
+  await call(HOOK, { event_type: 'CUSTOMER.DISPUTE.CREATED', resource: tx }, { headers: ppHeaders });
+  assert.equal((await core.getOrderByKey(key)).revoked, false);
+  await call(HOOK, { event_type: 'CUSTOMER.DISPUTE.RESOLVED', resource: { ...tx, dispute_outcome: { outcome_code: 'RESOLVED_SELLER_FAVOUR' } } }, { headers: ppHeaders });
+  assert.equal((await core.getOrderByKey(key)).revoked, false, 'a won dispute changes nothing');
+  await call(HOOK, { event_type: 'CUSTOMER.DISPUTE.RESOLVED', resource: { ...tx, dispute_outcome: { outcome_code: 'RESOLVED_BUYER_FAVOUR' } } }, { headers: ppHeaders });
+  assert.equal((await core.getOrderByKey(key)).revoked, true);
+});
+
 test('paypal counts as live only with its webhook id, same as preflight', async () => {
   const { providerById } = await import('../netlify/lib/payments.mjs');
   delete process.env.PAYPAL_WEBHOOK_ID;

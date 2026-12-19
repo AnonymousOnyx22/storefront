@@ -2,14 +2,15 @@
 // the seller dashboard. every call needs the x-admin-token header.
 //
 // actions: login stats list get revoke unrevoke reset unbind setresets
-//          extend retier resend note export evidence release confirm pending
+//          extend retier resend note export evidence release confirm pending undo-payment
 //          reseller-list reseller-create reseller-credit reseller-ban reseller-unban
 //          backup backup-list backup-restore banwave
 //          analytics changelog set-manifest send-reminders health
 //
 // actions on one key take { key } (any key, a bundle's second one included)
 // or { email } (the key the email record points at). revoke takes all:true
-// to revoke every key the email holds, for refunds.
+// to revoke every key the email holds (a ban, not a refund). undo-payment
+// { provider, ref } takes back exactly what one payment added, for a refund.
 //
 // nothing here is reachable from the storefront: admin/index.html is noindex
 // and nothing links to it. the token is the only door.
@@ -21,7 +22,7 @@ import {
   notifyRelease, peekPending, dropPending, claimPayment, releaseClaim, alreadyFulfilled, markFulfilled,
   readIntent, writeIntent, planOrder, commitIssue, notify, clientIp, serve, readKeyRecord, withEmailLock,
 } from '../lib/core.mjs';
-import { refreshPlan, applied, liveOf } from './payment-webhook.mjs';
+import { refreshPlan, applied, liveOf, payEffect, undoPayment } from './payment-webhook.mjs';
 import { listResellers, saveReseller, creditReseller, setResellerBanned } from './reseller.mjs';
 import { saveKeyRecord, loadByKey, keysForEmail } from '../lib/records.mjs';
 import { runBackup, listBackups, readBackup, restore } from '../lib/backup.mjs';
@@ -196,7 +197,8 @@ const handle = async event => {
     if (action === 'revoke' || action === 'unrevoke') {
       const note = String(body.note || '').slice(0, 200) || null;
       return await withKey(body, async acct => {
-        // all: every key the email holds, so a refunded bundle leaves nothing working.
+        // all: every key the email holds (a ban). a refund is undo-payment, which
+        // leaves alone keys and time the refunded payment did not add.
         // each one read strictly: a key that cannot be read is an error, not skipped.
         const targets = body.all
           ? (await Promise.all((await keysForEmail(acct.email)).map(a => readKeyRecord(a.key))))
@@ -375,17 +377,21 @@ const handle = async event => {
             const prod = x => (TIERS[x] && TIERS[x].product) || null;
             need(target && normEmail(target.email) === email && !target.revoked && prod(target.tier) === td.product, 'upgrade_key_missing');
             existing = target;
-          } else if (!td.bundle) {
+          } else if (!td.bundle && !pending.gift) {
+            // a gift is always its own new key, as in the webhook
             existing = await getOrder(email);
           }
           const evidence = { provider, ref, paidAt: new Date().toISOString(), manual: true, ...(paid ? { price: paid } : {}),
             ...(pending.tos ? { tosAcceptedAt: pending.tos.at, tosUa: pending.tos.ua || null, tosIpHash: pending.tos.ipHash || null } : {}) };
-          const accts = await planOrder(email, tier, existing, { upgrade: Boolean(pending.upgrade) && !td.bundle, renew: true, paid });
+          const accts = await planOrder(email, tier, existing, { upgrade: Boolean(pending.upgrade) && !td.bundle, renew: !pending.gift, paid });
+          // read before the 'confirmed' line below hides the "already permanent" note
+          const effects = [];
+          for (const a of accts) effects.push(payEffect(await readKeyRecord(a.key), a));
           for (const a of accts) {
             a.evidence = [{ ...evidence }, ...(Array.isArray(a.evidence) ? a.evidence : [])].slice(0, 10);
             touch(a, 'confirmed', `manual ${provider} · ${ref}`);
           }
-          intent = { v: 2, manual: true, email, tier, ref, provider, keys: accts.map(a => a.key), accts, pending, evidence, committed: false, at: Date.now() };
+          intent = { v: 2, manual: true, email, tier, ref, provider, keys: accts.map(a => a.key), accts, effects, pending, evidence, committed: false, at: Date.now() };
           await writeIntent(provider, ref, intent);
         }
 
@@ -599,6 +605,15 @@ const handle = async event => {
         await notify('BACKUP RESTORED', [`from: ${body.name}`, `prefix: ${prefix || 'all'}`, `written: ${out.written}`, `kept newer: ${out.keptNewer.n}`, body.force ? 'forced' : ''], 'error').catch(() => {});
       }
       return json(200, { ok: true, from: body.name, createdAt: snap.createdAt, ...out });
+    }
+
+    if (action === 'undo-payment') {
+      // a refund: take back what that one payment added (a key it minted is
+      // revoked, time or a tier it added comes off), as the webhook does.
+      const ref = String(body.ref || '').trim().slice(0, 120);
+      const provider = String(body.provider || 'paypal').trim().replace(/[^a-z0-9_-]/gi, '').slice(0, 30);
+      need(ref && provider, 'ref_required');
+      return await undoPayment(provider, ref);
     }
 
     /* everything kept on one key, for a dispute or chargeback reply */

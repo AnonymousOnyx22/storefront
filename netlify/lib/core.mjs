@@ -624,7 +624,8 @@ export async function planOrder(email, tier, existing = null, opts = {}) {
   const paid = opts.paid == null || !Number.isFinite(Number(opts.paid)) ? t.price : Number(opts.paid);
   const out = [];
   for (let i = 0; i < subs.length; i++) {
-    out.push(await planIssue(email, t.bundle[i], existing, { ...opts, upgrade: false, renew: true, paid: cents(paid * subs[i].price / sum) }));
+    // renew: false (a gift) keeps every part of the bundle a new key too.
+    out.push(await planIssue(email, t.bundle[i], existing, { ...opts, upgrade: false, renew: opts.renew !== false, paid: cents(paid * subs[i].price / sum) }));
   }
   return out;
 }
