@@ -26,9 +26,23 @@ export const CONSUMED = ['pay:', 'mailq:'];
 export const DURABLE = [
   'order:', 'order-k:', 'key:', 'keys:', 'pay:', 'fulfilled:', 'paidref:', 'cap:',
   'ref:', 'refkey:', 'refused:', 'reseller:', 'ticket:', 'transcript:', 'dticket:', 'manifest:',
-  'changelog:', 'mailq:', 'reminded:', 'uptime:',
+  'changelog:', 'mailq:', 'reminded:', 'uptime:', 'rorder:',
 ];
 export const isDurable = k => typeof k === 'string' && !SKIP.some(p => k.startsWith(p));
+
+/* a reseller record from before tokens were hashed sits under the raw token.
+   a backup only ever carries the hashed form (reseller:h:<sha256>, no token
+   field), and a restore never writes a raw-token key back. */
+const legacyReseller = k => k.startsWith('reseller:') && !k.startsWith('reseller:h:');
+function hashedReseller(token, text) {
+  try {
+    const r = typeof text === 'string' ? JSON.parse(text) : text;
+    if (!r || typeof r !== 'object' || r.token !== token) return null;
+    const hash = createHash('sha256').update(token).digest('hex');
+    const { token: _t, ...rest } = r;
+    return [`reseller:h:${hash}`, JSON.stringify({ ...rest, id: rest.id || hash.slice(0, 16) })];
+  } catch { return null; }
+}
 
 const keep = () => Math.min(Math.max(parseInt(process.env.BACKUP_KEEP, 10) || 30, 1), 365);
 
@@ -55,13 +69,22 @@ export async function snapshot(s = store(), now = Date.now(), { base = null, bud
   const data = {}, etags = {};
   const todo = [];
   for (const b of listed) {
-    if (b.etag && oldTags[b.key] === b.etag && typeof old[b.key] === 'string') { data[b.key] = old[b.key]; etags[b.key] = b.etag; }
+    if (!legacyReseller(b.key) && b.etag && oldTags[b.key] === b.etag && typeof old[b.key] === 'string') { data[b.key] = old[b.key]; etags[b.key] = b.etag; }
     else todo.push(b);
   }
   const stop = Date.now() + budgetMs;
   let stale = 0, missing = 0;
   // a read error fails the whole backup instead of quietly dropping a record
   await pool(todo, 16, async b => {
+    // a record from before reseller tokens were hashed is always read and
+    // converted: a raw-token key is never copied into a backup
+    if (legacyReseller(b.key)) {
+      const v = await s.get(b.key, { type: 'text', consistency: 'strong' });
+      // the live hashed record, if read too, wins over a converted old copy
+      const h = v == null ? null : hashedReseller(b.key.slice('reseller:'.length), v);
+      if (h && !(h[0] in data)) data[h[0]] = h[1];
+      return;
+    }
     if (Date.now() >= stop) {
       if (typeof old[b.key] === 'string') { data[b.key] = old[b.key]; etags[b.key] = oldTags[b.key] || null; stale++; } else missing++;
       return;
@@ -122,7 +145,10 @@ export function decode(input) {
       if (!data[`order:${o.email}`]) data[`order:${o.email}`] = JSON.stringify(o);
     }
   }
-  for (const r of snap.resellers || []) if (r && r.token) data[`reseller:${r.token}`] = JSON.stringify(r);
+  for (const r of snap.resellers || []) {
+    const h = r && typeof r.token === 'string' ? hashedReseller(r.token, r) : null;
+    if (h) data[h[0]] = h[1];
+  }
   for (const t of snap.tickets || []) if (t && t.id) data[`ticket:${t.id}`] = JSON.stringify(t);
   return { version: 2, createdAt: snap.timestamp || snap.exportedAt || null, count: Object.keys(data).length, legacy: 1, data };
 }
@@ -305,11 +331,18 @@ export function stampOf(text) {
    record that changes between the compare and the write is left alone.
    a used-up record (CONSUMED) is not created again unless the prefix names
    it. keys go in sorted order, 200 at a time, until budgetMs runs out; next
-   is the key to pass back as after to carry on, null once done. */
+   is the key to pass back as after to carry on, null once done. a snapshot
+   from before reseller tokens were hashed has its reseller records restored
+   hashed; a raw-token key is never written back. */
 export async function restore(snap, { s = store(), prefix = '', apply = false, force = false, sample = 50, after = '', budgetMs = Infinity } = {}) {
-  const data = (snap && snap.data) || {};
+  const data = { ...((snap && snap.data) || {}) };
+  for (const k of Object.keys(data).filter(legacyReseller)) {
+    const h = hashedReseller(k.slice('reseller:'.length), data[k]);
+    delete data[k];
+    if (h && !(h[0] in data)) data[h[0]] = h[1];
+  }
   // only text values: anything else in a tampered or broken file is not a record
-  const all = Object.keys(data).filter(k => k.startsWith(prefix) && isDurable(k) && typeof data[k] === 'string').sort();
+  const all = Object.keys(data).filter(k => k.startsWith(prefix) && isDurable(k) && !legacyReseller(k) && typeof data[k] === 'string').sort();
   const keys = after ? all.filter(k => k > after) : all;
   const res = { apply, force, prefix, total: all.length, create: [], overwrite: [], keptNewer: [], changed: [], consumed: [], same: 0, written: 0, next: null };
   const named = p => prefix.startsWith(p);

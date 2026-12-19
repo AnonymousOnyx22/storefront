@@ -62,7 +62,9 @@ test('a released claim is free at once and kept as a dated tombstone', async () 
 });
 
 const TOKEN = 'casTestReseller_0123456789ab';
-const seed = balance => core.store().setJSON(`reseller:${TOKEN}`, { name: 'cas', token: TOKEN, balance, keys: [], credits: [], banned: false });
+// records live under the token's hash, with no token in them
+const recKey = () => `reseller:h:${reseller.hashToken(TOKEN)}`;
+const seed = balance => core.store().setJSON(recKey(), { id: reseller.hashToken(TOKEN).slice(0, 16), name: 'cas', balance, keys: [], credits: [], banned: false });
 
 test('ten balance changes at once on one reseller: one lands, balance never double-spent', async () => {
   await seed(100);
@@ -74,7 +76,7 @@ test('ten balance changes at once on one reseller: one lands, balance never doub
 test('a balance write refuses if the record changed under it', async () => {
   await seed(50);
   await reseller.withReseller(TOKEN, async r => {
-    await core.store().setJSON(`reseller:${TOKEN}`, { ...r, balance: 1 }); // a restore or edit lands
+    await core.store().setJSON(recKey(), { ...reseller.adminView(r), balance: 1 }); // a restore or edit lands
     r.balance = 0;
     await assert.rejects(reseller.commitReseller(r), e => e.code === 'balance_write_failed');
     return {};
