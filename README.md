@@ -22,6 +22,7 @@ The site for useslate.net: static HTML pages served by Netlify, with Netlify Fun
 - `DISCORD_WEBHOOK_SALES`: sale alerts. Sale and error alerts no longer fall back to the public `DISCORD_WEBHOOK_URL`, which is only for release notes.
 - `IP_HASH_SALT`: random string used to hash IPs, emails and keys in rate-limit counters and terms records. Set it once and never change it. Without it the hashes use a public constant.
 - `BACKUP_S3_ENDPOINT`, `BACKUP_S3_BUCKET`, `BACKUP_S3_KEY_ID`, `BACKUP_S3_SECRET`, `BACKUP_S3_REGION` (optional): off-site copy of every backup to an S3-compatible bucket (`auto` region for Cloudflare R2). Leave unset to skip.
+- `BACKUP_ENC_KEY` (optional, recommended with the off-site bucket): 32 bytes as 64 hex characters or base64 (`openssl rand -hex 32`). Off-site copies are encrypted with it (AES-256-GCM). Keep a copy outside Netlify: an encrypted backup cannot be restored without it.
 - `BACKUP_KEEP` (default 30): in-store backups to keep.
 - `UPDATE_URL_HOSTS` (default `useslate.net`): hosts allowed in the auto-update manifest.
 - `scripts/restore.mjs` and `scripts/upload-artifact.mjs` need `NETLIFY_SITE_ID` and `NETLIFY_AUTH_TOKEN`.

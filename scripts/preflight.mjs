@@ -136,6 +136,9 @@ add('console', 'ADMIN_TOTP_SECRET',
 add('console', 'HEALTH_SECRET', has('HEALTH_SECRET') ? 'OK' : 'off',
   has('HEALTH_SECRET') ? masked(get('HEALTH_SECRET')) : 'the status bot heartbeat is never recorded');
 
+add('console', 'IP_HASH_SALT', has('IP_HASH_SALT') ? 'OK' : 'off',
+  has('IP_HASH_SALT') ? masked(get('IP_HASH_SALT')) : 'warning: ip and email hashes use a public constant; set it once and never change it');
+
 // ---- optional ----------------------------------------------------------
 // DISCORD_WEBHOOK_URL is the public announcements hook: private alerts never
 // fall back to it, so it does not count as a feed here.
@@ -148,6 +151,15 @@ add('optional', 'discord feeds',
 const dcMissing = ['DISCORD_APP_PUBLIC_KEY', 'DISCORD_BOT_TOKEN'].filter(k => !has(k));
 add('optional', 'discord bot', dcMissing.length ? 'off' : 'OK',
   dcMissing.length ? `missing ${dcMissing.join(', ')}: ticket, verify and buyer-role actions fail` : 'interactions and roles');
+
+// same parse as backup.mjs encKey(): 64 hex chars, else base64, 32 bytes.
+const encRaw = get('BACKUP_ENC_KEY');
+const encLen = /^[0-9a-f]{64}$/i.test(encRaw) ? 32 : Buffer.from(encRaw, 'base64').length;
+add('optional', 'BACKUP_ENC_KEY',
+  !encRaw ? 'off' : encLen === 32 ? 'OK' : 'WEAK',
+  !encRaw ? (has('BACKUP_S3_ENDPOINT') ? 'warning: off-site backups are stored unencrypted' : 'off-site copies would not be encrypted')
+    : encLen === 32 ? 'off-site copies are encrypted; keep a copy of the key outside netlify'
+      : `decodes to ${encLen} bytes, needs 32 (openssl rand -hex 32): off-site backups fail`);
 
 // ---- safety ------------------------------------------------------------
 add('safety', 'SLATE_DEMO', get('SLATE_DEMO') === '1' ? 'DANGER' : 'OK',
