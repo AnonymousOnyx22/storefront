@@ -5,12 +5,12 @@
   "type": "module",
   "description": "slate storefront: static pages + netlify functions for key delivery",
   "dependencies": {
-    "@netlify/blobs": "^8.1.0"
+    "@netlify/blobs": "11.1.13"
   },
   "scripts": {
     "test": "node --test test/*.test.mjs"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22.12.0"
   }
 }
