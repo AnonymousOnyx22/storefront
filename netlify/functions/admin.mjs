@@ -1,7 +1,8 @@
 // POST /admin  { action, ... }
-// the seller dashboard. every call needs the x-admin-token header.
+// the seller dashboard. login needs the x-admin-token header (and x-admin-totp
+// when 2FA is on); every other call can use the x-admin-session it returns.
 //
-// actions: login stats list get revoke unrevoke reset unbind setresets
+// actions: login sessions session-revoke stats list get revoke unrevoke reset unbind setresets
 //          extend retier resend note export evidence release confirm pending
 //          reseller-list reseller-create reseller-credit reseller-ban reseller-unban
 //          backup backup-list backup-restore banwave
@@ -12,12 +13,12 @@
 // to revoke every key the email holds, for refunds.
 //
 // nothing here is reachable from the storefront: admin/index.html is noindex
-// and nothing links to it. the token is the only door.
+// and nothing links to it. the token (or a session it bought) is the only door.
 import { randomBytes } from 'node:crypto';
 import {
   TIERS, PRODUCTS, maskKey, maskEmail, json, readBody, normEmail, isEmail, getOrder, issueKey,
   sendKeyEmail, queueEmail, expiresAt, touch, listOrders, searchOrders,
-  adminRow, adminTokenOk, adminSession, totpOk, overLimit, toCsv, limited, refOf, store,
+  adminRow, adminAuth, adminSession, listAdminSessions, revokeAdminSessions, overLimit, toCsv, limited, refOf, store,
   notifyRelease, peekPending, dropPending, claimPayment, releaseClaim, alreadyFulfilled, markFulfilled,
   readIntent, writeIntent, planOrder, commitIssue, notify, clientIp, serve, readKeyRecord, withEmailLock,
 } from '../lib/core.mjs';
@@ -26,6 +27,7 @@ import { listResellers, saveReseller, creditReseller, setResellerBanned } from '
 import { saveKeyRecord, loadByKey, keysForEmail } from '../lib/records.mjs';
 import { runBackup, listBackups, readBackup, restore } from '../lib/backup.mjs';
 import { dueReminders } from './expiry-reminder.mjs';
+import { manifestHostOk } from '../lib/versions.mjs';
 
 const DAY = 864e5;
 
@@ -42,13 +44,6 @@ async function ticketRows() {
     }
   }
   return out.sort((a, b) => (b.at || 0) - (a.at || 0));
-}
-
-function auth(event) {
-  const h = event.headers || {};
-  if (!process.env.ADMIN_TOKEN) return 'no_admin_token';
-  if (!adminTokenOk(h)) return 'bad_token';
-  return null;
 }
 
 function stats(rows) {
@@ -117,13 +112,6 @@ export function shiftExpiry(acct, days, now = Date.now()) {
   return next;
 }
 
-// manifest urls: https on the site's own host (or one listed in UPDATE_URL_HOSTS)
-export function manifestHostOk(u) {
-  const hosts = String(process.env.UPDATE_URL_HOSTS || 'useslate.net').split(',').map(h => h.trim().toLowerCase()).filter(Boolean);
-  const h = u.hostname.toLowerCase();
-  return hosts.some(a => h === a || h.endsWith(`.${a}`));
-}
-
 const handle = async event => {
   if (event.httpMethod !== 'POST') return json(405, { error: 'method_not_allowed' });
 
@@ -131,11 +119,16 @@ const handle = async event => {
   if (await limited(`admin:${ip}`, 300)) return json(429, { error: 'rate_limited' });
 
   // ten wrong tokens or codes from one address lock it out for 15 minutes.
+  // an expired or revoked session sent alone does not count.
   if (await overLimit(`admin:fail:${ip}`, 10, 900_000)) return json(429, { error: 'rate_limited' });
-  const bad = auth(event);
-  if (bad) {
-    if (bad === 'bad_token') await limited(`admin:fail:${ip}`, 10, 900_000);
-    return json(403, { error: bad });
+  const who = await adminAuth(event.headers || {});
+  if (!who.ok) {
+    if (who.count) await limited(`admin:fail:${ip}`, 10, 900_000);
+    // the right token with a wrong or missing code: alert, at most every 10 minutes
+    if (who.tokenOk && !(await limited('admin:codealert', 1, 600_000))) {
+      await notify('ADMIN: right token, wrong code', [`from ${ip}`, 'if this was not you, rotate ADMIN_TOKEN'], 'error').catch(() => {});
+    }
+    return json(403, { error: who.reason });
   }
 
   const body = readBody(event);
@@ -147,11 +140,22 @@ const handle = async event => {
       const tickets = await ticketRows();
       return json(200, {
         ok: true,
-        // a session is only minted against a fresh code: renewing one from a
-        // session alone would let a stolen session live forever
-        session: process.env.ADMIN_TOTP_SECRET && totpOk((event.headers || {})['x-admin-totp']) ? adminSession() : undefined,
+        // a session is only minted by a fresh unlock (token, plus a code when
+        // 2FA is on): renewing one from a session would let a stolen one live forever
+        session: who.via === 'session' ? undefined : await adminSession({ ip, ua: (event.headers || {})['user-agent'] }),
         stats: { ...stats(rows), ticketsOpen: tickets.filter(t => t.status !== 'closed').length },
       });
+    }
+
+    if (action === 'sessions') {
+      const rows = await listAdminSessions();
+      return json(200, { ok: true, rows: rows.map(r => ({ ...r, current: r.sid === who.sid })) });
+    }
+
+    if (action === 'session-revoke') {
+      // all:true ends every session (this one too); sid ends one; neither ends the caller's own (sign out)
+      const sid = body.all === true ? null : String(body.sid || who.sid || '');
+      return json(200, { ok: true, revoked: await revokeAdminSessions(sid) });
     }
 
     if (action === 'stats') {

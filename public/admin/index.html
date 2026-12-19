@@ -33,7 +33,7 @@
         <div class="field"><label for="admCode">code</label><input id="admCode" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" spellcheck="false" placeholder="6 digit code (only if 2FA is on)"></div>
         <div class="row"><button class="btn" type="submit" id="gateSubmit">unlock</button></div>
         <div class="status" id="gateStatus" role="status" aria-live="polite"></div>
-        <p class="note">Token lives in <code>ADMIN_TOKEN</code>. Set <code>ADMIN_TOTP_SECRET</code> to require an authenticator code. The token stays in this tab and dies with it.</p>
+        <p class="note">Token lives in <code>ADMIN_TOKEN</code>. Set <code>ADMIN_TOTP_SECRET</code> to require an authenticator code. The token is sent once; only a 12 hour session stays in this tab, and settings can revoke it.</p>
       </div>
     </form>
   </section>
@@ -47,9 +47,7 @@
       <button class="adm-tab" role="tab" data-tab="tickets" aria-selected="false">tickets <span class="adm-tab-badge" id="ticketBadge" hidden>0</span></button>
       <button class="adm-tab" role="tab" data-tab="activity" aria-selected="false">activity</button>
       <button class="adm-tab" role="tab" data-tab="resellers" aria-selected="false">resellers</button>
-      <button class="adm-tab" role="tab" data-tab="playbook" aria-selected="false">playbook</button>
       <button class="adm-tab" role="tab" data-tab="analytics" aria-selected="false">analytics</button>
-      <button class="adm-tab" role="tab" data-tab="mindmap" aria-selected="false">mind map</button>
       <button class="adm-tab" role="tab" data-tab="settings" aria-selected="false">settings</button>
     </nav>
 
@@ -188,146 +186,6 @@
       </div>
     </div>
 
-    <!-- tab: playbook -->
-    <div class="adm-panel" id="panelPlaybook" role="tabpanel" hidden>
-      <div class="adm-playbook">
-        <h2 class="adm-pb-title">takedown playbook</h2>
-        <p class="note" style="margin-bottom:20px">Reference procedures for incident response. Read these before you need them.</p>
-
-        <div class="adm-pb-section" id="pbDomain">
-          <div class="adm-pb-hd" data-pb="pbDomain">domain / hosting takedown</div>
-          <div class="adm-pb-bd">
-            <p><b>trigger:</b> Netlify removes the site, registrar suspends useslate.net, or DMCA notice.</p>
-            <ol>
-              <li>Do not reply to the notice for 24 hours. Screenshot everything first.</li>
-              <li>If Netlify: redeploy to the backup Netlify account. Update DNS A/CNAME within 15 min.</li>
-              <li>If registrar: transfer to backup domain immediately. Update all Discord embeds, bot status, and email templates to new URL.</li>
-              <li>Post a Discord announcement: "site is moving, same product, new address."</li>
-              <li>Update SLATE_SITE_URL env var on Netlify and Render.</li>
-              <li>If DMCA: respond only if the claim is factually wrong. Never admit to anything. Consult a lawyer before replying.</li>
-            </ol>
-            <p><b>prevention:</b> Register a backup domain now. Keep DNS TTL at 300s. Keep a Netlify export zip updated monthly.</p>
-          </div>
-        </div>
-
-        <div class="adm-pb-section" id="pbPayment">
-          <div class="adm-pb-hd" data-pb="pbPayment">payment provider ban</div>
-          <div class="adm-pb-bd">
-            <p><b>trigger:</b> PayPal limits account, NowPayments/Cryptomus suspends, PayOp freezes funds.</p>
-            <ol>
-              <li>Withdraw all available balance immediately from every provider.</li>
-              <li>Disable the banned provider in payments.mjs (remove from PROVIDERS array).</li>
-              <li>Redeploy within 30 min so checkout falls through to the next provider.</li>
-              <li>If PayPal: do not appeal. Create a new account with a different email and bank. Update PAYPAL_CLIENT_ID, PAYPAL_SECRET, PAYPAL_WEBHOOK_ID.</li>
-              <li>If crypto: switch to the other crypto provider. Both NowPayments and Cryptomus are configured.</li>
-              <li>Post Discord notice only if checkout is down for more than 1 hour.</li>
-            </ol>
-            <p><b>prevention:</b> Keep two crypto providers active. Never hold more than $200 in any provider. Withdraw daily.</p>
-          </div>
-        </div>
-
-        <div class="adm-pb-section" id="pbDiscord">
-          <div class="adm-pb-hd" data-pb="pbDiscord">discord server ban / deletion</div>
-          <div class="adm-pb-bd">
-            <p><b>trigger:</b> Discord disables the server or bans the bot account.</p>
-            <ol>
-              <li>Create a new server from the template (roles, channels, categories, permissions).</li>
-              <li>Create a new bot application and token. Update DISCORD_BOT_TOKEN on Render and Netlify.</li>
-              <li>Run discord-setup-products.mjs and discord-setup-tickets.mjs against the new server.</li>
-              <li>Update DISCORD_GUILD_ID and all category/role IDs in env vars.</li>
-              <li>Update the Discord invite link on the site (all pages that reference it).</li>
-              <li>Redeploy Render bot and Netlify functions.</li>
-            </ol>
-            <p><b>prevention:</b> Keep a server template saved. Document all role/channel IDs in env. Never use the bot for anything other than Slate business.</p>
-          </div>
-        </div>
-
-        <div class="adm-pb-section" id="pbLeak">
-          <div class="adm-pb-hd" data-pb="pbLeak">key dump / leak</div>
-          <div class="adm-pb-bd">
-            <p><b>trigger:</b> Keys posted publicly, reseller distributing free keys, or breach suspected.</p>
-            <ol>
-              <li>Identify the leaked keys from the dump. Search them in the keys tab.</li>
-              <li>Revoke every leaked key immediately.</li>
-              <li>If a reseller is responsible: ban the reseller, revoke all their issued keys.</li>
-              <li>If the leak includes admin token or env secrets: rotate ADMIN_TOKEN, regenerate all API keys, redeploy.</li>
-              <li>Email affected customers with a replacement key if they were paying customers.</li>
-              <li>Post a Discord announcement only if customers are affected.</li>
-            </ol>
-            <p><b>prevention:</b> HWID binding limits key sharing. 7-day reset cooldown limits redistribution. Monitor reseller key volume for anomalies.</p>
-          </div>
-        </div>
-
-        <div class="adm-pb-section" id="pbChargeback">
-          <div class="adm-pb-hd" data-pb="pbChargeback">chargeback / dispute</div>
-          <div class="adm-pb-bd">
-            <p><b>trigger:</b> PayPal dispute or chargeback notification.</p>
-            <ol>
-              <li>Revoke the key immediately. Do not wait for dispute resolution.</li>
-              <li>Press evidence on the key: payment ref, paid time, price, terms acceptance (time, browser, IP hash), history and tickets.</li>
-              <li>Submit evidence to PayPal within 24 hours: delivery proof (email sent timestamp), digital goods description, ToS acceptance.</li>
-              <li>If the customer contacts Discord: explain the key was revoked due to chargeback. Offer to restore if they withdraw the dispute.</li>
-              <li>Log the chargeback in activity. Flag the email for future orders.</li>
-            </ol>
-            <p><b>prevention:</b> Evidence logging is automatic. Email delivery is not stored on the key, so take the send time from the Resend log. ToS covers digital goods non-refund policy.</p>
-          </div>
-        </div>
-
-        <div class="adm-pb-section" id="pbBanwave">
-          <div class="adm-pb-hd" data-pb="pbBanwave">game ban wave</div>
-          <div class="adm-pb-bd">
-            <p><b>trigger:</b> Reports of bans from multiple customers, or public ban wave announcement.</p>
-            <ol>
-              <li>Confirm the ban wave is real. Check at least 3 independent reports.</li>
-              <li>Use the ban wave response tool in settings tab: select product, set extension days (default 3), write a message.</li>
-              <li>The tool extends all active keys and posts to Discord automatically.</li>
-              <li>If the detection vector is known: push a patch to the product repo. Use the release notification tool.</li>
-              <li>If the product is fundamentally compromised: pause sales by removing its tiers from checkout. Post a Discord update.</li>
-            </ol>
-            <p><b>prevention:</b> Telemetry endpoint collects crash data. Monitor for unusual error spikes. Keep product updates frequent.</p>
-          </div>
-        </div>
-
-        <div class="adm-pb-section" id="pbLegal">
-          <div class="adm-pb-hd" data-pb="pbLegal">legal threat / law enforcement</div>
-          <div class="adm-pb-bd">
-            <p><b>trigger:</b> Cease and desist letter, lawsuit threat, or law enforcement contact.</p>
-            <ol>
-              <li>Do not respond to anything. Do not acknowledge receipt.</li>
-              <li>Screenshot and save everything.</li>
-              <li>Consult a Canadian lawyer before any response. You are in Canada; Canadian law applies to you.</li>
-              <li>If law enforcement: you have the right to remain silent. Do not provide any information without legal counsel.</li>
-              <li>If a game publisher C&D: these are usually automated and have no teeth without a lawsuit. Do not comply preemptively.</li>
-              <li>If a real lawsuit is filed: consider the cost of defense vs. shutting down. The brand can be rebuilt under a different name.</li>
-            </ol>
-            <p><b>prevention:</b> No personal information on the site. Domain registered with privacy protection. Payments flow through business accounts. Keep personal and business completely separated.</p>
-          </div>
-        </div>
-
-        <div class="adm-pb-section" id="pbBackupDomain">
-          <div class="adm-pb-hd" data-pb="pbBackupDomain">backup domain / DNS failover</div>
-          <div class="adm-pb-bd">
-            <p><b>purpose:</b> If useslate.net goes down (registrar suspension, DNS hijack, DMCA takedown), have a backup domain ready to switch to within minutes.</p>
-            <ol>
-              <li>Register a backup domain (different registrar, different TLD). Use privacy protection. Do not link it publicly until needed.</li>
-              <li>Pre-configure DNS records on the backup domain pointing to Netlify:
-                <ul>
-                  <li>CNAME @ -> your-site.netlify.app</li>
-                  <li>Keep TTL low (300s) so changes propagate fast</li>
-                </ul>
-              </li>
-              <li>Add the backup domain as a custom domain in Netlify dashboard (Site settings > Domain management). SSL will auto-provision.</li>
-              <li>Update SLATE_SITE_URL env var in Netlify to the backup domain when switching.</li>
-              <li>Update Discord bot status, all email templates, and payment callback URLs to the new domain.</li>
-              <li>Post an announcement in Discord with the new URL.</li>
-            </ol>
-            <p><b>DNS providers to consider:</b> Cloudflare (free, fast propagation), Porkbun (cheap domains, privacy included), Njalla (anonymous registration).</p>
-            <p><b>things to update on switch:</b> SLATE_SITE_URL, payment provider callback URLs (PayPal, NowPayments, Cryptomus, PayOp), Resend sending domain, Discord bot links, any hardcoded URLs in the codebase.</p>
-          </div>
-        </div>
-      </div>
-    </div>
-
     <!-- tab: analytics -->
     <div class="adm-panel" id="panelAnalytics" role="tabpanel" hidden>
       <div class="adm-section">
@@ -345,17 +203,6 @@
           <thead><tr><th>page</th><th style="text-align:right">views</th></tr></thead>
           <tbody id="analyticsBody"><tr><td colspan="2" style="color:#666">loading...</td></tr></tbody>
         </table>
-      </div>
-    </div>
-
-    <!-- tab: mind map -->
-    <div class="adm-panel" id="panelMindmap" role="tabpanel" hidden>
-      <div class="adm-mindmap">
-        <div class="adm-mindmap-bar">
-          <span class="note">interactive brand map (opens in iframe from claude.ai)</span>
-          <a href="https://claude.site/artifacts/e6b1ece0-be53-4c81-910b-309319ad4b47" target="_blank" rel="noopener" class="btn ghost" style="font-size:11px;padding:5px 10px">open in new tab</a>
-        </div>
-        <iframe id="mindmapFrame" src="https://claude.site/artifacts/e6b1ece0-be53-4c81-910b-309319ad4b47" class="adm-mindmap-frame" loading="lazy" sandbox="allow-scripts allow-same-origin" title="Slate brand mind map"></iframe>
       </div>
     </div>
 
@@ -405,6 +252,15 @@
             <button type="button" id="sysCheck" class="btn">check</button>
             <button type="button" id="sysBackup" class="btn">back up now</button>
             <button type="button" id="sysRestore" class="btn ghost">restore</button>
+          </div>
+        </div>
+        <div class="adm-card">
+          <div class="adm-card-hd">sessions</div>
+          <div class="adm-card-bd">
+            <p class="note" style="margin-bottom:12px">Every unlock opens a 12 hour session. Revoke one you do not recognise; if you think the token itself is out, rotate ADMIN_TOKEN.</p>
+            <div id="sessOut" style="margin-bottom:12px"><span class="note">not loaded</span></div>
+            <button type="button" id="sessList" class="btn">list</button>
+            <button type="button" id="sessAll" class="btn ghost">end all</button>
           </div>
         </div>
         <div class="adm-card">
@@ -507,6 +363,6 @@
   <div class="adm-modal" id="modal"></div>
 </div>
 
-<script src="/admin/admin.js?v=20261219c"></script>
+<script src="/admin/admin.js?v=20261220"></script>
 </body>
 </html>

@@ -28,7 +28,7 @@ All backend logic is in Netlify Functions (ESM). Shared core in `netlify/lib/cor
 
 Payment flow: `checkout.mjs` creates an invoice with the first configured provider (paypal > payop > nowpayments > cryptomus > hosted) -> provider callback hits `payment-webhook.mjs` (or `stripe-webhook.mjs`) -> signature verified -> key issued -> email sent -> Discord sale notification.
 
-Admin console: `public/admin/index.html` (noindex, unlinked) calls `admin.mjs` with `x-admin-token`. If `ADMIN_TOTP_SECRET` is set, unlock also needs a 6 digit code and returns a 12 hour `x-admin-session`.
+Admin console: `public/admin/index.html` (noindex, unlinked) unlocks `admin.mjs` once with `x-admin-token` (plus a one-time 6 digit code when `ADMIN_TOTP_SECRET` is set) and then sends only the returned 12 hour `x-admin-session`, which settings can list and revoke. Nothing operational (runbooks, internal notes) goes in `public/`.
 
 Scheduled functions: `scheduled-uptime` (every 15 min, feeds the status page), `scheduled-discord` (daily role and ticket cleanup), `scheduled-cleanup` (daily pruning), `scheduled-mailq` (every 30 min, retries failed key emails up to 6 times, then alerts), `scheduled-weekly` (Monday 8 AM Toronto summary to Discord), `scheduled-backup`, `scheduled-reminders`.
 

@@ -748,8 +748,10 @@ export function safeEq(a, b) {
 
 /* optional second step for the seller console. set ADMIN_TOTP_SECRET (base32,
    the same secret an authenticator app scans) and the console then asks for a
-   6 digit code at unlock. a good code buys a 12 hour session signed with the
-   admin token, so the code is not needed on every click. unset = token only. */
+   6 digit code at unlock. unset = token only. a fresh unlock (the token, plus
+   a code when 2FA is on) buys a 12 hour session, signed with the admin token
+   and kept in the store so it can be listed and revoked. the console then
+   sends the session alone, so the token never sits in the tab. */
 function base32(s) {
   const abc = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
   let bits = '';
@@ -765,32 +767,116 @@ export function totpCode(secret, t = Date.now()) {
   const o = h[h.length - 1] & 15;
   return String((h.readUInt32BE(o) & 0x7fffffff) % 1_000_000).padStart(6, '0');
 }
+/* the 30 second step a code matches (one step either side for clock drift), or -1 */
+export function totpStep(code, secret = process.env.ADMIN_TOTP_SECRET, now = Date.now()) {
+  const c = String(code || '').replace(/\D/g, '');
+  if (!secret || c.length !== 6) return -1;
+  for (const d of [-30_000, 0, 30_000]) {
+    if (safeEq(totpCode(secret, now + d), c)) return Math.floor((now + d) / 30_000);
+  }
+  return -1;
+}
 export function totpOk(code, secret = process.env.ADMIN_TOTP_SECRET) {
   if (!secret) return true;
-  const c = String(code || '').replace(/\D/g, '');
-  if (c.length !== 6) return false;
-  return [-30_000, 0, 30_000].some(d => safeEq(totpCode(secret, Date.now() + d), c));
-}
-const sessionSig = exp => createHmac('sha256', String(process.env.ADMIN_TOKEN || '')).update(`admin-session:${exp}`).digest('hex');
-export const adminSession = () => { const exp = Date.now() + 12 * 3_600_000; return `${exp}.${sessionSig(exp)}`; };
-function sessionOk(v) {
-  const [exp, sig] = String(v || '').split('.');
-  return Number(exp) > Date.now() && Boolean(sig) && safeEq(sig, sessionSig(exp));
+  return totpStep(code, secret) >= 0;
 }
 
-export function adminTokenOk(headers = {}) {
+// admin-auth:* is left out of backups (backup.mjs SKIP): a restore must never
+// bring back a revoked session or an older used-code step.
+const AUTH = 'admin-auth:';
+const SESSION_MS = 12 * 3_600_000;
+
+/* a code works once: the step it matched is kept, and a code for that step or
+   an earlier one is refused. a store error refuses the code. */
+async function useTotp(code) {
+  const step = totpStep(code);
+  if (step < 0) return false;
+  const s = store();
+  try {
+    const last = await s.get(`${AUTH}totp`, { type: 'json', consistency: 'strong' });
+    if (last && Number(last.step) >= step) return false;
+    await s.setJSON(`${AUTH}totp`, { step, at: Date.now() }, { consistency: 'strong' });
+    return true;
+  } catch (e) { return false; }
+}
+
+const sessionSig = (exp, sid) => createHmac('sha256', String(process.env.ADMIN_TOKEN || '')).update(`admin-session:${exp}:${sid}`).digest('hex');
+const sessionKey = sid => `${AUTH}s:${sid}`;
+const isSid = v => /^[0-9a-f]{24}$/.test(String(v || ''));
+
+export async function adminSession(meta = {}) {
+  const exp = Date.now() + SESSION_MS;
+  const sid = randomBytes(12).toString('hex');
+  await store().setJSON(sessionKey(sid), {
+    sid, created: Date.now(), exp,
+    ip: String(meta.ip || '').slice(0, 45), ua: String(meta.ua || '').slice(0, 120),
+  }, { consistency: 'strong' });
+  return `${exp}.${sid}.${sessionSig(exp, sid)}`;
+}
+
+/* the session id when the header is live: signed, unexpired and still stored */
+async function sessionSid(v) {
+  const [exp, sid, sig] = String(v || '').split('.');
+  if (!(Number(exp) > Date.now()) || !isSid(sid) || !sig || !safeEq(sig, sessionSig(exp, sid))) return null;
+  try {
+    const rec = await store().get(sessionKey(sid), { type: 'json', consistency: 'strong' });
+    return rec && Number(rec.exp) > Date.now() ? sid : null;
+  } catch (e) { return null; }
+}
+
+/* live sessions, newest first. expired ones are deleted on the way. */
+export async function listAdminSessions() {
+  const s = store();
+  const out = [];
+  for await (const page of s.list({ prefix: `${AUTH}s:`, paginate: true })) {
+    for (const b of page.blobs || []) {
+      const r = await s.get(b.key, { type: 'json', consistency: 'strong' }).catch(() => null);
+      if (r && Number(r.exp) > Date.now()) out.push({ sid: r.sid, created: r.created, exp: r.exp, ip: r.ip || '', ua: r.ua || '' });
+      else if (r) await s.delete(b.key).catch(() => {});
+    }
+  }
+  return out.sort((a, b) => (b.created || 0) - (a.created || 0));
+}
+
+/* revoke one session by id, or every listed one with null. answers the count. */
+export async function revokeAdminSessions(sid) {
+  if (sid === null) {
+    const all = await listAdminSessions();
+    await Promise.all(all.map(r => store().delete(sessionKey(r.sid))));
+    return all.length;
+  }
+  if (!isSid(sid)) return 0;
+  await store().delete(sessionKey(sid));
+  return 1;
+}
+
+/* who is calling an admin endpoint. a live session alone is enough; else the
+   token, plus a code not used before when 2FA is on. count says whether the
+   failure goes toward the lockout: a dead session sent alone is a console left
+   open, not a guess, so it never locks the admin's own address out. a missing
+   or wrong code answers like a wrong token; tokenOk is for the server's own
+   alert only and is never sent to the caller.
+   async: always await it (a promise is truthy). */
+export async function adminAuth(headers = {}) {
   const want = process.env.ADMIN_TOKEN;
-  if (!want) return false;
+  if (!want) return { ok: false, reason: 'no_admin_token', count: false };
+  const sess = headers['x-admin-session'];
+  if (sess) {
+    const sid = await sessionSid(sess);
+    if (sid) return { ok: true, via: 'session', sid };
+  }
   const got = headers['x-admin-token'] || headers['X-Admin-Token'] || '';
-  if (!(got.length > 0 && safeEq(got, want))) return false;
-  if (!process.env.ADMIN_TOTP_SECRET) return true;
-  return sessionOk(headers['x-admin-session']) || totpOk(headers['x-admin-totp']);
+  if (!got) return { ok: false, reason: sess ? 'session_expired' : 'bad_token', count: !sess };
+  if (!safeEq(got, want)) return { ok: false, reason: 'bad_token', count: true };
+  if (!process.env.ADMIN_TOTP_SECRET) return { ok: true, via: 'token' };
+  if (await useTotp(headers['x-admin-totp'])) return { ok: true, via: 'totp' };
+  return { ok: false, reason: 'bad_token', count: true, tokenOk: true };
 }
 
 /* read a rate counter without adding to it. */
 export async function overLimit(key, max, windowMs) {
   try {
-    const rec = await store().get(`rl:${key}`, { type: 'json' });
+    const rec = await store().get(`rl:${key}`, { type: 'json', consistency: 'strong' });
     return Boolean(rec && Date.now() - rec.t <= windowMs && Number(rec.n) >= max);
   } catch (e) { return false; }
 }

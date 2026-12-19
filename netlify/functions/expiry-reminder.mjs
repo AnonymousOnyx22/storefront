@@ -3,7 +3,7 @@
 // days or less left. a key whose paid stretch is two days or less gets none
 // (core remindable), since "expires soon" would land within hours of buying it.
 import {
-  serve, json, store, listOrders, expiresAt, TIERS, siteUrl, adminTokenOk,
+  serve, json, store, listOrders, expiresAt, TIERS, siteUrl, adminAuth,
   sendEmail, limited, overLimit, clientIp, remindable,
 } from '../lib/core.mjs';
 
@@ -142,8 +142,9 @@ export default serve(async event => {
   const ip = clientIp(event);
   if (await limited(`reminder:ip:${ip}`, 10, 300_000)) return json(429, { error: 'rate_limited' });
   if (await overLimit(`admin:fail:${ip}`, 10, 900_000)) return json(429, { error: 'rate_limited' });
-  if (!adminTokenOk(event.headers || {})) {
-    await limited(`admin:fail:${ip}`, 10, 900_000);
+  const who = await adminAuth(event.headers || {});
+  if (!who.ok) {
+    if (who.count) await limited(`admin:fail:${ip}`, 10, 900_000);
     return json(401, { error: 'unauthorized' });
   }
   return json(200, { ok: true, ...(await runReminders()) });

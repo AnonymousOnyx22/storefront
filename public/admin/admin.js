@@ -1,5 +1,6 @@
 /* seller console. talks to /.netlify/functions/admin only.
-   the token sits in sessionStorage: it survives a refresh, dies with the tab. */
+   the token is sent once, at unlock. only the 12 hour session it buys sits in
+   sessionStorage: it survives a refresh, dies with the tab, and can be revoked. */
 (function () {
   'use strict';
 
@@ -65,17 +66,19 @@
     var body = Object.assign({ action: action }, extra || {});
     return fetch(FN, {
       method: 'POST',
-      headers: Object.assign({
-        'content-type': 'application/json',
-        'x-admin-token': state.token
-      }, state.session ? { 'x-admin-session': state.session } : {},
+      headers: Object.assign({ 'content-type': 'application/json' },
+         state.token ? { 'x-admin-token': state.token } : {},
+         state.session ? { 'x-admin-session': state.session } : {},
          state.totp ? { 'x-admin-totp': state.totp } : {}),
       body: JSON.stringify(body)
     }).then(function (r) {
       return r.json().catch(function () { return {}; }).then(function (j) {
         if (r.status === 401 || r.status === 403) {
           if (j.error === 'no_admin_token') throw new Error('ADMIN_TOKEN is not set on the server');
-          throw new Error('token or code rejected');
+          var why = j.error === 'session_expired' ? 'session ended. unlock again.' : 'token or code rejected';
+          // back to the gate at once, so the other calls in flight are the last ones
+          if (!consoleBox.hidden) lockConsole(why);
+          throw new Error(why);
         }
         if (r.status === 429) throw new Error('too many tries. wait 15 minutes.');
         if (!r.ok) throw new Error(j.error || ('request failed: ' + r.status));
@@ -132,9 +135,7 @@
       tickets: 'panelTickets',
       activity: 'panelActivity',
       resellers: 'panelResellers',
-      playbook: 'panelPlaybook',
       analytics: 'panelAnalytics',
-      mindmap: 'panelMindmap',
       settings: 'panelSettings'
     }[name];
     if (panel) $('#' + panel).hidden = false;
@@ -153,8 +154,14 @@
     state.session = session || '';
     return call('login').then(function (j) {
       state.totp = '';
-      if (j.session) state.session = j.session;
-      sessionStorage.setItem(KEY, JSON.stringify({ token: token, session: state.session }));
+      if (j.session) {
+        // from here on only the session is sent; the token is not kept anywhere
+        state.session = j.session;
+        state.token = '';
+        sessionStorage.setItem(KEY, JSON.stringify({ session: state.session }));
+      }
+      $('#admToken').value = '';
+      $('#admCode').value = '';
       gate.hidden = true;
       consoleBox.hidden = false;
       envEl.textContent = 'live';
@@ -182,10 +189,11 @@
     }).catch(function (err) {
       status.textContent = err.message;
       state.token = '';
+      state.totp = '';
     });
   });
 
-  outBtn.addEventListener('click', function () {
+  function lockConsole(msg) {
     sessionStorage.removeItem(KEY);
     state.token = '';
     state.session = '';
@@ -199,6 +207,13 @@
     outBtn.hidden = true;
     envEl.textContent = 'locked';
     $('#admToken').value = '';
+    $('#gateStatus').textContent = msg || '';
+  }
+
+  outBtn.addEventListener('click', function () {
+    // end this session on the server too, then lock
+    if (state.session) call('session-revoke').catch(function () {});
+    lockConsole('');
   });
 
   /* ==================== stats ==================== */
@@ -936,17 +951,9 @@
     }).catch(function (err) { toast(err.message); });
   });
 
-  /* ==================== playbook toggles ==================== */
-  $$('.adm-pb-hd').forEach(function (hd) {
-    hd.addEventListener('click', function () {
-      var sec = hd.closest('.adm-pb-section');
-      sec.classList.toggle('open');
-    });
-  });
-
   /* ==================== keyboard ==================== */
   document.addEventListener('keydown', function (e) {
-    if (!state.token) return;
+    if (consoleBox.hidden) return;
     if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT') return;
     if (e.key === 'Escape') {
       if (!modalBg.hidden) { closeModal(); return; }
@@ -1178,13 +1185,37 @@
       .then(function () { manBtn.disabled = false; });
   });
 
+  /* ==================== sessions ==================== */
+  var sessOut = $('#sessOut'), sessList = $('#sessList'), sessAll = $('#sessAll');
+  function loadSessions() {
+    return call('sessions').then(function (j) {
+      sessOut.innerHTML = (j.rows || []).map(function (r) {
+        return '<div class="adm-form-row"><span>' + esc(fmtStamp(r.created)) + ' ' + esc(r.ip) + (r.current ? ' (this tab)' : '') +
+          '<br><span class="note">' + esc(r.ua) + '</span></span>' +
+          '<button type="button" class="btn ghost" data-sid="' + esc(r.sid) + '">revoke</button></div>';
+      }).join('') || '<span class="note">no live sessions</span>';
+    }).catch(function (e) { sessOut.textContent = e.message; });
+  }
+  if (sessList && sessOut) sessList.addEventListener('click', loadSessions);
+  if (sessOut) sessOut.addEventListener('click', function (e) {
+    var b = e.target.closest('button[data-sid]');
+    if (!b) return;
+    call('session-revoke', { sid: b.dataset.sid }).then(loadSessions).catch(function (err) { toast(err.message); });
+  });
+  if (sessAll) sessAll.addEventListener('click', function () {
+    if (!confirm('end every session, this tab too?')) return;
+    call('session-revoke', { all: true }).then(function (j) {
+      lockConsole(j.revoked + ' sessions ended. unlock again.');
+    }).catch(function (err) { toast(err.message); });
+  });
+
   /* ==================== resume ==================== */
   try {
     var saved = JSON.parse(sessionStorage.getItem(KEY) || 'null');
-    if (saved && saved.token) {
-      unlock(saved.token, '', saved.session).catch(function () {
+    if (saved && saved.session) {
+      unlock('', '', saved.session).catch(function () {
         sessionStorage.removeItem(KEY);
       });
-    }
+    } else if (saved) sessionStorage.removeItem(KEY); // an older copy that held the token
   } catch (e) { /* nothing saved */ }
 })();

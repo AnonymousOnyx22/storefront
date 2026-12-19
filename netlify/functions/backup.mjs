@@ -1,7 +1,7 @@
 // POST /backup (admin token required)
 // takes a backup now. same run as the nightly job: every durable record,
 // kept in the store and copied off-site when BACKUP_S3_* is set.
-import { json, adminTokenOk, limited, overLimit, clientIp, serve } from '../lib/core.mjs';
+import { json, adminAuth, limited, overLimit, clientIp, serve } from '../lib/core.mjs';
 import { runBackup } from '../lib/backup.mjs';
 
 const handle = async event => {
@@ -11,8 +11,9 @@ const handle = async event => {
   const ip = clientIp(event);
   if (await limited(`backup:ip:${ip}`, 5, 300_000)) return json(429, { error: 'rate_limited' });
   if (await overLimit(`admin:fail:${ip}`, 10, 900_000)) return json(429, { error: 'rate_limited' });
-  if (!adminTokenOk(event.headers || {})) {
-    await limited(`admin:fail:${ip}`, 10, 900_000);
+  const who = await adminAuth(event.headers || {});
+  if (!who.ok) {
+    if (who.count) await limited(`admin:fail:${ip}`, 10, 900_000);
     return json(403, { error: 'unauthorized' });
   }
 

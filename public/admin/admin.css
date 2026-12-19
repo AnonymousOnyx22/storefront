@@ -250,32 +250,6 @@
 .adm-detail .hd{background:#060609}
 .adm-acts button{transition:border-color .15s,background .15s}
 
-/* ---------- playbook ---------- */
-.adm-playbook{max-width:800px}
-.adm-pb-title{font-size:16px;font-weight:700;margin:0 0 6px;letter-spacing:.02em}
-.adm-pb-section{border:1px solid var(--faint);margin-bottom:8px}
-.adm-pb-hd{
-  padding:10px 14px;font-size:12px;font-weight:700;letter-spacing:.04em;
-  text-transform:uppercase;cursor:pointer;user-select:none;
-  display:flex;align-items:center;gap:8px;transition:background .12s;
-}
-.adm-pb-hd::before{content:'+';color:var(--dim);font-size:14px;width:14px;text-align:center}
-.adm-pb-section.open .adm-pb-hd::before{content:'-'}
-.adm-pb-hd:hover{background:#08080C}
-.adm-pb-bd{display:none;padding:12px 14px;border-top:1px solid var(--faint);font-size:13px;line-height:1.65}
-.adm-pb-section.open .adm-pb-bd{display:block}
-.adm-pb-bd ol{margin:8px 0 8px 20px;padding:0}
-.adm-pb-bd li{margin-bottom:6px}
-.adm-pb-bd p{margin:6px 0}
-.adm-pb-bd b{color:var(--white)}
-
-/* ---------- mind map ---------- */
-.adm-mindmap-bar{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px}
-.adm-mindmap-frame{
-  width:100%;height:calc(100vh - 180px);min-height:500px;
-  border:1px solid var(--faint);background:#000;
-}
-
 /* ---------- responsive ---------- */
 @media (max-width:900px){
   .adm-grid{grid-template-columns:minmax(0,1fr)}
