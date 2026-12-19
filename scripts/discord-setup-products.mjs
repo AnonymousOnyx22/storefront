@@ -77,7 +77,7 @@ const update = args.includes('--update');
           .map(t => `${t.label.padEnd(10)} $${t.price.toFixed(2).padStart(6)}`),
         '```',
         '',
-        'All tiers include unlimited spoofs and instant key delivery by email.',
+        'All tiers include unlimited spoofs and keys by email as soon as the payment confirms.',
         '',
         '**[Buy a key](https://useslate.net/checkout)**',
       ].join('\n'),

@@ -37,7 +37,7 @@ const handle = async event => {
   // spend the owner's quota.
   if (await limited(`ref:${email}:${clientIp(event)}`, 20)) return json(429, { error: 'rate_limited' });
 
-  let acct = await getOrder(email);
+  let acct = await getOrder(email, key);
   if (!acct || !safeEq(acct.key, key)) {
     const byKey = await getOrderByKey(key);
     if (byKey && safeEq(normEmail(byKey.email), email)) acct = byKey;

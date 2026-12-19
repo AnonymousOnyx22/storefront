@@ -619,6 +619,7 @@ const handle = async event => {
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({
             username: 'Slate',
+            allowed_mentions: { parse: [] },
             embeds: [{
               title: `BAN WAVE DETECTED`,
               description: message,
@@ -722,7 +723,7 @@ const handle = async event => {
       // the limit counts restores, not the calls that carry one on
       if (apply && !after && await limited('admin:restore', 3, 600_000)) return json(429, { error: 'rate_limited' });
       const out = await restore(snap, { prefix, apply, force: body.force === true, after, budgetMs: 5000 });
-      if (apply && (out.written || !out.next)) {
+      if (apply && !out.next) {
         await notify('BACKUP RESTORED', [`from: ${body.name}`, `prefix: ${prefix || 'all'}`, `written: ${out.written}`, `kept newer: ${out.keptNewer.n}`,
           out.next ? `part, continues after ${out.next}` : 'done', body.force ? 'forced' : ''], 'error').catch(() => {});
       }

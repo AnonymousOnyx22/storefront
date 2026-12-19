@@ -19,7 +19,7 @@ const handle = async event => {
   if (await limited(`signin:ip:${ip}`, 30, 600_000)) return json(429, { error: 'rate_limited' });
   if (await limited(`signin:${email}:${ip}`)) return json(429, { error: 'rate_limited' });
 
-  let acct = await getOrder(email);
+  let acct = await getOrder(email, key);
   if (!acct || !safeEq(acct.key, key)) {
     const byKey = await getOrderByKey(key);
     if (byKey && safeEq(normEmail(byKey.email), email)) acct = byKey;

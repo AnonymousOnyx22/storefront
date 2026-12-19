@@ -22,7 +22,7 @@ const handle = async event => {
   if (action === 'bind') return json(410, { error: 'bind_in_app', message: 'open the app on the PC to bind this key.' });
   if (action !== 'reset' && action !== 'download') return json(400, { error: 'bad_action' });
 
-  let acct = await getOrder(email);
+  let acct = await getOrder(email, key);
   if (!acct || !safeEq(acct.key, key)) {
     const byKey = await getOrderByKey(key);
     if (byKey && safeEq(normEmail(byKey.email), email)) acct = byKey;

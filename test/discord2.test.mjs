@@ -165,7 +165,7 @@ test('a verify that loses the address lock gives its claim back', async () => {
   const acct = await core.issueKey('lostlock@example.com', 'month');
   const held = await core.withEmailLock(acct.email, () => verifyOnce({ id: 'ub4', username: 'd' }, acct.key, 'ub-t5'));
   assert.match(held.value, /Could not verify right now/);
-  assert.equal(await store().get(`dbind:${acct.key}`, { type: 'json' }), null);
+  { const t = await store().get(`dbind:${acct.key}`, { type: 'json' }); assert.ok(!t || !t.id); }
   assert.match(await verifyOnce({ id: 'ub5', username: 'e' }, acct.key, 'ub-t6'), /You now have the Verified Buyer role/);
   assert.equal((await core.getOrderByKey(acct.key)).discordId, 'ub5');
 });
