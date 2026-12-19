@@ -83,7 +83,7 @@
 ██╔═══╝ ██╔══██╗██║╚██╗ ██╔╝██╔══██║██║       ╚██╔╝
 ██║     ██║  ██║██║ ╚████╔╝ ██║  ██║╚██████╗   ██║
 ╚═╝     ╚═╝  ╚═╝╚═╝  ╚═══╝  ╚═╝  ╚═╝ ╚═════╝   ╚═╝</pre>
-    <p data-rise>Last updated 18 December 2026. This page says what we keep, why we keep it, and how to make us stop. It is short on purpose.</p>
+    <p data-rise>Last updated 19 December 2026. This page says what we keep, why we keep it, and how to make us stop. It is short on purpose.</p>
   </div>
 
   <article class="wrap doc" style="padding-bottom:56px">
@@ -94,7 +94,9 @@
     <p><b>At checkout.</b> Your email address, the product and tier you bought, the amount, and the time of purchase. If you fill them in, your Discord username and a referral code. When you tick the terms box, the time, your browser type and a one-way hash of your IP address, as proof that you agreed. Payment is processed by our payment provider for the method you choose (PayPal, PayOp for cards, or NOWPayments or Cryptomus for crypto). We never receive or store your full card number, bank account, or crypto wallet address. We receive only a confirmation from the payment provider.</p>
     <p><b>When you activate.</b> Your license key and a one-way hardware fingerprint hash. The hash is derived from your machine's hardware identifiers (MachineGuid, hostname, MAC address), run through SHA-256 and truncated. We store the hash, not the raw identifiers, plus the PC name Windows reports so the my key page can show which PC the key is on. These are used solely to bind your key to one PC.</p>
     <p><b>If you open a ticket.</b> Your email address, your key if you add it, and your message.</p>
-    <p><b>If you link Discord.</b> Your Discord user ID, only if you verify your key in our Discord server. We do not access your Discord messages, friends list, or any other Discord data.</p>
+    <p><b>If you link Discord.</b> Your Discord user ID, only if you verify your key in our Discord server. We do not read your friends list, your direct messages or anything you post outside our server.</p>
+    <p><b>If you open a ticket in our Discord server.</b> When the ticket is closed we save a transcript of it: up to the last 100 messages in the ticket channel, with each author's Discord username and user ID, the message text, and the titles of any embeds, plus the user IDs of the people who were in the ticket. We keep it as a record for support, refund and payment dispute questions.</p>
+    <p><b>In our Discord server.</b> Our bot posts to a moderation log channel when a member joins, leaves or is banned (username and user ID), when a message is deleted (the channel and message ID, not the text), and when Discord's AutoMod acts on a message (the user, the rule, and up to 200 characters of the blocked text).</p>
     <p><b>When you use the site.</b> Standard web server logs: page requested, time, IP address, browser type. These exist so the site works and stays up. Netlify (our hosting provider) processes these logs. We also count page views per page per day, with no IP address, cookie or fingerprint attached. Your IP address is used for rate limiting, and those counters are deleted within two days.</p>
     <p><b>Crash reports.</b> When a Slate app crashes or hits an error it can send a report with the product, version, event type, error message, Windows version and CPU type. No email, key, hardware ID or IP address is stored with it. Reports are deleted after 7 days.</p>
     <p><b>What we never collect.</b> Your name, address, phone number, date of birth, browsing history, files, screenshots, keystrokes, game activity, or anything about what you run on your PC.</p>
@@ -103,7 +105,7 @@
     <p>To deliver your key. To let you sign in and use a reset. To answer support mail. To prevent one key being shared across dozens of PCs. To meet tax and accounting obligations. Nothing else.</p>
 
     <h2 id="how-long">How long we keep it</h2>
-    <p>Key and activation records are kept for as long as your licence is active. A checkout that is started but never paid is deleted after 60 days. Order records are kept for as long as Canadian tax law requires, currently seven years. If you ask us to delete your account, we remove the email and activation data and keep only the minimum order record the law requires, with the email replaced by a reference number.</p>
+    <p>Key and activation records are kept for as long as your licence is active. A checkout that is started but never paid is deleted after 60 days. Discord ticket transcripts are deleted 180 days after the ticket is closed. Tickets sent through the support form are kept until you ask us to delete them. Nightly backups of our records are kept for up to 30 days, so something deleted from the live records can stay in a backup until that backup expires. Order records are kept for as long as Canadian tax law requires, currently seven years. If you ask us to delete your account, we remove the email and activation data and keep only the minimum order record the law requires, with the email replaced by a reference number.</p>
 
     <h2 id="who">Who else sees it</h2>
     <p><b>PayPal</b>, <b>PayOp</b>, <b>NOWPayments</b> or <b>Cryptomus</b> to process the payment (which one depends on your chosen payment method). If we add another payment provider, it is listed here before it is used. <b>Resend</b> to deliver your key by email. <b>Netlify</b> to host the site and run the backend. <b>Discord</b> if you link your key in our server. <b>Google Fonts</b> serves the site's font, so Google sees your IP address and browser when a page loads. Each one sees only what its job needs.</p>
