@@ -383,6 +383,50 @@ test('checkout records terms acceptance and the price on the pending order', asy
   assert.match(p.tos.ipHash, /^[0-9a-f]{16}$/);
 });
 
+test('payop stays off without PAYOP_ENABLED', async () => {
+  const { providerById, available, chooseProvider } = await import('../netlify/lib/payments.mjs');
+  Object.assign(process.env, { PAYOP_PUBLIC_KEY: 'pk', PAYOP_SECRET: 'ps' });
+  delete process.env.PAYOP_ENABLED;
+  try {
+    const raw = JSON.stringify({ order: { id: 'po-1' }, status: 'success' });
+    const sig = createHmac('sha256', 'ps').update(raw).digest('hex');
+    assert.equal(providerById('payop').configured(), false);
+    assert.ok(!available().some(p => p.id === 'payop'));
+    assert.equal(chooseProvider('payop'), null);
+    assert.equal(providerById('payop').verify(raw, { signature: sig }), false);
+    process.env.PAYOP_ENABLED = '1';
+    assert.equal(providerById('payop').configured(), true);
+    assert.equal(providerById('payop').verify(raw, { signature: sig }), true);
+  } finally {
+    for (const k of ['PAYOP_PUBLIC_KEY', 'PAYOP_SECRET', 'PAYOP_ENABLED']) delete process.env[k];
+  }
+});
+
+test('a picked provider that is not live is refused, never swapped', async () => {
+  const { chooseProvider } = await import('../netlify/lib/payments.mjs');
+  const keep = {};
+  for (const k of ['PAYPAL_CLIENT_ID', 'PAYPAL_SECRET', 'PAYPAL_WEBHOOK_ID', 'CRYPTOMUS_MERCHANT', 'CRYPTOMUS_KEY']) { keep[k] = process.env[k]; delete process.env[k]; }
+  process.env.NOWPAYMENTS_API_KEY = 'k';
+  process.env.NOWPAYMENTS_IPN_SECRET = 'ipn';
+  let invoices = 0;
+  globalThis.fetch = () => { invoices++; return jsonRes({ invoice_url: 'https://nowpayments.io/i' }); };
+  try {
+    assert.equal(chooseProvider('cryptomus'), null);
+    assert.equal(chooseProvider().id, 'nowpayments');
+    const before = (await core.store().list({ prefix: 'pay:' })).blobs.length;
+    const r = await call('../netlify/functions/checkout.mjs', { tier: 'month', email: 'swap@test.dev', tos: true, provider: 'cryptomus' });
+    assert.equal(r.status, 409);
+    assert.equal(r.data.error, 'provider_unavailable');
+    assert.equal(invoices, 0, 'no invoice at another processor');
+    assert.equal((await core.store().list({ prefix: 'pay:' })).blobs.length, before, 'no pending order written');
+    const g = await call('../netlify/functions/gift.mjs', { tier: 'week', senderEmail: 'swap-a@test.dev', recipientEmail: 'swap-b@test.dev', tos: true, provider: 'cryptomus' });
+    assert.equal(g.status, 409);
+    assert.equal(g.data.error, 'provider_unavailable');
+  } finally {
+    for (const [k, v] of Object.entries(keep)) if (v !== undefined) process.env[k] = v;
+  }
+});
+
 test('upgrade takes toTier from the key page, binds the exact key, and refuses ended keys', async () => {
   for (const k of ['NOWPAYMENTS_API_KEY', 'PAYPAL_CLIENT_ID', 'CRYPTOMUS_KEY', 'PAYOP_SECRET']) delete process.env[k];
   const a = await core.issueKey('upg@test.dev', 'day', null);

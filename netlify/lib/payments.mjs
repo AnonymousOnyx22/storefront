@@ -108,7 +108,9 @@ const payop = {
   id: 'payop',
   label: 'card or local',
   methods: ['visa', 'mastercard', 'paypal', 'crypto'],
-  configured: () => providerReady('payop'),
+  // off unless PAYOP_ENABLED=1: invoice signing and the callback check still
+  // have to be built against payop's docs and tried in its sandbox.
+  configured: () => providerReady('payop') && process.env.PAYOP_ENABLED === '1',
   async create({ tier, email, origin, price }) {
     const t = tierOf(tier);
     if (!t) throw new Error('bad_tier');
@@ -128,6 +130,7 @@ const payop = {
   },
   /* payop signs the raw body with hmac-sha256 hex in the `signature` header */
   verify(rawBody, headers) {
+    if (process.env.PAYOP_ENABLED !== '1') return false;
     const secret = process.env.PAYOP_SECRET;
     const sig = headers['signature'] || headers['x-signature'];
     if (!secret || !sig) return false;
@@ -346,14 +349,12 @@ export const available = () => PROVIDERS.filter(p => {
   try { return p.configured(); } catch (e) { return false; }
 });
 
-/* pick what checkout should use: the requested provider if it is live,
-   otherwise the first one that is configured. */
+/* pick what checkout should use. a provider the buyer picked is used or
+   nothing is, never swapped for another processor at another price. with no
+   pick, the first live one. */
 export function chooseProvider(requested) {
   const live = available();
-  if (requested) {
-    const want = live.find(p => p.id === requested);
-    if (want) return want;
-  }
+  if (requested) return live.find(p => p.id === requested) || null;
   return live[0] || null;
 }
 

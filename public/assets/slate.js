@@ -104,6 +104,7 @@ const humanError = e => ({
   no_order: 'no key matches that email. check the order email or use resend key.',
   no_payment: 'checkout is down for a moment. nothing was charged. try again in a few minutes or open a ticket.',
   payment_failed: 'the payment provider did not answer. nothing was charged. try again in a minute.',
+  provider_unavailable: 'that payment method just went offline. nothing was charged. reload the page and pick another.',
   unreachable: 'could not reach the server. nothing was charged. check your connection and try again.',
   subject_too_short: 'give the ticket a subject.',
   body_too_short: 'a few more words about what happened.',

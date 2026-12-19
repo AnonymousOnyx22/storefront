@@ -70,6 +70,7 @@ const handle = async event => {
   if (await limited(`checkout:${email}`, 30, 600_000)) return json(429, { error: 'rate_limited' }, rlHeaders(30, 0, 600));
 
   const provider = chooseProvider(body.provider);
+  if (body.provider && !provider) return json(409, { error: 'provider_unavailable' });
 
   if (provider) {
     try {

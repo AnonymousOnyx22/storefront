@@ -57,6 +57,7 @@ const handle = async event => {
   if (diff <= 0) return json(400, { error: 'no_price_difference' });
 
   const provider = chooseProvider(body.provider);
+  if (body.provider && !provider) return json(409, { error: 'provider_unavailable' });
   if (!provider) return json(200, { ok: true, diff, target, noProvider: true });
 
   let session;
