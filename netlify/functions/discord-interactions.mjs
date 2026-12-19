@@ -51,7 +51,7 @@ const MAX_AGE_SEC = 300;
 /* the first follow-up after a deferred reply replaces the "thinking" message
    (discord treats it as an edit of the original response). */
 async function followup(appId, token, data) {
-  const res = await api('POST', `/webhooks/${appId}/${token}`, data);
+  const res = await api('POST', `/webhooks/${appId}/${token}`, { allowed_mentions: { parse: [] }, ...data });
   if (!res.ok) console.error('discord: could not deliver the deferred reply', res.status);
   return res.ok;
 }
@@ -538,10 +538,10 @@ export async function handle(event, context) {
   if (body.type === PING) return respond(PONG);
 
   /* buttons and forms only work inside the slate server, never in a dm (no
-     member) or another guild. */
+     member) or another guild. with no server configured nothing works. */
   const guild = guildId();
-  const elsewhere = body.guild_id ? (guild && body.guild_id !== guild) : !body.member;
-  if (elsewhere) return ephemeral('This only works in the Slate server.');
+  if (!guild) return ephemeral('The Slate server is not configured. Contact staff.');
+  if (body.guild_id !== guild || !body.member) return ephemeral('This only works in the Slate server.');
 
   const customId = String(body.data?.custom_id || '');
   const appId = body.application_id || process.env.DISCORD_APP_ID || '';

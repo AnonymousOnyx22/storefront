@@ -86,6 +86,13 @@ test('api() tells success from failure', async () => {
   assert.deepEqual(await discord.api('GET', '/x'), { ok: false, status: 0, data: null });
   route = () => jsonRes(200, { id: 'c1' });
   assert.deepEqual((await discord.api('GET', '/x')).data, { id: 'c1' });
+  // a rate limit longer than 2 s is reported, not waited out
+  calls = [];
+  route = () => jsonRes(429, { retry_after: 4 });
+  const limited = await discord.api('GET', '/x');
+  assert.equal(limited.ok, false);
+  assert.equal(limited.status, 429);
+  assert.equal(calls.length, 1);
 });
 
 test('role and channel helpers answer true or false', async () => {
@@ -131,8 +138,20 @@ test('interactions: signature, replay window and guild are checked', async () =>
   const other = await (await h(signed({ ...base, guild_id: '222', member: { user }, type: 3, data: { custom_id: 'verify:start' } }), ctx())).json();
   assert.match(other.data.content, /only works in the Slate server/);
   // a slash command gets an answer, not a failed interaction
-  const cmd = await (await h(signed({ ...base, type: 2, data: { name: 'x' } }), ctx())).json();
+  const cmd = await (await h(signed({ ...base, member: { user }, type: 2, data: { name: 'x' } }), ctx())).json();
   assert.equal(cmd.type, 4);
+  assert.match(cmd.data.content, /Unknown command/);
+  // a member of the server with no guild_id on the interaction is refused too
+  const noGuild = await (await h(signed({ ...base, guild_id: undefined, member: { user }, type: 3, data: { custom_id: 'verify:start' } }), ctx())).json();
+  assert.match(noGuild.data.content, /only works in the Slate server/);
+  // with no server configured nothing runs
+  delete process.env.DISCORD_GUILD_ID;
+  try {
+    const unset = await (await h(signed({ ...base, member: { user }, type: 3, data: { custom_id: 'verify:start' } }), ctx())).json();
+    assert.match(unset.data.content, /not configured/);
+  } finally {
+    process.env.DISCORD_GUILD_ID = GUILD;
+  }
 });
 
 async function verifyWith(roleStatus) {
@@ -160,6 +179,8 @@ test('verify answers at once and only claims the role when discord gave it', asy
 
   const ok = await verifyWith(204);
   assert.match(ok.edit.body.content, /You now have the Verified Buyer role/);
+  assert.deepEqual(ok.edit.body.allowed_mentions, { parse: [] });
+  assert.deepEqual(failed.edit.body.allowed_mentions, { parse: [] });
   const saved = await core.getOrderByKey(ok.acct.key);
   assert.equal(saved.discordId, 'u1');
 });
