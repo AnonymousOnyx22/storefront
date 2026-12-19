@@ -17,7 +17,7 @@ export const config = { schedule: '30 9 * * *' };
 // TICKET_STOP_MS. both carry on the next day: each removal is marked on its
 // key and each ticket record stays until its channel is gone.
 const ROLE_STOP_MS = 12_000;
-const TICKET_STOP_MS = 24_000;
+const TICKET_STOP_MS = 20_000;
 const INDEX_BUDGET_MS = 5000;
 
 const DAY = 864e5;
@@ -122,7 +122,7 @@ export default async () => {
   const out = {};
   try { out.roles = await sweepRoles(t0 + ROLE_STOP_MS); } catch (e) { out.roles = { error: String(e && e.message || e) }; }
   try { out.tickets = await cleanTickets(t0 + TICKET_STOP_MS); } catch (e) { out.tickets = { error: String(e && e.message || e) }; }
-  if (out.roles?.error || out.tickets?.error || out.roles?.failed || out.tickets?.stuck) {
+  if (out.roles?.error || out.tickets?.error || out.roles?.failed || out.tickets?.stuck || out.roles?.skipped === 'index incomplete') {
     await notify('DISCORD HOUSEKEEPING PROBLEM', [JSON.stringify(out).slice(0, 900)], 'error').catch(() => {});
   }
   console.log('scheduled-discord', JSON.stringify(out));

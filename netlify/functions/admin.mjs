@@ -364,7 +364,7 @@ const handle = async event => {
       // a comp is free: it adds nothing to spent, so revenue stays real.
       // planned from the email record read under the address lock.
       const res = await withEmailLock(email, async () => {
-        const a = await issueKey(email, body.tier, await getOrder(email), { paid: 0 });
+        const a = await issueKey(email, body.tier, null, { paid: 0, renew: true });
         touch(a, 'comped', `by admin · ${t.label}`);
         return saveKeyRecord(a);
       });
@@ -723,7 +723,7 @@ const handle = async event => {
       // the limit counts restores, not the calls that carry one on
       if (apply && !after && await limited('admin:restore', 3, 600_000)) return json(429, { error: 'rate_limited' });
       const out = await restore(snap, { prefix, apply, force: body.force === true, after, budgetMs: 5000 });
-      if (apply && !out.next) {
+      if (apply && (!after || !out.next)) {
         await notify('BACKUP RESTORED', [`from: ${body.name}`, `prefix: ${prefix || 'all'}`, `written: ${out.written}`, `kept newer: ${out.keptNewer.n}`,
           out.next ? `part, continues after ${out.next}` : 'done', body.force ? 'forced' : ''], 'error').catch(() => {});
       }

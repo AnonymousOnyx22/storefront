@@ -3,11 +3,20 @@
 // calls. tests assign globalThis.fetch as usual; assigning the guard back (or
 // the fetch saved before the guard) restores the real one.
 import { mkdtempSync, rmSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { BlobsServer } from '@netlify/blobs/server';
 
 const REAL = Symbol.for('slate.test.realFetch');
+
+// the local server caches etags by file time and size, and two writes of the
+// same size inside one clock step keep the old etag, so a conditional write
+// can wrongly win. hash the content instead, as netlify's store behaves.
+BlobsServer.generateETag = async p => {
+  try { return `"${createHash('md5').update(await readFile(p)).digest('hex')}"`; } catch { return ''; }
+};
 
 function guardFetch(base) {
   const real = globalThis[REAL] ||= globalThis.fetch;
@@ -32,7 +41,7 @@ export async function startBlobs() {
   if (typeof server.put !== 'function') throw new Error('blobs server has no put()');
   const put = server.put.bind(server);
   let tail = Promise.resolve();
-  server.put = req => { const run = tail.then(() => put(req)); tail = run.catch(() => {}); return run; };
+  server.put = (...a) => { const run = tail.then(() => put(...a)); tail = run.catch(() => {}); return run; };
   const info = await server.start();
   const port = info && info.port;
   if (!port && port !== 0) throw new Error('blobs server gave no port');
