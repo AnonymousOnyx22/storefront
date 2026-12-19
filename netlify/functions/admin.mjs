@@ -1,7 +1,7 @@
 // POST /admin  { action, ... }
 // the seller dashboard. every call needs the x-admin-token header.
 //
-// actions: login stats list get revoke unrevoke reset unbind setresets
+// actions: login stats list get revoke unrevoke reset unbind discord-unbind setresets
 //          extend retier resend note export evidence release confirm pending
 //          reseller-list reseller-create reseller-credit reseller-ban reseller-unban
 //          backup backup-list backup-restore banwave
@@ -20,7 +20,10 @@ import {
   adminRow, adminTokenOk, adminSession, totpOk, overLimit, toCsv, limited, refOf, store,
   notifyRelease, peekPending, dropPending, claimPayment, releaseClaim, alreadyFulfilled, markFulfilled,
   readIntent, writeIntent, planOrder, commitIssue, notify, clientIp, serve, readKeyRecord, withEmailLock,
+  isRevoked,
 } from '../lib/core.mjs';
+import { removeRole } from '../lib/discord.mjs';
+import { bindId } from './discord-interactions.mjs';
 import { refreshPlan, applied } from './payment-webhook.mjs';
 import { listResellers, saveReseller, creditReseller, setResellerBanned } from './reseller.mjs';
 import { saveKeyRecord, loadByKey, keysForEmail } from '../lib/records.mjs';
@@ -221,6 +224,34 @@ const handle = async event => {
         touch(acct, 'unbind', was || null);
         await saveKeyRecord(acct);
         return json(200, { ok: true, row: adminRow(acct) });
+      });
+    }
+
+    if (action === 'discord-unbind') {
+      // frees the key's verified buyer bind so another discord account can
+      // claim it: the claim blob, the record's discordId and, unless that
+      // account holds another live key, the role.
+      return await withKey(body, async acct => {
+        const s = store();
+        const claim = await s.get(bindId(acct.key), { type: 'json', consistency: 'strong' }).catch(() => null);
+        const was = acct.discordId || (claim && claim.id) || null;
+        if (!was) return json(200, { ok: true, row: adminRow(acct), was: null });
+        const roleId = process.env.DISCORD_VERIFIED_ROLE_ID || '';
+        let role = 'not configured';
+        if (roleId && process.env.DISCORD_BOT_TOKEN) {
+          const now = Date.now();
+          const other = (await listOrders()).some(o => o.key !== acct.key && String(o.discordId || '') === String(was)
+            && !isRevoked(o) && !(expiresAt(o) != null && now > expiresAt(o)));
+          role = other ? 'kept (another live key)' : ((await removeRole(was, roleId)) ? 'removed' : 'failed');
+        }
+        // the claim goes first: if the save then fails, the record still
+        // names the old id, so verify keeps refusing others until a retry
+        await s.delete(bindId(acct.key));
+        delete acct.discordId;
+        delete acct.discordRoleRemoved;
+        touch(acct, 'discord_unbind', `was discord id ${was}, role ${role}`);
+        await saveKeyRecord(acct);
+        return json(200, { ok: true, row: adminRow(acct), was, role });
       });
     }
 

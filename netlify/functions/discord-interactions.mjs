@@ -409,7 +409,7 @@ function handleVerifyStart() {
    and both get the role. a separate claim blob, written only if new and read
    back after a moment (as claimPayment does), picks exactly one of them.
    answers the discord id that owns the key, or null on store trouble. */
-const bindId = key => `dbind:${key}`;
+export const bindId = key => `dbind:${key}`;
 export async function claimBind(key, userId, settle = 300) {
   const s = store();
   const strong = { type: 'json', consistency: 'strong' };
@@ -423,6 +423,17 @@ export async function claimBind(key, userId, settle = 300) {
   } catch (e) {
     return null;
   }
+}
+
+/* a claim whose bind never reached the key record (lock busy, save failed,
+   key revoked meanwhile) would block every other account with nothing in
+   the admin console to show it, so the try that made it gives it back. */
+export async function releaseBind(key, userId) {
+  const s = store();
+  try {
+    const cur = await s.get(bindId(key), { type: 'json', consistency: 'strong' });
+    if (cur && String(cur.id) === String(userId)) await s.delete(bindId(key));
+  } catch (e) { /* the admin discord-unbind clears it by hand */ }
 }
 
 async function handleVerifySubmit(interaction) {
@@ -448,11 +459,13 @@ async function handleVerifySubmit(interaction) {
   }
 
   // bind on first use, before the role, so two accounts cannot race for one key
+  let claimed = false;
   if (!order.discordId) {
     const owner = await claimBind(key, user.id);
     if (owner !== user.id) {
       return ephemeral(owner ? 'This key is already bound to another Discord account.' : 'Could not verify right now. Try again in a minute.');
     }
+    claimed = true;
   }
 
   // the bind and the role flag change the key record: hold the buyer's
@@ -483,6 +496,7 @@ async function handleVerifySubmit(interaction) {
       console.error('discord: could not save the bind', e && e.message);
       res = { busy: true };
     }
+    if ((res.busy || res.value) && claimed) await releaseBind(key, user.id);
     if (res.busy) return ephemeral('Could not verify right now. Try again in a minute.');
     if (res.value) return ephemeral(res.value);
   }

@@ -34,6 +34,8 @@ before(async () => {
   });
   delete process.env.DISCORD_WEBHOOK_URL;
   delete process.env.DISCORD_WEBHOOK_ERRORS;
+  delete process.env.ADMIN_TOTP_SECRET;
+  process.env.ADMIN_TOKEN = 'admin-secret-token';
   globalThis.fetch = mockFetch;
   core = await import('../netlify/lib/core.mjs');
   interactions = await import('../netlify/functions/discord-interactions.mjs');
@@ -104,6 +106,90 @@ test('the bound owner can verify again', async () => {
     await c.done();
   }
   assert.equal(calls.filter(x => x.method === 'PUT' && x.url.includes('/members/same/roles/role-v')).length, 2);
+});
+
+// one verify, waited out; answers the follow-up's text
+async function verifyOnce(u, key, token) {
+  const c = ctx();
+  await interactions.default(signed(verifyAs(u, key, token)), c);
+  await c.done();
+  return calls.filter(x => x.url.endsWith(`/webhooks/${APP}/${token}`)).pop().body.content;
+}
+
+let ipN = 0;
+async function admin(body) {
+  const { default: h } = await import('../netlify/functions/admin.mjs');
+  const res = await h(new Request('https://useslate.net/.netlify/functions/admin', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-admin-token': 'admin-secret-token', 'x-nf-client-connection-ip': `10.9.0.${++ipN % 250}` },
+    body: JSON.stringify(body),
+  }));
+  return { status: res.status, data: await res.json() };
+}
+
+test('admin discord-unbind frees a key for another account', async () => {
+  const acct = await core.issueKey('unbind@example.com', 'month');
+  assert.match(await verifyOnce({ id: 'ub1', username: 'a' }, acct.key, 'ub-t1'), /You now have the Verified Buyer role/);
+  const got = await admin({ action: 'get', key: acct.key });
+  assert.equal(got.data.row.discordId, 'ub1');
+
+  calls = [];
+  const out = await admin({ action: 'discord-unbind', key: acct.key });
+  assert.equal(out.status, 200);
+  assert.equal(out.data.was, 'ub1');
+  assert.equal(out.data.role, 'removed');
+  assert.equal(out.data.row.discordId, null);
+  assert.ok(calls.some(x => x.method === 'DELETE' && x.url.includes('/members/ub1/roles/role-v')));
+  assert.equal((await core.getOrderByKey(acct.key)).discordId, undefined);
+  assert.equal(await store().get(`dbind:${acct.key}`, { type: 'json' }), null);
+
+  assert.match(await verifyOnce({ id: 'ub2', username: 'b' }, acct.key, 'ub-t2'), /You now have the Verified Buyer role/);
+  assert.equal((await core.getOrderByKey(acct.key)).discordId, 'ub2');
+});
+
+test('discord-unbind keeps the role when the account holds another live key', async () => {
+  const a = await core.issueKey('keep-a@example.com', 'month');
+  const b = await core.issueKey('keep-b@example.com', 'month');
+  assert.match(await verifyOnce({ id: 'ub3', username: 'c' }, a.key, 'ub-t3'), /Verified Buyer/);
+  assert.match(await verifyOnce({ id: 'ub3', username: 'c' }, b.key, 'ub-t4'), /Verified Buyer/);
+  calls = [];
+  const out = await admin({ action: 'discord-unbind', key: a.key });
+  assert.equal(out.status, 200);
+  assert.match(out.data.role, /^kept/);
+  assert.ok(!calls.some(x => x.method === 'DELETE' && x.url.includes('/roles/')));
+  assert.equal((await core.getOrderByKey(a.key)).discordId, undefined);
+  assert.equal((await core.getOrderByKey(b.key)).discordId, 'ub3');
+});
+
+test('a verify that loses the address lock gives its claim back', async () => {
+  const acct = await core.issueKey('lostlock@example.com', 'month');
+  const held = await core.withEmailLock(acct.email, () => verifyOnce({ id: 'ub4', username: 'd' }, acct.key, 'ub-t5'));
+  assert.match(held.value, /Could not verify right now/);
+  assert.equal(await store().get(`dbind:${acct.key}`, { type: 'json' }), null);
+  assert.match(await verifyOnce({ id: 'ub5', username: 'e' }, acct.key, 'ub-t6'), /You now have the Verified Buyer role/);
+  assert.equal((await core.getOrderByKey(acct.key)).discordId, 'ub5');
+});
+
+/* ---------- ticket gate ---------- */
+
+test('the ticket gate lets one of two clicks through', async () => {
+  const u = { id: 'gate-1', username: 'g' };
+  assert.equal(await interactions.ticketGate(u, 0), null);
+  assert.match(await interactions.ticketGate(u, 0), /Wait a minute/);
+
+  const u2 = { id: 'gate-2', username: 'h' };
+  route = c => (c.method === 'POST' && c.url.endsWith(`/guilds/${GUILD}/channels`) ? new Response(JSON.stringify({ id: 'gchan' }), { status: 201 }) : new Response(JSON.stringify({ id: 'm' }), { status: 200 }));
+  const click = tok => ({ application_id: APP, token: tok, guild_id: GUILD, type: 3, member: { user: u2 }, data: { custom_id: 'ticket:hardware' } });
+  const c1 = ctx(), c2 = ctx();
+  await Promise.all([
+    interactions.default(signed(click('g1')), c1),
+    interactions.default(signed(click('g2')), c2),
+  ]);
+  await Promise.all([c1.done(), c2.done()]);
+  assert.equal(calls.filter(x => x.method === 'POST' && x.url.endsWith(`/guilds/${GUILD}/channels`)).length, 1);
+  const replies = ['g1', 'g2'].map(t => calls.find(x => x.url.endsWith(`/webhooks/${APP}/${t}`)).body.content);
+  assert.equal(replies.filter(t => /Wait a minute/.test(t)).length, 1);
+  assert.equal(replies.filter(t => /Ticket created/.test(t)).length, 1);
 });
 
 /* ---------- daily role sweep ---------- */
