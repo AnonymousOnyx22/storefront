@@ -85,6 +85,8 @@ async function getReseller(token) {
   if (!tokenOk(token)) return null;
   try { return await readByHash(hashToken(token), token); } catch { return null; }
 }
+// for sign-in: a store error throws instead of reading as a bad token
+const readReseller = token => (tokenOk(token) ? readByHash(hashToken(token), token) : null);
 
 async function listResellers() {
   const s = store();
@@ -196,6 +198,11 @@ async function rotateReseller(ref) {
     tags.set(moved, NEW);
     const next = await commitReseller(moved);
     const old = tags.get(r);
+    if (!old) {
+      // no etag to write the tombstone against: undo, the old token stays
+      await s.delete(recKey(next.hash)).catch(() => {});
+      throw writeFailed();
+    }
     const w = await s.set(recKey(r.hash), JSON.stringify({ rotated: true, id: r.id, at: Date.now() }),
       old === NEW ? { onlyIfNew: true } : { onlyIfMatch: old });
     if (!w || w.modified !== true) {
@@ -334,6 +341,7 @@ function orderBody(rec, p, j) {
       ok: Boolean(p.minted), keys: (rec.keys || []).filter(k => k.order === j.id),
       total: cents(j.total - (p.refunded || 0)), refunded: p.refunded || 0, balance: cents(rec.balance), discount: j.discount, order: j.id,
       ...(short ? { error: 'partial', message: `${short} key(s) could not be issued and were refunded to your balance.` } : {}),
+      ...(p.unhanded ? { unhanded: p.unhanded, notice: `${p.unhanded} key(s) could not be given to their buyer and are in your stock. Assign them from your key list.` } : {}),
     },
   };
 }
@@ -351,13 +359,16 @@ async function settle(reseller, j, minted) {
     p.status = short ? (minted.length ? 'partial' : 'refunded') : 'done';
     p.minted = minted.length;
     if (refund) p.refunded = refund;
+    // keys still on their holder are in stock: not mailed, the reseller assigns them
+    const unhanded = unhandedOf(j, minted);
+    if (unhanded) p.unhanded = unhanded;
     const have = new Set((rec.keys || []).map(k => k.key));
     rec.keys = [...(rec.keys || []), ...minted.filter(a => !have.has(a.key))
       .map(a => ({ key: a.key, email: a.email, tier: j.tier, issued: a.created || Date.now(), order: j.id }))];
     rec.totalSpent = cents(Number(rec.totalSpent || 0) + j.total - refund);
     rec.lastOrder = Date.now();
     const saved = await commitReseller(rec);
-    return { ...orderBody(saved, p, j), settledNow: true, refund };
+    return { ...orderBody(saved, p, j), settledNow: true, refund, unhanded };
   });
 }
 
@@ -407,12 +418,16 @@ async function runOrder(reseller, oid) {
     if (!j) {
       // charged with no plan on file: an order from before plans were kept, cut
       // off mid-mint. keys may exist, so it is never refunded blind
-      await withReseller({ rec: cur }, async rec => {
+      let flagged = false;
+      const r = await withReseller({ rec: cur }, async rec => {
         const q = (rec.purchases || []).find(x => x.id === oid);
-        if (q && q.status === 'paid') { q.status = 'review'; await commitReseller(rec); }
+        if (q && q.status === 'paid') { q.status = 'review'; await commitReseller(rec); flagged = true; }
         return {};
       });
-      await notify('RESELLER ORDER NEEDS REVIEW', [`reseller: ${cur.name}`, `order: ${oid}`, `${p.qty}x ${p.tier}, $${p.total}`,
+      // busy: the next run flags it. the alert goes once, with the flag
+      if (r.busy) return pending();
+      if (r.missing) return { status: 401, body: { error: 'invalid_token' } };
+      if (flagged) await notify('RESELLER ORDER NEEDS REVIEW', [`reseller: ${cur.name}`, `order: ${oid}`, `${p.qty}x ${p.tier}, $${p.total}`,
         'no mint record: count the keys with this order in their history, credit back the rest'], 'error').catch(() => {});
       return { status: 409, body: { error: 'review', order: oid, message: 'This order is being checked by hand.' } };
     }
@@ -452,6 +467,10 @@ async function runOrder(reseller, oid) {
     await sendKeys(mine, started);
     if (out.settledNow) {
       if (failure) console.error('slate reseller: mint failed', failure);
+      if (out.unhanded) {
+        await notify('RESELLER KEYS NOT HANDED', [`reseller: ${j.name}`, `order: ${oid}`, `${out.unhanded} key(s) stayed in stock: the buyer's address was busy on every try`,
+          'not emailed: the reseller assigns them from the dashboard'], 'error').catch(() => {});
+      }
       if (short) {
         await notify('RESELLER ORDER SHORT', [`reseller: ${j.name}`, `order: ${oid}`, `minted ${minted.length} of ${j.qty}`, `refunded $${out.refund.toFixed(2)} to balance`], 'error').catch(() => {});
       }
@@ -470,10 +489,12 @@ async function runOrder(reseller, oid) {
   }
 }
 
-/* orders cut off mid-mint (a kill at the time limit) are finished here. */
-async function resumeOrders(reseller, minAge = 30_000) {
+/* orders cut off mid-mint (a kill at the time limit) are finished here.
+   one order per call: each run takes up to the mint budget, and info has to
+   answer inside the function time limit. the next call takes the next one. */
+async function resumeOrders(reseller, minAge = 30_000, max = 1) {
   let ran = 0;
-  for (const p of (reseller.purchases || []).filter(x => x.status === 'paid' && Date.now() - Number(x.date || 0) > minAge).slice(0, 2)) {
+  for (const p of (reseller.purchases || []).filter(x => x.status === 'paid' && Date.now() - Number(x.date || 0) > minAge).slice(0, max)) {
     try { await runOrder(reseller, p.id); ran++; } catch (e) { console.error('slate reseller: resume failed', e); }
   }
   return ran;
@@ -577,13 +598,20 @@ async function assign(body, reseller) {
   if (!cur || cur.revoked) return json(409, { error: 'revoked', message: 'That key is revoked.' });
   const moved = await handOff(key, entry.email, email);
   if (!moved) return json(409, { error: 'busy', message: 'Try again in a moment.' });
-  await withReseller({ rec: reseller }, async rec => {
+  // the key is the buyer's now; the reseller's list follows under its lock
+  const update = () => withReseller({ rec: reseller }, async rec => {
     const k = (rec.keys || []).find(x => x.key === key);
     if (k) { k.email = email; await commitReseller(rec); }
-    return {};
-  }).catch(e => console.error('slate reseller: assign list update failed', e));
+    return { done: true };
+  }).catch(e => { console.error('slate reseller: assign list update failed', e); return { failed: true }; });
+  let listed = await update();
+  if (listed.busy) { await new Promise(r => setTimeout(r, 300)); listed = await update(); }
   const sent = await sendKeyEmail(moved);
   if (!sent.emailed) await queueEmail(moved, { kind: 'key' }, sent.reason);
+  if (!listed.done) {
+    return json(202, { ok: true, key, email, emailed: sent.emailed, listStale: true,
+      message: 'The buyer has the key, but your list did not update. Assign it to the same address again to fix the list.' });
+  }
   return json(200, { ok: true, key, email, emailed: sent.emailed });
 }
 
@@ -600,7 +628,12 @@ const handle = async event => {
 
   if (!token) return json(401, { error: 'no_token' });
 
-  let reseller = await getReseller(token);
+  let reseller;
+  try { reseller = await readReseller(token); } catch (e) {
+    // store trouble is not a bad token: it never counts toward the lockout
+    console.error('slate reseller: record read failed', e && e.message);
+    return json(503, { error: 'unavailable', message: 'Try again in a moment.' });
+  }
   if (!reseller || reseller.banned) {
     if (!reseller) await limited(`reseller:fail:${ip}`, 10, 900_000);
     return json(401, { error: 'invalid_token' });
