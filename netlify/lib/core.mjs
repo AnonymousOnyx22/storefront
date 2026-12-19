@@ -926,16 +926,19 @@ const AUTH = 'admin-auth:';
 const SESSION_MS = 12 * 3_600_000;
 
 /* a code works once: the step it matched is kept, and a code for that step or
-   an earlier one is refused. a store error refuses the code. */
+   an earlier one is refused. the step is written conditionally, so two calls
+   with one code cannot both pass. a store error refuses the code. */
 async function useTotp(code) {
   const step = totpStep(code);
   if (step < 0) return false;
   const s = store();
   try {
-    const last = await s.get(`${AUTH}totp`, { type: 'json', consistency: 'strong' });
+    const r = await s.getWithMetadata(`${AUTH}totp`, { type: 'json', consistency: 'strong' });
+    const last = r && r.data;
     if (last && Number(last.step) >= step) return false;
-    await s.setJSON(`${AUTH}totp`, { step, at: Date.now() }, { consistency: 'strong' });
-    return true;
+    if (r && !r.etag) return false;
+    const w = await s.set(`${AUTH}totp`, JSON.stringify({ step, at: Date.now() }), r ? { onlyIfMatch: r.etag } : { onlyIfNew: true });
+    return Boolean(w && w.modified === true);
   } catch (e) { return false; }
 }
 
@@ -943,11 +946,13 @@ const sessionSig = (exp, sid) => createHmac('sha256', String(process.env.ADMIN_T
 const sessionKey = sid => `${AUTH}s:${sid}`;
 const isSid = v => /^[0-9a-f]{24}$/.test(String(v || ''));
 
+/* meta.mfa: the unlock passed a 2FA code. a session minted without one stops
+   working once ADMIN_TOTP_SECRET is set. */
 export async function adminSession(meta = {}) {
   const exp = Date.now() + SESSION_MS;
   const sid = randomBytes(12).toString('hex');
   await store().setJSON(sessionKey(sid), {
-    sid, created: Date.now(), exp,
+    sid, created: Date.now(), exp, mfa: meta.mfa === true,
     ip: String(meta.ip || '').slice(0, 45), ua: String(meta.ua || '').slice(0, 120),
   }, { consistency: 'strong' });
   return `${exp}.${sid}.${sessionSig(exp, sid)}`;
@@ -959,7 +964,7 @@ async function sessionSid(v) {
   if (!(Number(exp) > Date.now()) || !isSid(sid) || !sig || !safeEq(sig, sessionSig(exp, sid))) return null;
   try {
     const rec = await store().get(sessionKey(sid), { type: 'json', consistency: 'strong' });
-    return rec && Number(rec.exp) > Date.now() ? sid : null;
+    return rec && Number(rec.exp) > Date.now() && (rec.mfa === true || !process.env.ADMIN_TOTP_SECRET) ? sid : null;
   } catch (e) { return null; }
 }
 
@@ -985,8 +990,11 @@ export async function revokeAdminSessions(sid) {
     return all.length;
   }
   if (!isSid(sid)) return 0;
-  await store().delete(sessionKey(sid));
-  return 1;
+  const s = store();
+  // an unknown id answers 0; a read error still deletes and counts it
+  const had = await s.get(sessionKey(sid), { type: 'json', consistency: 'strong' }).catch(() => undefined);
+  await s.delete(sessionKey(sid));
+  return had === null ? 0 : 1;
 }
 
 /* who is calling an admin endpoint. a live session alone is enough; else the

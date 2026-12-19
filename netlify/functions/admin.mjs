@@ -147,14 +147,17 @@ const handle = async event => {
 
   try {
     if (action === 'login') {
-      // refreshes the order index first, so the console's next calls find
-      // little left to read. stats come from the index; the keys tab repaints them.
-      const { rows, complete } = await orderRows({ budgetMs: 6000 });
+      // a session is only minted by a fresh unlock (token, plus a code when
+      // 2FA is on): renewing one from a session would let a stolen one live forever.
+      // it is minted first: the code is already used, so a slow index read
+      // must not cost the admin the session.
+      const session = who.via === 'session' ? undefined
+        : await adminSession({ ip, ua: (event.headers || {})['user-agent'], mfa: who.via === 'totp' });
+      // a short index refresh for the stats; the keys tab repaints them.
+      const { rows, complete } = await orderRows({ budgetMs: 2500 }).catch(() => ({ rows: [], complete: false }));
       return json(200, {
         ok: true,
-        // a session is only minted by a fresh unlock (token, plus a code when
-        // 2FA is on): renewing one from a session would let a stolen one live forever
-        session: who.via === 'session' ? undefined : await adminSession({ ip, ua: (event.headers || {})['user-agent'] }),
+        session,
         stats: stats(rows),
         indexComplete: complete,
       });
