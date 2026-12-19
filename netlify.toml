@@ -90,11 +90,6 @@
   status = 200
 
 [[redirects]]
-  from = "/welcome"
-  to = "/welcome.html"
-  status = 200
-
-[[redirects]]
   from = "/what-is-hwid"
   to = "/what-is-hwid.html"
   status = 200
@@ -331,14 +326,3 @@
   [headers.values]
     x-robots-tag = "noindex"
     referrer-policy = "no-referrer"
-
-[[headers]]
-  for = "/welcome.html"
-  [headers.values]
-    x-robots-tag = "noindex"
-
-[[headers]]
-  for = "/welcome"
-  [headers.values]
-    x-robots-tag = "noindex"
-
