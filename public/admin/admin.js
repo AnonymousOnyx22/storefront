@@ -461,6 +461,7 @@
           '<span class="k">expires</span><span class="v">' + (r.expires ? fmtDate(r.expires) + (dl !== null ? ' (' + dl + 'd left)' : '') : 'never') + '</span>' +
           '<span class="k">resets left</span><span class="v">' + (r.resets == null ? 'unlimited' : esc(r.resets)) + '</span>' +
           '<span class="k">machine</span><span class="v">' + esc(r.machine ? (r.machine.name + '  ' + (r.machine.hwid || '')) : 'not bound') + '</span>' +
+          '<span class="k">discord</span><span class="v">' + esc(r.discordId || 'not linked') + '</span>' +
           '<span class="k">paid</span><span class="v">' + money(r.spent) + ' over ' + (r.orders || 1) + ' order' + ((r.orders || 1) === 1 ? '' : 's') + '</span>' +
           (others.length ? '<span class="k">other keys</span><span class="v">' + others.map(function (k) {
             return '<a href="#" data-k="' + esc(k.key) + '">' + esc(k.key) + '</a> ' + esc(tierLabel(k.tier)) + (k.revoked ? ' (revoked)' : '');
@@ -473,6 +474,7 @@
           '<button data-a="resend">resend email</button>' +
           '<button data-a="reset">free reset</button>' +
           '<button data-a="unbind">unbind pc</button>' +
+          (r.discordId ? '<button data-a="discord-unbind">unlink discord</button>' : '') +
           (r.revoked
             ? '<button data-a="unrevoke">restore</button>'
             : '<button data-a="revoke" class="danger">revoke</button>') +
@@ -619,6 +621,7 @@
       resend: ['resend', {}],
       reset: ['reset', { note: note || 'support reset' }],
       unbind: ['unbind', {}],
+      'discord-unbind': ['discord-unbind', {}],
       revoke: ['revoke', { note: note }],
       'revoke-all': ['revoke', { note: note || 'revoke all', all: true }],
       unrevoke: ['unrevoke', { note: note }],

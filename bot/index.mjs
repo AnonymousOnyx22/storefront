@@ -13,6 +13,9 @@
 //   { "name": "onyx", "url": "https://useslate.net/status", "token": "...", "mode": "html", "label": "live" }
 //   { "name": "flint", "url": "https://useslate.net/flint", "token": "...", "mode": "html", "label": "in development" }
 //
+// mode is html (page answers 200 with html), api, or health (the site's
+// /.netlify/functions/health answers status ok).
+//
 // each watcher shows presence like "onyx: live" or "flint: in development".
 // if a health check fails, it switches to "onyx: down" with dnd status.
 //
@@ -20,6 +23,7 @@
 //   DISCORD_BOT_TOKEN, CHECK_URL, CHECK_NAME, CHECK_MODE
 //
 //   HEALTH_SECRET             same value as on netlify; the site counts the bot alive only with it
+//   SLATE_SITE_URL            the site the heartbeat goes to (https only, default https://useslate.net)
 //   LOG_MEMBERS               joins and leaves are logged when the server members intent is on in
 //                             the developer portal. set LOG_MEMBERS=0 to never ask for it. if the
 //                             portal refuses it, the bot drops it, says so once, and keeps running.
@@ -31,6 +35,7 @@ import { WebSocket } from 'ws';
 import { createServer } from 'node:http';
 import {
   intentsFor, FATAL_CLOSE, DISALLOWED_INTENTS, backoffMs, gatewayUrl, md, forGuild, parseWatchers, validate, healthOf,
+  heartbeatTo, siteOrigin,
 } from './helpers.mjs';
 
 const GUILD = process.env.DISCORD_GUILD_ID;
@@ -39,6 +44,8 @@ const LOG_CHANNEL = process.env.DISCORD_LOG_CHANNEL;
 // outage alerts belong in #errors, not buried among sales
 const ALERT_WEBHOOK = process.env.DISCORD_WEBHOOK_ERRORS || process.env.ALERT_WEBHOOK || '';
 const STARTED = Date.now();
+if (process.env.HEALTH_SECRET && !siteOrigin(process.env)) console.error('[bot] SLATE_SITE_URL must be an https url; no heartbeat will be sent');
+if (LOG_CHANNEL && !GUILD) console.error('[bot] DISCORD_GUILD_ID is not set; events from every server the bot is in will be logged');
 const CHECK_INTERVAL = 5 * 60 * 1000;
 const KEEPALIVE_INTERVAL = 4 * 60 * 1000;
 
@@ -206,10 +213,11 @@ class Watcher {
       this.lastStatus = result.ok;
       console.log(`[${this.name}] ${result.ok ? 'UP' : 'DOWN'} ${result.ms}ms`);
 
-      if (this === instances[0] && process.env.HEALTH_SECRET) {
-        // heartbeat: the site counts the bot as alive only with HEALTH_SECRET.
-        const origin = new URL(this.url).origin;
-        await send(`${origin}/.netlify/functions/health`, {
+      // heartbeat: only while connected, only to the site (see heartbeatTo).
+      // the check itself still runs while disconnected, so down alerts work.
+      const beat = this === instances[0] ? heartbeatTo(this, process.env) : null;
+      if (beat) {
+        await send(beat, {
           headers: { 'user-agent': 'slate-bot/1.0', 'x-health-secret': process.env.HEALTH_SECRET },
         }, 8000);
       }

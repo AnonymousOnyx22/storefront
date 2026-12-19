@@ -4,6 +4,8 @@
 // usage:
 //   DISCORD_BOT_TOKEN=... DISCORD_TICKET_CHANNEL=<id> DISCORD_VERIFY_CHANNEL=<id> node scripts/discord-setup-panels.mjs
 //
+// a panel the bot already posted in the channel is not posted again; pass
+// --force to post it anyway.
 // optional: pass --delete-ops to delete the channel named "ops" (keeps the OPS category).
 
 import { makeApi } from './discord-setup-api.mjs';
@@ -18,10 +20,24 @@ if (!TOKEN || !GUILD) { console.error('need DISCORD_BOT_TOKEN + DISCORD_GUILD_ID
 const api = makeApi(TOKEN);
 
 const args = process.argv.slice(2);
+const force = args.includes('--force');
+
+/* true when one of the bot's own recent messages in the channel already
+   carries a button with this custom_id. */
+async function alreadyPosted(channel, customId) {
+  if (force) return false;
+  const me = await api('GET', '/users/@me');
+  const msgs = await api('GET', `/channels/${channel}/messages?limit=20`);
+  if (!me || !Array.isArray(msgs)) return false;
+  return msgs.some(m => m.author && m.author.id === me.id
+    && (m.components || []).some(row => (row.components || []).some(c => c.custom_id === customId)));
+}
 
 (async () => {
   // post ticket panel
-  if (TICKET_CHANNEL) {
+  if (TICKET_CHANNEL && await alreadyPosted(TICKET_CHANNEL, 'ticket:purchase')) {
+    console.log('ticket panel already posted (use --force to post again)');
+  } else if (TICKET_CHANNEL) {
     console.log('posting ticket panel...');
     const msg = await api('POST', `/channels/${TICKET_CHANNEL}/messages`, {
       embeds: [{
@@ -50,7 +66,9 @@ const args = process.argv.slice(2);
   }
 
   // post verification panel
-  if (VERIFY_CHANNEL) {
+  if (VERIFY_CHANNEL && await alreadyPosted(VERIFY_CHANNEL, 'verify:start')) {
+    console.log('verification panel already posted (use --force to post again)');
+  } else if (VERIFY_CHANNEL) {
     console.log('posting verification panel...');
     const msg = await api('POST', `/channels/${VERIFY_CHANNEL}/messages`, {
       embeds: [{

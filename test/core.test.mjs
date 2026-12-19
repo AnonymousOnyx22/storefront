@@ -280,7 +280,7 @@ test('opening a ticket answers discord at once and finishes in a follow-up', asy
     return Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } }));
   };
   try {
-    const interaction = JSON.stringify({ type: 3, token: 'tok', data: { custom_id: 'ticket:hardware' }, member: { user: { id: '999', username: 'buyer' } } });
+    const interaction = JSON.stringify({ type: 3, token: 'tok', guild_id: '333', data: { custom_id: 'ticket:hardware' }, member: { user: { id: '999', username: 'buyer' } } });
     const ts = String(Math.floor(Date.now() / 1000));
     const sig = sign(null, Buffer.from(ts + interaction), privateKey).toString('hex');
     const handler = (await import('../netlify/functions/discord-interactions.mjs')).default;

@@ -86,6 +86,13 @@ test('api() tells success from failure', async () => {
   assert.deepEqual(await discord.api('GET', '/x'), { ok: false, status: 0, data: null });
   route = () => jsonRes(200, { id: 'c1' });
   assert.deepEqual((await discord.api('GET', '/x')).data, { id: 'c1' });
+  // a rate limit longer than 2 s is reported, not waited out
+  calls = [];
+  route = () => jsonRes(429, { retry_after: 4 });
+  const limited = await discord.api('GET', '/x');
+  assert.equal(limited.ok, false);
+  assert.equal(limited.status, 429);
+  assert.equal(calls.length, 1);
 });
 
 test('role and channel helpers answer true or false', async () => {
@@ -131,8 +138,20 @@ test('interactions: signature, replay window and guild are checked', async () =>
   const other = await (await h(signed({ ...base, guild_id: '222', member: { user }, type: 3, data: { custom_id: 'verify:start' } }), ctx())).json();
   assert.match(other.data.content, /only works in the Slate server/);
   // a slash command gets an answer, not a failed interaction
-  const cmd = await (await h(signed({ ...base, type: 2, data: { name: 'x' } }), ctx())).json();
+  const cmd = await (await h(signed({ ...base, member: { user }, type: 2, data: { name: 'x' } }), ctx())).json();
   assert.equal(cmd.type, 4);
+  assert.match(cmd.data.content, /Unknown command/);
+  // a member of the server with no guild_id on the interaction is refused too
+  const noGuild = await (await h(signed({ ...base, guild_id: undefined, member: { user }, type: 3, data: { custom_id: 'verify:start' } }), ctx())).json();
+  assert.match(noGuild.data.content, /only works in the Slate server/);
+  // with no server configured nothing runs
+  delete process.env.DISCORD_GUILD_ID;
+  try {
+    const unset = await (await h(signed({ ...base, member: { user }, type: 3, data: { custom_id: 'verify:start' } }), ctx())).json();
+    assert.match(unset.data.content, /not configured/);
+  } finally {
+    process.env.DISCORD_GUILD_ID = GUILD;
+  }
 });
 
 async function verifyWith(roleStatus) {
@@ -160,6 +179,8 @@ test('verify answers at once and only claims the role when discord gave it', asy
 
   const ok = await verifyWith(204);
   assert.match(ok.edit.body.content, /You now have the Verified Buyer role/);
+  assert.deepEqual(ok.edit.body.allowed_mentions, { parse: [] });
+  assert.deepEqual(failed.edit.body.allowed_mentions, { parse: [] });
   const saved = await core.getOrderByKey(ok.acct.key);
   assert.equal(saved.discordId, 'u1');
 });
@@ -219,6 +240,58 @@ test('closing a ticket locks members out but keeps the bot in', async () => {
   assert.deepEqual(interactions.lockOverwrites([{ id: 'a', type: 1 }], 'a'), [{ id: 'a', type: 1 }]);
 });
 
+// closes channel `id` as staff, with `msgs` as discord's answer for its messages
+async function closeWith(id, msgs) {
+  route = c => {
+    if (c.method === 'GET' && c.url.endsWith(`/channels/${id}`)) return jsonRes(200, { id, name: `t-${id}`, parent_id: 'cat-open', permission_overwrites: [{ id: 'u1', type: 1, allow: '3072', deny: '0' }] });
+    if (c.method === 'GET' && c.url.includes(`/channels/${id}/messages`)) return jsonRes(200, msgs);
+    if (c.method === 'PATCH') return jsonRes(200, {});
+    // anything that is not discord is the dead store of the next test
+    if (!c.url.startsWith('https://discord.com') && !c.url.startsWith('https://discord.example')) return new Response('denied', { status: 401 });
+    return new Response(null, { status: 204 });
+  };
+  const c = ctx();
+  await interactions.default(signed({
+    ...base, type: 3, channel_id: id, member: { user: { id: 'staff' }, roles: ['role-staff'], permissions: '0' },
+    data: { custom_id: 'ticket:close' },
+  }), c);
+  await c.done();
+  return calls.find(x => x.url.endsWith(`/webhooks/${APP}/itok`)).body;
+}
+
+test('a transcript cut at discord\'s 100 message limit is marked as cut', async () => {
+  const msgs = Array.from({ length: 100 }, (_, i) => ({ id: String(i), timestamp: new Date().toISOString(), author: { id: 'u1', username: 'b' }, content: `m${i}` }));
+  const out = await closeWith('chan-long', msgs);
+  assert.match(out.embeds[0].description, /A transcript was saved/);
+  const t = await store().get('transcript:chan-long', { type: 'json' });
+  assert.equal(t.truncated, true);
+  assert.equal(t.messages.length, 100);
+  calls = [];
+  await closeWith('chan-short', [{ id: '1', author: { id: 'u1', username: 'b' }, content: 'hi' }]);
+  assert.equal((await store().get('transcript:chan-short', { type: 'json' })).truncated, false);
+});
+
+test('a transcript that could not be stored is not reported as saved', async () => {
+  const ctxRaw = process.env.NETLIFY_BLOBS_CONTEXT;
+  const dead = JSON.parse(Buffer.from(ctxRaw, 'base64').toString('utf8'));
+  dead.edgeURL = 'https://blobs.invalid';
+  dead.uncachedEdgeURL = 'https://blobs.invalid';
+  process.env.DISCORD_WEBHOOK_ERRORS = 'https://discord.example/api/webhooks/1/x';
+  process.env.NETLIFY_BLOBS_CONTEXT = Buffer.from(JSON.stringify(dead)).toString('base64');
+  let out;
+  try {
+    out = await closeWith('chan-nostore', []);
+  } finally {
+    process.env.NETLIFY_BLOBS_CONTEXT = ctxRaw;
+    delete process.env.DISCORD_WEBHOOK_ERRORS;
+  }
+  assert.match(out.embeds[0].description, /could not be saved/);
+  assert.doesNotMatch(out.embeds[0].description, /A transcript was saved/);
+  const alert = calls.find(x => x.url.startsWith('https://discord.example/'));
+  assert.ok(alert, 'staff were alerted');
+  assert.match(alert.body.embeds[0].title, /TRANSCRIPT NOT SAVED/);
+});
+
 test('non staff cannot close a ticket', async () => {
   const res = await interactions.default(signed({
     ...base, type: 3, channel_id: 'c', member: { user, roles: [], permissions: 'junk' },
@@ -270,7 +343,9 @@ test('purchase email falls back to a private link when the ticket post fails', a
   }), c);
   assert.equal((await res.json()).type, 5);
   await c.done();
-  assert.match(calls.find(x => x.url.endsWith(`/webhooks/${APP}/itok`)).body.content, /checkout\.html\?tier=month&email=a%40example\.com/);
+  const fallback = calls.find(x => x.url.endsWith(`/webhooks/${APP}/itok`)).body.content;
+  assert.match(fallback, /checkout\.html\?tier=month&email=a%40example\.com/);
+  assert.doesNotMatch(fallback, /automatically/);
   const bad = await interactions.default(signed({
     ...base, type: 5, member: { user },
     data: { custom_id: 'purchase:email:month', components: [{ type: 1, components: [{ custom_id: 'email_input', value: 'nope' }] }] },
@@ -456,6 +531,21 @@ test('bot reconnect, gateway url, guild filter and markdown escaping', async () 
   assert.equal(b.validate('html', 200, '<html>'), true);
   assert.equal(b.validate('api', 400, '{"error":"x"}'), true);
   assert.equal(b.validate('api', 400, 'nope'), false);
+  assert.equal(b.validate('health', 200, '{"status":"ok"}'), true);
+  assert.equal(b.validate('health', 503, '{"status":"degraded"}'), false);
+  assert.equal(b.validate('health', 200, '<html>'), false);
+});
+
+test('bot heartbeat goes only while connected, and only to the site over https', async () => {
+  const b = await import('../bot/helpers.mjs');
+  const env = { HEALTH_SECRET: 's' };
+  const up = { gatewayUp: true, url: 'http://elsewhere.example/page' };
+  assert.equal(b.heartbeatTo(up, env), 'https://useslate.net/.netlify/functions/health');
+  assert.equal(b.heartbeatTo({ ...up, gatewayUp: false }, env), null);
+  assert.equal(b.heartbeatTo({ ...up, fatal: 4004 }, env), null);
+  assert.equal(b.heartbeatTo(up, { ...env, SLATE_SITE_URL: 'http://x.example' }), null);
+  assert.equal(b.heartbeatTo(up, { ...env, SLATE_SITE_URL: 'https://shop.example/path' }), 'https://shop.example/.netlify/functions/health');
+  assert.equal(b.heartbeatTo(up, {}), null);
 });
 
 test('restore fetch', () => { globalThis.fetch = realFetch; });

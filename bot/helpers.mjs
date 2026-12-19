@@ -76,6 +76,11 @@ export function parseWatchers(env) {
 
 // is a site check a pass
 export function validate(mode, status, body) {
+  // the site's /health: 200 only while blobs, email and a payment provider all work
+  if (mode === 'health') {
+    if (status !== 200) return false;
+    try { return JSON.parse(body).status === 'ok'; } catch { return false; }
+  }
   if (mode === 'api') {
     if (status === 400) {
       try { return !!JSON.parse(body).error; } catch { return false; }
@@ -94,6 +99,24 @@ export function healthOf(instances, started, now = Date.now()) {
   const grace = now - started < 3 * 60 * 1000;
   const stale = w => !w.lastCheckAt || now - w.lastCheckAt > 12 * 60 * 1000;
   const running = instances.filter(w => !w.fatal);
-  const ok = running.every(w => grace || (w.gatewayUp && !stale(w)));
+  // every watcher stopped on a fatal code: nothing works, so say so
+  const ok = running.length > 0 && running.every(w => grace || (w.gatewayUp && !stale(w)));
   return { ok, stopped: instances.length - running.length };
+}
+
+// where the heartbeat goes: the site's own origin (SLATE_SITE_URL), https only
+export function siteOrigin(env) {
+  try {
+    const u = new URL(env.SLATE_SITE_URL || 'https://useslate.net');
+    return u.protocol === 'https:' ? u.origin : '';
+  } catch { return ''; }
+}
+
+/* the heartbeat url, or null. the site counts the bot as alive only with
+   HEALTH_SECRET, so it goes only while the watcher really holds a gateway
+   session, and only to the site itself, never to whatever a watcher checks. */
+export function heartbeatTo(w, env) {
+  if (!env.HEALTH_SECRET || !w || !w.gatewayUp || w.fatal) return null;
+  const site = siteOrigin(env);
+  return site ? `${site}/.netlify/functions/health` : null;
 }

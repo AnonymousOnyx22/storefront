@@ -812,6 +812,7 @@ export function adminRow(acct) {
     expires: expiresAt(acct),
     resets: acct.resets === Infinity ? null : acct.resets,
     machine: acct.machine || null,
+    discordId: acct.discordId || null,
     revoked: Boolean(acct.revoked),
     revokedAt: acct.revokedAt || null,
     note: acct.note || null,

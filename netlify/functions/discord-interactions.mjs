@@ -51,7 +51,7 @@ const MAX_AGE_SEC = 300;
 /* the first follow-up after a deferred reply replaces the "thinking" message
    (discord treats it as an edit of the original response). */
 async function followup(appId, token, data) {
-  const res = await api('POST', `/webhooks/${appId}/${token}`, data);
+  const res = await api('POST', `/webhooks/${appId}/${token}`, { allowed_mentions: { parse: [] }, ...data });
   if (!res.ok) console.error('discord: could not deliver the deferred reply', res.status);
   return res.ok;
 }
@@ -88,14 +88,15 @@ const COOLDOWN_MS = 60_000;
 const userTicketId = id => `dticket:user:${id}`;
 const coolId = id => `dticket:cool:${id}`;
 
-async function ticketGate(user) {
+export async function ticketGate(user, settle = 300) {
   const s = store();
+  const strong = { type: 'json', consistency: 'strong' };
   try {
-    const cool = await s.get(coolId(user.id), { type: 'json' });
+    const cool = await s.get(coolId(user.id), strong);
     if (cool && Date.now() - Number(cool.at || 0) < COOLDOWN_MS) return 'Wait a minute before opening another ticket.';
   } catch (e) { /* store trouble: let them try */ }
   let open = null;
-  try { open = await s.get(userTicketId(user.id), { type: 'json' }); } catch (e) {}
+  try { open = await s.get(userTicketId(user.id), strong); } catch (e) {}
   if (open && open.channelId) {
     // a channel staff deleted by hand, or one already closed, no longer counts
     const ch = await api('GET', `/channels/${open.channelId}`);
@@ -103,7 +104,15 @@ async function ticketGate(user) {
     if (ch.status !== 404 && !closed) return `You already have an open ticket: <#${open.channelId}>`;
     await s.delete(userTicketId(user.id)).catch(() => {});
   }
-  try { await s.setJSON(coolId(user.id), { at: Date.now() }); } catch (e) {}
+  /* two clicks that both got here: each writes its own marker and reads it
+     back after a moment; only the one whose marker stuck goes on. */
+  const mine = `${Date.now()}:${Math.random().toString(36).slice(2)}`;
+  try {
+    await s.setJSON(coolId(user.id), { at: Date.now(), n: mine });
+    if (settle) await new Promise(r => setTimeout(r, settle));
+    const back = await s.get(coolId(user.id), strong);
+    if (back && back.n && back.n !== mine) return 'Wait a minute before opening another ticket.';
+  } catch (e) {}
   return null;
 }
 async function rememberTicket(user, channelId) {
@@ -255,7 +264,7 @@ async function handlePurchaseEmail(interaction, tier, { email, t }) {
         `**Price:** $${t.price} USD`,
         `**Email:** \`${email}\``,
         '',
-        `Click the link below to complete your purchase. Your key will be emailed to \`${email}\` automatically after payment.`,
+        `Click the link below to complete your purchase. The checkout page is filled in with \`${email}\`; your key is emailed to the address entered there as soon as the payment clears.`,
         '',
         `**[Pay Now](${checkoutUrl})**`,
       ].join('\n'),
@@ -266,8 +275,8 @@ async function handlePurchaseEmail(interaction, tier, { email, t }) {
   }) : null;
 
   // if the ticket post failed, the buyer still gets the link, privately
-  if (!posted) return ephemeral(`Pay here and your key emails to ${email} automatically: ${checkoutUrl}`);
-  return ephemeral('Checkout link posted in the ticket. Pay there and your key emails automatically.');
+  if (!posted) return ephemeral(`Pay here (the page is filled in with ${email}): ${checkoutUrl}`);
+  return ephemeral('Checkout link posted in the ticket. Your key is emailed to the address on the checkout page once you pay.');
 }
 
 async function handleTicketButton(customId, interaction, defer, appId) {
@@ -330,24 +339,28 @@ async function closeTicket(channelId, user, closedCat, appId) {
   }
 
   // transcript: kept for 180 days as evidence for disputes and refunds
-  const transcript = (msgs.ok && Array.isArray(msgs.data) ? msgs.data : []).slice().reverse().map(m => ({
+  const got = msgs.ok && Array.isArray(msgs.data) ? msgs.data : [];
+  const transcript = got.slice().reverse().map(m => ({
     at: m.timestamp, author: m.author?.username || '?', authorId: m.author?.id || null,
     content: String(m.content || '').slice(0, 2000),
     embeds: (m.embeds || []).map(e => [e.title, e.description].filter(Boolean).join(': ')).slice(0, 3),
   }));
   const s = store();
-  await Promise.all([
+  const [saved] = await Promise.all([
     s.setJSON(`transcript:${channelId}`, {
       channelId, name: ch.data.name || null, closedBy: user.id, closedAt: Date.now(), members, messages: transcript,
-    }).catch(() => {}),
+      // discord answers at most 100: older messages, the first ones, are not in it
+      truncated: got.length >= 100, readFailed: !msgs.ok,
+    }).then(() => true, () => false),
     s.setJSON(`dticket:closed:${channelId}`, { channelId, closedAt: Date.now() }).catch(() => {}),
     ...members.map(id => s.delete(userTicketId(id)).catch(() => {})),
   ]);
+  if (!saved) await notify('DISCORD TRANSCRIPT NOT SAVED', [`ticket ${ch.data.name || channelId} was closed but its transcript could not be stored. the channel is deleted in 7 days.`], 'error').catch(() => {});
 
   return respond(CHANNEL_MSG, {
     embeds: [{
       title: 'Ticket Closed',
-      description: `Closed by <@${user.id}>. A transcript was saved. This channel is deleted after 7 days.`,
+      description: `Closed by <@${user.id}>. ${saved ? 'A transcript was saved.' : 'The transcript could not be saved; staff were told.'} This channel is deleted after 7 days.`,
       color: 0x8c8c8c,
       timestamp: new Date().toISOString(),
     }],
@@ -400,7 +413,7 @@ function handleVerifyStart() {
    and both get the role. a separate claim blob, written only if new (a
    compare-and-set), picks exactly one of them; the loser reads the winner.
    answers the discord id that owns the key, or null on store trouble. */
-const bindId = key => `dbind:${key}`;
+export const bindId = key => `dbind:${key}`;
 export async function claimBind(key, userId) {
   const s = store();
   const strong = { type: 'json', consistency: 'strong' };
@@ -414,6 +427,17 @@ export async function claimBind(key, userId) {
   } catch (e) {
     return null;
   }
+}
+
+/* a claim whose bind never reached the key record (lock busy, save failed,
+   key revoked meanwhile) would block every other account with nothing in
+   the admin console to show it, so the try that made it gives it back. */
+export async function releaseBind(key, userId) {
+  const s = store();
+  try {
+    const cur = await s.get(bindId(key), { type: 'json', consistency: 'strong' });
+    if (cur && String(cur.id) === String(userId)) await s.delete(bindId(key));
+  } catch (e) { /* the admin discord-unbind clears it by hand */ }
 }
 
 async function handleVerifySubmit(interaction) {
@@ -439,11 +463,13 @@ async function handleVerifySubmit(interaction) {
   }
 
   // bind on first use, before the role, so two accounts cannot race for one key
+  let claimed = false;
   if (!order.discordId) {
     const owner = await claimBind(key, user.id);
     if (owner !== user.id) {
       return ephemeral(owner ? 'This key is already bound to another Discord account.' : 'Could not verify right now. Try again in a minute.');
     }
+    claimed = true;
   }
 
   // the bind and the role flag change the key record: hold the buyer's
@@ -474,6 +500,7 @@ async function handleVerifySubmit(interaction) {
       console.error('discord: could not save the bind', e && e.message);
       res = { busy: true };
     }
+    if ((res.busy || res.value) && claimed) await releaseBind(key, user.id);
     if (res.busy) return ephemeral('Could not verify right now. Try again in a minute.');
     if (res.value) return ephemeral(res.value);
   }
@@ -511,10 +538,10 @@ export async function handle(event, context) {
   if (body.type === PING) return respond(PONG);
 
   /* buttons and forms only work inside the slate server, never in a dm (no
-     member) or another guild. */
+     member) or another guild. with no server configured nothing works. */
   const guild = guildId();
-  const elsewhere = body.guild_id ? (guild && body.guild_id !== guild) : !body.member;
-  if (elsewhere) return ephemeral('This only works in the Slate server.');
+  if (!guild) return ephemeral('The Slate server is not configured. Contact staff.');
+  if (body.guild_id !== guild || !body.member) return ephemeral('This only works in the Slate server.');
 
   const customId = String(body.data?.custom_id || '');
   const appId = body.application_id || process.env.DISCORD_APP_ID || '';
