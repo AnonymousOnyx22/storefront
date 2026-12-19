@@ -4,13 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Slate - Buy a Key</title>
-<meta name="description" content="Buy an Onyx HWID spoofer key from Slate. Pick a tier, pay with card or crypto, key delivered by email in under a minute.">
+<meta name="description" content="Buy an Onyx HWID spoofer key from Slate. Pick a tier, pay on the payment provider's page, and the key is emailed as soon as the payment confirms.">
 <meta name="theme-color" content="#000000">
 <link rel="canonical" href="https://useslate.net/checkout">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://useslate.net/checkout">
 <meta property="og:title" content="Slate - Buy a Key">
-<meta property="og:description" content="Buy an Onyx key from Slate. Instant delivery by email, pay with PayPal or crypto.">
+<meta property="og:description" content="Buy an Onyx key from Slate. The key is emailed as soon as the payment confirms.">
 <meta property="og:site_name" content="Slate">
 <meta property="og:image" content="https://useslate.net/assets/og.svg">
 <meta name="twitter:card" content="summary_large_image">
@@ -18,7 +18,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;700&family=VT323&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/assets/style.css?v=20261219">
+<link rel="stylesheet" href="/assets/style.css?v=20261220">
 <script>document.documentElement.className='js';try{if(localStorage.getItem('slate:still')==='1')document.documentElement.classList.add('still')}catch(e){}</script>
 </head>
 <body>
@@ -77,7 +77,7 @@
 <main id="main" class="wrap">
   <div class="page-head">
     <h1 class="prompt-head"><span class="p">$</span> buy a key</h1>
-    <p>Pick a product and tier, enter your email, pay. Key arrives by email in under a minute.</p>
+    <p>Pick a product and tier, enter your email, pay. Your key is emailed as soon as the payment confirms, usually within a few minutes.</p>
   </div>
   <div class="auth buy">
     <form class="term authbox" data-rise id="buyForm">
@@ -108,32 +108,22 @@
             <input type="text" id="buyReferral" placeholder="ABCD2345" maxlength="16" autocomplete="off" spellcheck="false">
           </div>
         </div>
-        <div class="co-pay-methods" id="payMethods">
-          <div class="co-pay-track">
-            <span class="pay-icon" data-pay="paypal"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none"><path d="M7.4 21.5l.6-3.8h-2L8.6 3h6c2.5 0 4.2 1.6 3.8 4-.5 3-3 4.5-5.8 4.5H11l-1 6.5H7.4z" fill="#009cde"/><path d="M9.2 14.5l.6-3.8h1.8c1.8 0 3.3-.8 3.6-3 .2-1.5-.8-2.5-2.5-2.5h-3L7.4 18h2.4l-.6 3.5" fill="#003087" opacity=".6"/></svg>PayPal</span>
-            <span class="pay-icon" data-pay="visa"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none"><path d="M9.6 8l-2.4 8h2l2.4-8h-2zm4.4 0l-2.4 8h2l2.4-8h-2zm-8.5 0L3 12.5 4.8 8H3.1l-.6 2 .6 2H5l.5-4h-.5zm13 0l-1 3.5L16.5 8H15l2 8h2l2-8h-2z" fill="#1a1f71"/></svg>Visa</span>
-            <span class="pay-icon" data-pay="mastercard"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none"><circle cx="9" cy="12" r="6" fill="#eb001b" opacity=".9"/><circle cx="15" cy="12" r="6" fill="#f79e1b" opacity=".9"/><path d="M12 7.5a6 6 0 010 9 6 6 0 000-9z" fill="#ff5f00"/></svg>Mastercard</span>
-            <span class="pay-icon" data-pay="btc"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="10" fill="#f7931a"/><path d="M14.5 10.5c.3-1.8-1.1-2.5-3-3l.6-2.5-1.5-.4-.6 2.4-1.2-.3.6-2.4-1.5-.4-.6 2.5-3 .7.4 1.6s1.1.3 1.1.3c.6.1.7.6.7.9l-.8 3.3c0 .1.1.1.1.2h-.1l-1.2 4.6c-.1.2-.3.6-.8.4l-1.1-.3L2 19l2.8.7.6-2.5 1.5.4-.6 2.4 1.5.4.6-2.5c2.5.5 4.4.3 5.2-2 .6-1.8 0-2.9-1.4-3.6 1-.2 1.7-1 1.9-2.4z" fill="#fff"/></svg>BTC</span>
-            <span class="pay-icon" data-pay="eth"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none"><path d="M12 2l-6 10 6 3.5L18 12z" fill="#627eea"/><path d="M12 2L6 12l6-2.5V2z" fill="#627eea" opacity=".6"/><path d="M12 16.5L6 13l6 9v-5.5z" fill="#627eea"/><path d="M12 16.5l6-3.5-6 9v-5.5z" fill="#627eea" opacity=".6"/></svg>ETH</span>
-            <span class="pay-icon" data-pay="usdt"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="10" fill="#26a17b"/><path d="M13.5 11.8v-1.5H17V8H7v2.3h3.5v1.5c-3 .1-5.2.7-5.2 1.4s2.2 1.3 5.2 1.4v4.2h2V14.6c3-.1 5.2-.7 5.2-1.4s-2.2-1.3-5.2-1.4z" fill="#fff"/></svg>USDT</span>
-            <span class="pay-icon" data-pay="ltc"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="10" fill="#345d9d"/><path d="M10.5 6h2l-1.8 6.5h2.5l-.5 1.8H9.5l.5-1.8h1.3L13 6h-1L10.5 6zM9 14.5l1.5-5" stroke="#fff" stroke-width="1" fill="none" stroke-linecap="round"/></svg>LTC</span>
-            <span class="pay-icon" data-pay="xmr"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="10" fill="#ff6600"/><path d="M6 16V9l6 5 6-5v7" stroke="#fff" stroke-width="1.5" fill="none" stroke-linejoin="round"/><path d="M4 16h4v-1H4zm12 0h4v-1h-4z" fill="#fff"/></svg>XMR</span>
-          </div>
-        </div>
+        <div class="co-pay-methods" id="payMethods" hidden></div>
         <p class="co-onyx-hint d" id="onyxHint" hidden style="margin-top:8px;font-size:12px">buying a cheat? pair it with <a href="/index.html" style="color:var(--white);text-decoration:underline">Onyx</a> to spoof your hardware ID and avoid repeat bans.</p>
         <label for="buyTos" style="display:flex;gap:8px;align-items:flex-start;margin-top:12px;font-size:13px;cursor:pointer"><input type="checkbox" id="buyTos" required style="margin-top:3px;accent-color:var(--white)"><span>i agree to the <a href="/terms" target="_blank" rel="noopener" style="color:var(--white);text-decoration:underline">terms</a> and the <a href="/refund" target="_blank" rel="noopener" style="color:var(--white);text-decoration:underline">refund policy</a></span></label>
         <div id="buyStatus"></div>
         <button type="submit" class="btn co-submit" id="buySubmit">pay -&gt;</button>
-        <p class="d" style="margin-top:8px;font-size:13px;text-align:center;color:var(--dim)">key delivered by email in under a minute. discord support included.</p>
+        <p class="d" style="margin-top:8px;font-size:13px;text-align:center;color:var(--dim)">key emailed as soon as the payment confirms, usually within a few minutes. crypto can take longer. discord support included.</p>
       </div>
     </form>
     <div class="term" data-rise aria-label="What happens after you pay">
       <div class="term-bar"><span>~/next</span><span id="inboxBar">after you pay</span></div>
       <div class="term-body inbox" id="inbox" aria-live="polite"><span class="d">1. pay on the provider's page.
-2. your key is emailed within a minute.
+2. your key is emailed when the payment confirms,
+   usually within a few minutes.
 3. sign in at my key with the same email.
 
-no email after 10 minutes? use resend key
+no email after 30 minutes? use resend key
 on the my key page, or open a ticket.</span></div>
     </div>
     <div class="term" data-rise aria-label="Supported games">
@@ -187,7 +177,7 @@ on the my key page, or open a ticket.</span></div>
 
 <div class="progress" id="progress" aria-hidden="true"></div>
 <script src="/assets/ascii3d.js?v=20261219"></script>
-<script src="/assets/app.js?v=20261219b"></script>
-<script src="/assets/slate.js?v=20261219e"></script>
+<script src="/assets/app.js?v=20261220"></script>
+<script src="/assets/slate.js?v=20261220"></script>
 </body>
 </html>

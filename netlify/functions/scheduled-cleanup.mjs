@@ -7,6 +7,7 @@
 //   hits:<day>:*       page view counts older than 90 days
 //   pay:*              checkouts never paid, older than 60 days (never under 30)
 //   reminded:*         reminder markers older than 120 days
+//   dl:*               my key page download links older than a day (they work for 10 minutes)
 // each run lists a prefix, then checks and deletes 16 at a time until its
 // time budget (the scheduled limit is 30 s) runs out. what it does not reach
 // is still there for the next run, every 4 hours, so nothing needs a cursor.
@@ -70,6 +71,7 @@ export async function cleanup(now = Date.now(), { budgetMs = BUDGET_MS } = {}) {
   await run('claim', 'claim:', stampOld(DAY));
   await run('pay', 'pay:', payOld(now));
   await run('reminded', 'reminded:', textStampOld(now, 120 * DAY));
+  await run('dl', 'dl:', stampOld(DAY));
   await run('rl', 'rl:', stampOld(DAY));
   return out;
 }

@@ -7,7 +7,7 @@ import { ipTag } from '../lib/public.mjs';
 const ALLOWED_PAGES = [
   '/', '/index', '/flint', '/checkout', '/login', '/help', '/guide',
   '/status', '/products', '/terms', '/privacy', '/refund', '/changelog',
-  '/404', '/reseller', '/welcome', '/what-is-hwid', '/rust-hwid-ban',
+  '/404', '/reseller', '/what-is-hwid', '/rust-hwid-ban',
 ];
 
 const handle = async event => {

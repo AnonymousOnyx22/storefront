@@ -187,11 +187,11 @@ function say(box, html) { box.insertAdjacentHTML('beforeend', `<div>${html}</div
   const HINT = {
     day:     'one day, unlimited spoofs. good for a single session or a test.',
     week:    'the 30 day key works out to $1.00 a day.',
-    month:   'permanent is $69.99 once and never expires.',
+    month:   `permanent is $${TIERS.life.price} once and never expires.`,
     life:    'nothing to renew, ever.',
     'flint-day':      'one day of Flint. good to try it out.',
     'flint-week':     'the 30 day key works out to $1.00 a day.',
-    'flint-month':    'permanent is $69.99 once and never expires.',
+    'flint-month':    `permanent is $${TIERS['flint-life'].price} once and never expires.`,
     'flint-life':     'nothing to renew, ever.',
     'bundle-day':     'both products, one day. 20% off combined price.',
     'bundle-week':    'both products, 7 days. 20% off combined price.',
@@ -253,14 +253,16 @@ function say(box, html) { box.insertAdjacentHTML('beforeend', `<div>${html}</div
     }
   }
 
-  /* payment methods: ask the backend which processors are live. on a static
-     preview this 404s and the page keeps its demo copy. */
+  /* payment methods: ask the backend which processors are live, and show
+     only those. nothing live, or no answer: say so up front. a local preview
+     keeps its demo path quietly. */
   const methods = $('#payMethods');
   let provider = null;
+  const unavailable = () => { if (!LOCAL) say(status, humanError('no_payment')); };
   fetch('/.netlify/functions/checkout')
     .then(r => r.json())
     .then(j => {
-      if (!j || !j.live || !j.live.length) return;
+      if (!j || !j.live || !j.live.length) { unavailable(); return; }
       if (methods && j.methods && j.methods.length) {
         const PAY_ICON = {
           paypal: ['PayPal', '<svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none"><path d="M7.4 21.5l.6-3.8h-2L8.6 3h6c2.5 0 4.2 1.6 3.8 4-.5 3-3 4.5-5.8 4.5H11l-1 6.5H7.4z" fill="#009cde"/><path d="M9.2 14.5l.6-3.8h1.8c1.8 0 3.3-.8 3.6-3 .2-1.5-.8-2.5-2.5-2.5h-3L7.4 18h2.4l-.6 3.5" fill="#003087" opacity=".6"/></svg>'],
@@ -276,6 +278,7 @@ function say(box, html) { box.insertAdjacentHTML('beforeend', `<div>${html}</div
         };
         const icons = j.methods.map(m => { const p = PAY_ICON[m]; return p ? `<span class="pay-icon" data-pay="${esc(m)}">${p[1]}${p[0]}</span>` : `<span class="pay-icon" data-pay="${esc(m)}">${esc(m)}</span>`; }).join('');
         methods.innerHTML = `<div class="co-pay-track">${icons}${icons}</div>`;
+        methods.hidden = false;
       }
       provider = j.live[0];
       /* more than one processor live: let the buyer pick, otherwise every
@@ -302,7 +305,7 @@ function say(box, html) { box.insertAdjacentHTML('beforeend', `<div>${html}</div
         methods.after(pick);
       }
     })
-    .catch(() => {});
+    .catch(unavailable);
 
   function inboxFor(acct, email, local) {
     const exp = expiresAt(acct);
@@ -492,7 +495,7 @@ function say(box, html) { box.insertAdjacentHTML('beforeend', `<div>${html}</div
   <dt>since</dt><dd>${a.created ? fmtDate(a.created) : '-'}</dd>
 </dl>
 <div class="acct-actions">
-  ${dead ? `<a class="btn" href="/checkout.html?tier=${encodeURIComponent(rebuy)}">re-buy ${esc(tierOf(rebuy).label)} -&gt;</a>` : `<a class="btn" href="/.netlify/functions/download?key=${encodeURIComponent(a.key)}">download loader</a>`}
+  ${dead ? `<a class="btn" href="/checkout.html?tier=${encodeURIComponent(rebuy)}">re-buy ${esc(tierOf(rebuy).label)} -&gt;</a>` : `<button class="btn" data-act="download">download loader</button>`}
   ${a.machine ? `<button class="btn${dead ? ' ghost' : ''}" data-act="reset" ${canReset ? '' : 'disabled'}>move to another pc</button>` : ''}
   ${!dead && UPGRADES[a.tier] ? `<button class="btn ghost" data-act="upgrade">upgrade tier</button>` : ''}
   <button class="btn ghost" data-act="gift">gift a key</button>
@@ -542,6 +545,16 @@ function say(box, html) { box.insertAdjacentHTML('beforeend', `<div>${html}</div
         }
         render(); say($('#acctStatus'), 'key freed. open Onyx on the new PC and paste your key.'); break;
       }
+      case 'download': {
+        // a 10 minute link from the server, so the key never goes in a url
+        b.disabled = true; out.textContent = '';
+        const r = session.remote ? await post('account', { email: a.email, key: a.key, action: 'download' }) : { offline: true };
+        b.disabled = false;
+        if (r.offline) { say(out, 'downloads are not available offline.'); break; }
+        if (!r.ok || !r.url) { say(out, humanError(r.error)); break; }
+        location.href = r.url;
+        break;
+      }
       case 'upgrade': {
         // only the moves upgrade.mjs accepts; the price is the difference
         const next = UPGRADES[a.tier];
@@ -551,8 +564,9 @@ function say(box, html) { box.insertAdjacentHTML('beforeend', `<div>${html}</div
         const pick = prompt('upgrade to which tier? type the number:\n' + opts.map((o, i) => `${i + 1}. ${o.label} (+$${o.diff})`).join('\n'));
         const idx = parseInt(pick, 10) - 1;
         if (isNaN(idx) || !opts[idx]) break;
+        if (!confirm(`pay $${opts[idx].diff} to move this key to ${opts[idx].label}? by continuing you agree to the terms (useslate.net/terms) and the refund policy (useslate.net/refund).`)) break;
         b.disabled = true; out.textContent = '';
-        const r = await post('upgrade', { email: a.email, key: a.key, targetTier: opts[idx].tier });
+        const r = await post('upgrade', { email: a.email, key: a.key, targetTier: opts[idx].tier, tos: true });
         b.disabled = false;
         if (r.offline) { say(out, 'upgrade not available offline.'); break; }
         if (!r.ok) { say(out, humanError(r.error)); break; }
@@ -582,7 +596,7 @@ function say(box, html) { box.insertAdjacentHTML('beforeend', `<div>${html}</div
         const r = await post('resend', { email: a.email });
         if (r.offline) await steps(out, ['queueing email']);
         else if (!r.ok) { say(out, humanError(r.error)); b.disabled = false; break; }
-        say(out, `key sent to ${esc(a.email)}. check spam too.`); b.disabled = false; break;
+        say(out, `the key is on its way to ${esc(a.email)}. check spam too. nothing after 30 minutes? <a href="/help.html#contact">open a ticket</a>.`); b.disabled = false; break;
       }
       case 'out': signOut(); break;
     }

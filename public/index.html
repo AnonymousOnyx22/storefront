@@ -19,7 +19,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;700&family=VT323&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/assets/style.css?v=20261219">
+<link rel="stylesheet" href="/assets/style.css?v=20261220">
 <script>document.documentElement.className='js';try{if(localStorage.getItem('slate:still')==='1')document.documentElement.classList.add('still')}catch(e){}</script>
 <script type="application/ld+json">
 [
@@ -51,7 +51,7 @@
     "@context":"https://schema.org",
     "@type":"FAQPage",
     "mainEntity":[
-      {"@type":"Question","name":"How do I get my key?","acceptedAnswer":{"@type":"Answer","text":"It is emailed to the address you enter at checkout, usually within a minute."}},
+      {"@type":"Question","name":"How do I get my key?","acceptedAnswer":{"@type":"Answer","text":"It is emailed to the address you enter at checkout as soon as the payment confirms, usually within a few minutes."}},
       {"@type":"Question","name":"Do I need an account?","acceptedAnswer":{"@type":"Answer","text":"No. Your email and your key are the account. Sign in on the my key page with those two things."}},
       {"@type":"Question","name":"Does it need to be running all the time?","acceptedAnswer":{"@type":"Answer","text":"No. You run it once, press spoof, and restart. It does not sit in the background or start with Windows."}},
       {"@type":"Question","name":"Will it survive game updates?","acceptedAnswer":{"@type":"Answer","text":"Yes. Game and anticheat updates do not undo it. A major Windows feature update occasionally does, and then you just run it again."}},
@@ -127,7 +127,7 @@
 
     <div class="hero-row" style="display:flex;gap:60px;align-items:flex-start;flex-wrap:wrap">
       <div data-rise>
-        <h1 class="h1"><span class="bracket-tag" style="color:var(--dim);font-weight:400;font-size:.65em">[ EAC Spoofer ]</span></h1>
+        <h1 class="h1"><span class="sr-only">Onyx by Slate </span><span class="bracket-tag" style="color:var(--dim);font-weight:400;font-size:.65em">[ EAC Spoofer ]</span></h1>
         <p class="subhead">Onyx gives your computer a fresh hardware identity. The details games and apps use to recognise it, replaced. One click, then it stays that way.<br><span class="dim">windows 10 &amp; 11 · permanent until you undo it · key by email</span></p>
         <div class="badge-row">
           <span class="badge">available now</span>
@@ -190,7 +190,7 @@
       <li><span class="d">[ + ]</span> <b>kernel filter stack.</b> storage, registry, and NDIS filters intercept reads at runtime.</li>
       <li><span class="d">[ + ]</span> <b>every serial changed.</b> UUID, hostname, disk serial, volume ID, MAC, machine GUID.</li>
       <li><span class="d">[ + ]</span> <b>all anti-cheats.</b> EAC, BattlEye, Vanguard, Ricochet, ACE, VAC, Warden, Byfron.</li>
-      <li><span class="d">[ + ]</span> <b>instant key delivery.</b> key by email in under a minute.</li>
+      <li><span class="d">[ + ]</span> <b>key by email.</b> sent as soon as the payment confirms, usually within a few minutes.</li>
     </ul>
   </section>
 
@@ -270,7 +270,7 @@
     <h2 class="prompt-head" id="faqTitle" data-reveal data-scramble>$ questions</h2>
     <details>
       <summary>how do I get my key?</summary>
-      <p>It's emailed to the address you enter at checkout, usually within a minute. Nothing appears on screen, so keep that email. It's also how you sign in later.</p>
+      <p>It's emailed to the address you enter at checkout as soon as the payment confirms, usually within a few minutes. Nothing appears on screen, so keep that email. It's also how you sign in later.</p>
     </details>
     <details>
       <summary>do I need an account?</summary>
@@ -298,7 +298,7 @@
     </details>
     <details>
       <summary>refunds?</summary>
-      <p>24 hours, and only if the key hasn't been used on a machine yet. Once it's bound, it's spent. Full details in the <a href="/terms.html">terms</a>.</p>
+      <p>24 hours, and only if the key hasn't been used on a machine yet. Once it's bound, it's spent. Full details in the <a href="/refund.html">refund policy</a>.</p>
     </details>
     <p class="note" data-reveal style="margin-top:16px">Still have questions? <a href="/help.html">help page</a> &nbsp;/&nbsp; <a href="https://discord.gg/GGMAPD3dv" target="_blank" rel="noopener">discord</a></p>
   </section>
@@ -317,26 +317,18 @@
   <section class="wrap" id="proof" aria-labelledby="proofTitle">
     <h2 class="prompt-head" id="proofTitle" data-reveal data-scramble>$ why slate</h2>
     <div class="proof-grid" data-rise>
-      <div class="proof-card">
+      <div class="proof-card" hidden>
         <span class="proof-num" id="proofOrders">--</span>
         <span class="proof-label">keys issued</span>
       </div>
       <div class="proof-card">
-        <span class="proof-num">24/7</span>
-        <span class="proof-label">discord support</span>
-      </div>
-      <div class="proof-card">
-        <span class="proof-num">&lt;1 min</span>
-        <span class="proof-label">delivery time</span>
+        <span class="proof-num">&lt;24h</span>
+        <span class="proof-label">support reply</span>
       </div>
       <div class="proof-card">
         <span class="proof-num">100%</span>
         <span class="proof-label">self-serve resets</span>
       </div>
-    </div>
-    <div class="proof-quotes" data-rise>
-      <blockquote class="proof-q">"Set it up in 2 minutes. Still spoofed after 3 weeks and two game updates."</blockquote>
-      <blockquote class="proof-q">"Moved my key to a new build with one click. No ticket, no waiting."</blockquote>
     </div>
   </section>
 
@@ -398,6 +390,6 @@
 
 <div class="progress" id="progress" aria-hidden="true"></div>
 <script src="/assets/ascii3d.js?v=20261219"></script>
-<script src="/assets/app.js?v=20261219b"></script>
+<script src="/assets/app.js?v=20261220"></script>
 </body>
 </html>

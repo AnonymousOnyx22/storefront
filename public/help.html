@@ -18,8 +18,8 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/assets/style.css?v=20261219">
-<script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"Where is my key?","acceptedAnswer":{"@type":"Answer","text":"In the email you used at checkout. It arrives within a minute. Check your spam folder first. Still nothing after five minutes? Enter your address on the my key page and it will be sent again."}},{"@type":"Question","name":"How long does setup take?","acceptedAnswer":{"@type":"Answer","text":"About five minutes: two to install, one to paste the key, forty seconds to spoof, and a restart."}},{"@type":"Question","name":"Does Onyx need to stay open?","acceptedAnswer":{"@type":"Answer","text":"No. Run it once, press spoof, restart. It does not sit in the background, does not start with Windows, and does not need an internet connection after activation."}},{"@type":"Question","name":"Antivirus flagged it. Is something wrong?","acceptedAnswer":{"@type":"Answer","text":"No, and it is expected. Anything that changes hardware identity looks suspicious to antivirus. Add the install folder to your exclusions before running the installer."}},{"@type":"Question","name":"What is the refund policy?","acceptedAnswer":{"@type":"Answer","text":"Unused keys can be refunded within 24 hours of purchase. Once a key has been activated on a PC, it cannot be refunded."}}]}</script>
+<link rel="stylesheet" href="/assets/style.css?v=20261220">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"Where is my key?","acceptedAnswer":{"@type":"Answer","text":"In the email you used at checkout. It is sent as soon as the payment confirms, usually within a few minutes. Check your spam folder first. Still nothing after 30 minutes? Use resend key on the help page and it will be sent again."}},{"@type":"Question","name":"How long does setup take?","acceptedAnswer":{"@type":"Answer","text":"About five minutes: two to install, one to paste the key, forty seconds to spoof, and a restart."}},{"@type":"Question","name":"Does Onyx need to stay open?","acceptedAnswer":{"@type":"Answer","text":"No. Run it once, press spoof, restart. It does not sit in the background, does not start with Windows, and does not need an internet connection after activation."}},{"@type":"Question","name":"Antivirus flagged it. Is something wrong?","acceptedAnswer":{"@type":"Answer","text":"No, and it is expected. Anything that changes hardware identity looks suspicious to antivirus. Add the install folder to your exclusions before running the installer."}},{"@type":"Question","name":"What is the refund policy?","acceptedAnswer":{"@type":"Answer","text":"Unused keys can be refunded within 24 hours of purchase. Once a key has been activated on a PC, it cannot be refunded."}}]}</script>
 <script>document.documentElement.className='js';try{if(localStorage.getItem('slate:still')==='1')document.documentElement.classList.add('still')}catch(e){}</script>
 </head>
 <body>
@@ -78,7 +78,8 @@
 
 <main id="main">
   <div class="page-head wrap">
-<pre aria-label="help" data-load-scramble="900">██╗  ██╗███████╗██╗     ██████╗
+<h1 class="sr-only">Help and support</h1>
+<pre aria-hidden="true" data-load-scramble="900">██╗  ██╗███████╗██╗     ██████╗
 ██║  ██║██╔════╝██║     ██╔══██╗
 ███████║█████╗  ██║     ██████╔╝
 ██╔══██║██╔══╝  ██║     ██╔═══╝
@@ -92,7 +93,7 @@
     <div data-rise>
       <details>
         <summary>Where is my key?</summary>
-        <p>In the email you used at checkout. It arrives within a minute and looks like <b>SLT-4K2P-9WQ1-M7RT-8XZ3</b>. Check your spam folder first. Still nothing after five minutes? Enter your address on the <a href="/login.html">my key</a> page and it will be sent again.</p>
+        <p>In the email you used at checkout. It is sent as soon as the payment confirms, usually within a few minutes, and looks like <b>SLT-4K2P-9WQ1-M7RT-8XZ3</b>. Check your spam folder first. Still nothing after 30 minutes? Use <a href="#resend">resend key</a> below and it will be sent again.</p>
       </details>
       <details>
         <summary>Do I need to make an account?</summary>
@@ -147,15 +148,15 @@
       <details open>
         <summary>What is the refund policy?</summary>
         <p>24 hours from purchase, and only if the key has not been activated on a PC yet. Once it is bound to a machine, the key is spent and cannot be refunded. That is the whole reason a key exists.</p>
-        <p>Email us within that window with your order address and key. We refund to the original payment method, usually the same day.</p>
+        <p>Contact us within that window through the <a href="#contact">support form</a> below, <a href="https://discord.gg/GGMAPD3dv" target="_blank" rel="noopener">Discord</a> or <a href="mailto:support@useslate.net">support@useslate.net</a>, with your order email and key. We refund to the original payment method, usually the same day.</p>
       </details>
       <details>
         <summary>It did not work on my PC. Can I get my money back?</summary>
-        <p>If the key was never activated, yes, same 24 hour rule. If it was activated and something is not working, email us first: nearly everything is fixable in a couple of messages, and if it genuinely cannot be made to work we will sort it out.</p>
+        <p>If the key was never activated, yes, same 24 hour rule. If it was activated and something is not working, contact us first: nearly everything is fixable in a couple of messages, and if it genuinely cannot be made to work we will sort it out.</p>
       </details>
       <details>
         <summary>I bought the wrong tier.</summary>
-        <p>Email us before you activate and we will swap it or refund it. After activation we can still upgrade you to a longer tier for the difference.</p>
+        <p>Contact us before you activate and we will swap it or refund it. After activation we can still upgrade you to a longer tier for the difference.</p>
       </details>
     </div>
   </section>
@@ -192,7 +193,7 @@
           <div class="field"><label for="tBody">message:</label><textarea id="tBody" rows="5" maxlength="4000" placeholder="what happened, and what you already tried" required></textarea></div>
           <div class="row"><button class="btn" type="submit" id="ticketSubmit">send ticket</button></div>
           <div class="status" id="ticketStatus" role="status" aria-live="polite"></div>
-          <p class="note">Replies go to the email above. Typical reply is under 12 hours on a weekday.</p>
+          <p class="note">Replies go to the email above. We reply within 24 hours, usually sooner.</p>
         </div>
       </form>
     </div>
@@ -247,7 +248,7 @@
 
 <div class="progress" id="progress" aria-hidden="true"></div>
 <script src="/assets/ascii3d.js?v=20261219"></script>
-<script src="/assets/app.js?v=20261219b"></script>
-<script src="/assets/slate.js?v=20261219e"></script>
+<script src="/assets/app.js?v=20261220"></script>
+<script src="/assets/slate.js?v=20261220"></script>
 </body>
 </html>

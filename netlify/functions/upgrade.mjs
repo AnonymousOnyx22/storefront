@@ -1,5 +1,5 @@
-// POST /upgrade { email, key, targetTier } (toTier is accepted too, it is
-// what the key page sends)
+// POST /upgrade { email, key, targetTier, tos: true } (toTier is accepted
+// too)
 // key upgrade path: pay the difference to move to a higher tier.
 // returns the price difference and a checkout URL if a provider is available.
 // the pending order names the exact key, and the webhook upgrades only that key.
@@ -8,6 +8,7 @@ import {
   getOrder, getOrderByKey, isRevoked, isActive, limited, putPending, originOf, safeEq, clientIp,
 } from '../lib/core.mjs';
 import { chooseProvider } from '../lib/payments.mjs';
+import { tosRecord } from './checkout.mjs';
 
 const UPGRADE_MAP = {
   day: ['week', 'month', 'life'],
@@ -55,6 +56,9 @@ const handle = async event => {
 
   const diff = Math.round((targetDef.price - current.price) * 100) / 100;
   if (diff <= 0) return json(400, { error: 'no_price_difference' });
+  // same rule as checkout and gift: no invoice without the terms box.
+  const tos = tosRecord(event, body);
+  if (!tos) return json(400, { error: 'tos_required' });
 
   const provider = chooseProvider(body.provider);
   if (body.provider && !provider) return json(409, { error: 'provider_unavailable' });
@@ -71,6 +75,7 @@ const handle = async event => {
       fromTier: acct.tier,
       priceDiff: diff,
       price: diff,
+      tos,
     };
     if (session.paypalOrderId) pending.paypalOrderId = session.paypalOrderId;
     await putPending(provider.id, session.id, pending);

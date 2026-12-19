@@ -259,10 +259,24 @@ export const keyId = key => `key:${key}`;
 export const siteUrl = () =>
   (process.env.SLATE_SITE_URL || process.env.URL || 'https://useslate.net').replace(/\/$/, '');
 
-/* gated download: the link in the key email resolves a key to the artifact.
-   the key never appears in a public url, and revocation kills the link too. */
+/* gated download: the link in the key email carries the key itself (the
+   email already holds it); revocation and expiry close the link too. the my
+   key page uses a short-lived token instead, so the key stays out of urls. */
 export const downloadUrl = key =>
   `${siteUrl()}/.netlify/functions/download?key=${encodeURIComponent(key)}`;
+
+// dl:<token> -> { key, at }, valid for DL_TTL; download.mjs still checks the key
+export const DL_TTL = 10 * 60e3;
+export async function issueDownloadToken(key) {
+  const t = randomBytes(18).toString('base64url');
+  await store().setJSON(`dl:${t}`, { key, at: Date.now() });
+  return `/.netlify/functions/download?t=${t}`;
+}
+export async function redeemDownloadToken(t) {
+  if (!/^[A-Za-z0-9_-]{24}$/.test(String(t || ''))) return null;
+  const rec = await store().get(`dl:${t}`, { type: 'json', consistency: 'strong' });
+  return rec && rec.key && Date.now() - Number(rec.at) <= DL_TTL ? rec.key : null;
+}
 
 /* ---------- optional out-of-band notifications ----------
    one webhook per feed, all optional, no bot and no gateway:

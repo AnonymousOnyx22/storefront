@@ -560,7 +560,7 @@ test('a picked provider that is not live is refused, never swapped', async () =>
 test('upgrade takes toTier from the key page, binds the exact key, and refuses ended keys', async () => {
   for (const k of ['NOWPAYMENTS_API_KEY', 'PAYPAL_CLIENT_ID', 'CRYPTOMUS_KEY', 'PAYOP_SECRET']) delete process.env[k];
   const a = await core.issueKey('upg@test.dev', 'day', null);
-  const r = await call('../netlify/functions/upgrade.mjs', { email: a.email, key: a.key, toTier: 'week' });
+  const r = await call('../netlify/functions/upgrade.mjs', { email: a.email, key: a.key, toTier: 'week', tos: true });
   assert.equal(r.status, 200);
   assert.equal(r.data.target, 'week');
   assert.equal(r.data.diff, 8);
@@ -657,6 +657,39 @@ test('gift caps are per caller, and the sender cap only drops the address', asyn
   assert.equal((await core.store().get(core.payId('nowpayments', last.data.ref), { type: 'json' })).email, 'many.invoices@test.dev');
 });
 
+test('upgrade refuses a buyer who has not accepted the terms, and records it when they have', async () => {
+  const a = await core.issueKey('upg-tos@test.dev', 'day', null);
+  const no = await call('../netlify/functions/upgrade.mjs', { email: a.email, key: a.key, targetTier: 'week' });
+  assert.equal(no.status, 400);
+  assert.equal(no.data.error, 'tos_required');
+  process.env.NOWPAYMENTS_API_KEY = 'k';
+  process.env.NOWPAYMENTS_IPN_SECRET = 'ipn';
+  globalThis.fetch = () => jsonRes({ invoice_url: 'https://nowpayments.io/i' });
+  let yes;
+  try {
+    yes = await call('../netlify/functions/upgrade.mjs', { email: a.email, key: a.key, targetTier: 'week', tos: true, provider: 'nowpayments' }, { headers: { 'user-agent': 'test-ua' } });
+  } finally { delete process.env.NOWPAYMENTS_API_KEY; delete process.env.NOWPAYMENTS_IPN_SECRET; }
+  assert.equal(yes.status, 200);
+  const p = await core.store().get(core.payId('nowpayments', yes.data.ref), { type: 'json' });
+  assert.equal(p.upgrade, true);
+  assert.equal(p.key, a.key);
+  assert.equal(p.tos.ua, 'test-ua');
+});
+
+test('resend queues a key email that fails to send, and still gives the same answer', async () => {
+  const a = await core.issueKey('resend-fail@test.dev', 'week', null);
+  process.env.RESEND_API_KEY = 're_test';
+  globalThis.fetch = async (url, opts) => (String(url).startsWith('https://api.resend.com')
+    ? new Response('down', { status: 500 }) : realFetch(url, opts));
+  let r;
+  try { r = await call('../netlify/functions/resend.mjs', { email: a.email }); } finally { delete process.env.RESEND_API_KEY; }
+  assert.equal(r.status, 200);
+  assert.equal(r.data.ok, true);
+  const q = await core.store().get(`mailq:${a.key}`, { type: 'json' });
+  assert.ok(q, 'the failed send is on the retry queue');
+  assert.equal(q.kind, 'key');
+});
+
 /* ---------------- download ---------------- */
 
 test('download streams the product build with its upload metadata; HEAD reads nothing', async () => {
@@ -672,6 +705,27 @@ test('download streams the product build with its upload metadata; HEAD reads no
   assert.equal(get.status, 200);
   assert.match(get.headers.get('content-disposition'), /onyx-1\.4\.zip/);
   assert.equal(get.text.length, 1024);
+});
+
+test('the my key page downloads through a short-lived token, never the key', async () => {
+  const a = await core.issueKey('dl-token@test.dev', 'week', null);
+  const r = await call('../netlify/functions/account.mjs', { email: a.email, key: a.key, action: 'download' });
+  assert.equal(r.status, 200);
+  assert.match(r.data.url, /^\/\.netlify\/functions\/download\?t=[A-Za-z0-9_-]{24}$/);
+  assert.ok(!r.data.url.includes(a.key));
+  const wrong = await call('../netlify/functions/account.mjs', { email: a.email, key: 'SLT-AAAA-AAAA-AAAA-AAAA', action: 'download' });
+  assert.equal(wrong.status, 401);
+  const data = Buffer.alloc(64, 1);
+  await core.store().set('artifact:latest', data, { metadata: { filename: 'onyx.zip', contentType: 'application/zip', size: data.length } });
+  const t = r.data.url.split('?t=')[1];
+  const ok = await call('../netlify/functions/download.mjs', null, { method: 'GET', query: `?t=${t}` });
+  assert.equal(ok.status, 200);
+  assert.equal(ok.text.length, 64);
+  const bad = await call('../netlify/functions/download.mjs', null, { method: 'GET', query: '?t=AAAAAAAAAAAAAAAAAAAAAAAA' });
+  assert.equal(bad.status, 410);
+  // an old token stops working
+  await core.store().setJSON(`dl:${t}`, { key: a.key, at: Date.now() - core.DL_TTL - 1 });
+  assert.equal((await call('../netlify/functions/download.mjs', null, { method: 'GET', query: `?t=${t}` })).status, 410);
 });
 
 /* ---------------- discord ---------------- */
