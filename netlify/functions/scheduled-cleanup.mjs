@@ -1,4 +1,4 @@
-// scheduled daily: removes short-lived records so the store does not grow
+// scheduled every 4 hours: removes short-lived records so the store does not grow
 // forever.
 //   telemetry:<day>:*  crash reports older than 7 days
 //   rl:*               rate limit counters idle for a day
@@ -7,26 +7,37 @@
 //   hits:<day>:*       page view counts older than 90 days
 //   pay:*              checkouts never paid, older than 60 days (never under 30)
 //   reminded:*         reminder markers older than 120 days
-import { store, notify } from '../lib/core.mjs';
+// each run lists a prefix, then checks and deletes 16 at a time until its
+// time budget (the scheduled limit is 30 s) runs out. what it does not reach
+// is still there for the next run, every 4 hours, so nothing needs a cursor.
+// the cheap prefixes go first and rl: (the biggest) last.
+import { store, notify, pool } from '../lib/core.mjs';
 
-export const config = { schedule: '0 4 * * *' };
+export const config = { schedule: '0 */4 * * *' };
+const BUDGET_MS = 22_000;
 
 const DAY = 864e5;
 export const PAY_MAX_AGE = 60 * DAY;
 const PAY_FLOOR = 30 * DAY;
 
-async function sweep(prefix, isOld, limit = 5000) {
+async function sweep(prefix, isOld, { stop = Infinity, limit = 20_000 } = {}) {
   const s = store();
-  let removed = 0, seen = 0;
+  const keys = [];
+  let cut = false;
   for await (const page of s.list({ prefix, paginate: true })) {
-    for (const b of page.blobs || []) {
-      if (++seen > limit) return { removed, stopped: 'limit' };
-      try {
-        if (await isOld(b.key, s)) { await s.delete(b.key); removed++; }
-      } catch (e) { /* skip one bad record, keep going */ }
-    }
+    for (const b of page.blobs || []) keys.push(b.key);
+    if (keys.length >= limit) break;
+    if (Date.now() >= stop) { cut = true; break; }
   }
-  return { removed };
+  let removed = 0;
+  await pool(keys, 16, async k => {
+    if (Date.now() >= stop) { cut = true; return; }
+    try {
+      if (await isOld(k, s)) { await s.delete(k); removed++; }
+    } catch (e) { /* skip one bad record, keep going */ }
+  });
+  const stopped = cut ? 'time' : keys.length >= limit ? 'limit' : null;
+  return stopped ? { removed, seen: keys.length, stopped } : { removed, seen: keys.length };
 }
 
 const dayOf = key => Date.parse(key.split(':')[1] + 'T00:00:00Z');
@@ -46,24 +57,33 @@ const textStampOld = (now, maxAge) => async (key, s) => {
   return Boolean(t) && now - t > maxAge;
 };
 
-export async function cleanup(now = Date.now()) {
+export async function cleanup(now = Date.now(), { budgetMs = BUDGET_MS } = {}) {
   const out = {};
+  const stop = Date.now() + budgetMs;
   const run = async (name, prefix, isOld) => {
-    try { out[name] = await sweep(prefix, isOld); } catch (e) { out[name] = { error: String(e && e.message) }; }
+    try { out[name] = await sweep(prefix, isOld, { stop }); } catch (e) { out[name] = { error: String(e && e.message) }; }
   };
+  // dated by name: no read per record
   await run('telemetry', 'telemetry:', async key => now - dayOf(key) > 7 * DAY);
-  await run('rl', 'rl:', stampOld(DAY));
-  await run('claim', 'claim:', stampOld(DAY));
   await run('uptime', 'uptime:20', async key => now - dayOf(key) > 90 * DAY);
   await run('hits', 'hits:20', async key => now - dayOf(key) > 90 * DAY);
+  await run('claim', 'claim:', stampOld(DAY));
   await run('pay', 'pay:', payOld(now));
   await run('reminded', 'reminded:', textStampOld(now, 120 * DAY));
+  await run('rl', 'rl:', stampOld(DAY));
   return out;
 }
 
 export default async () => {
+  const s = store();
   const out = await cleanup();
-  if (Object.values(out).some(v => v && v.error)) {
+  const cut = Object.values(out).some(v => v && v.stopped);
+  let prev = null;
+  try { prev = JSON.parse((await s.get('health:cleanup', { type: 'text' })) || 'null'); } catch {}
+  await s.set('health:cleanup', JSON.stringify({ ran: new Date().toISOString(), cut, out })).catch(() => {});
+  // one cut run is normal while a backlog drains; two in a row means the
+  // store grows faster than it is cleaned
+  if (Object.values(out).some(v => v && v.error) || (cut && prev && prev.cut)) {
     await notify('CLEANUP PROBLEM', [JSON.stringify(out).slice(0, 900)], 'error').catch(() => {});
   }
   return new Response(JSON.stringify(out), { headers: { 'content-type': 'application/json' } });

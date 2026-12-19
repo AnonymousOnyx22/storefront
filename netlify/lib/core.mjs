@@ -694,44 +694,102 @@ export function touch(acct, what, note) {
   return acct;
 }
 
-/* ---------- admin: listing every order ---------- */
-export async function listOrders() {
-  const s = store();
-  const seen = new Set();
-  const out = [];
-  // reads run a few at a time instead of one after another, so a big store
-  // does not run the function out of time.
-  async function readAll(keys) {
-    const res = new Array(keys.length);
-    let next = 0;
-    const worker = async () => {
-      while (next < keys.length) {
-        const i = next++;
-        res[i] = await s.get(keys[i], { type: 'json' }).catch(() => null);
-      }
-    };
-    await Promise.all(Array.from({ length: Math.min(8, keys.length) }, worker));
-    return res;
+/* run fn over items, n at a time */
+export async function pool(items, n, fn) {
+  let i = 0;
+  const work = async () => { while (i < items.length) { const x = items[i++]; await fn(x); } };
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, work));
+}
+
+/* ---------- admin: the order index ----------
+   index:orders keeps one slim row per key record with the etag it was read
+   at. a refresh lists order-k: and key: (names and etags only, no reads) and
+   reads just the records that changed, 16 at a time, until its time budget
+   runs out; what it did not reach is read by the next refresh. the console,
+   the ban wave and the scheduled jobs read the index, never every order.
+   rows are a copy: anything that writes re-reads the key under its lock. */
+export const ORDER_INDEX = 'index:orders';
+const INDEX_DAYS = 8 * DAY;
+export function slimRow(acct, now = Date.now()) {
+  const h = Array.isArray(acct.history) ? acct.history : [];
+  return {
+    email: acct.email, key: acct.key, tier: acct.tier, created: acct.created || 0, started: acct.started || 0,
+    paidAt: acct.paidAt || null, resets: acct.resets === Infinity ? null : acct.resets ?? null,
+    machine: acct.machine ? { name: acct.machine.name || '' } : null,
+    revoked: Boolean(acct.revoked), revokedAt: acct.revokedAt || null, note: acct.note || null,
+    spent: Number(acct.spent || 0), orders: Number(acct.orders || 0), reseller: acct.reseller || null,
+    discordId: acct.discordId || null, discordRoleRemoved: acct.discordRoleRemoved || null,
+    banwaves: Array.isArray(acct.banwaves) ? acct.banwaves : [],
+    // the newest few, plus everything from the last week for the weekly summary
+    history: h.filter((x, i) => i < 5 || (x && x.at > now - INDEX_DAYS)).slice(0, 20),
+  };
+}
+
+export async function refreshOrderIndex({ s = store(), budgetMs = 6000, now = Date.now() } = {}) {
+  const stop = Date.now() + budgetMs;
+  const old = (await s.get(ORDER_INDEX, { type: 'json', consistency: 'strong' }).catch(() => null)) || {};
+  const rows = old.rows && typeof old.rows === 'object' ? old.rows : {};
+  const listed = new Map();
+  for await (const page of s.list({ prefix: 'order-k:', paginate: true })) {
+    for (const b of page.blobs || []) listed.set(b.key.slice('order-k:'.length), b.etag || null);
   }
-  async function scan(prefix) {
-    let cursor;
-    for (let guard = 0; guard < 40; guard++) {
-      const page = await s.list({ prefix, cursor });
-      for (const acct of await readAll((page.blobs || []).map(b => b.key))) {
-        if (acct && acct.key && !seen.has(acct.key)) {
-          seen.add(acct.key);
-          out.push(acct);
-        }
-      }
-      if (!page.cursor) break;
-      cursor = page.cursor;
+  // keys from before the per-key records live only in the email record:
+  // tracked by that record's etag
+  const legacy = new Set();
+  for await (const page of s.list({ prefix: 'key:', paginate: true })) {
+    for (const b of page.blobs || []) { const k = b.key.slice('key:'.length); if (!listed.has(k)) legacy.add(k); }
+  }
+  const emailTags = new Map();
+  if (legacy.size) {
+    for await (const page of s.list({ prefix: 'order:', paginate: true })) {
+      for (const b of page.blobs || []) emailTags.set(b.key.slice('order:'.length), b.etag || null);
     }
   }
-  // per-key records first: they are the truth, the email record can be an
-  // older copy of the same key.
-  await scan('order-k:');
-  await scan('order:');
-  return out.sort((a, b) => (b.created || 0) - (a.created || 0));
+  let changed = 0;
+  for (const k of Object.keys(rows)) if (!listed.has(k) && !legacy.has(k)) { delete rows[k]; changed++; }
+  const todo = [...listed].filter(([k, e]) => !e || !rows[k] || rows[k].e !== e);
+  let left = 0;
+  await pool(todo, 16, async ([k, e]) => {
+    if (Date.now() >= stop) { left++; return; }
+    let acct;
+    try { acct = await s.get(orderKeyId(k), { type: 'json', consistency: 'strong' }); } catch (err) { left++; return; }
+    if (acct && acct.key) rows[k] = { e, r: slimRow(acct, now) }; else delete rows[k];
+    changed++;
+  });
+  // a legacy key leaves this list once a renewal gives it an order-k: record
+  // an entry with r null is a legacy key whose email record now holds another
+  // key: kept so it is not read again until that record changes
+  const legacyTodo = [...legacy].filter(k => {
+    const tag = rows[k] && emailTags.get(rows[k].m || (rows[k].r && normEmail(rows[k].r.email)));
+    return !tag || rows[k].e !== `order:${tag}`;
+  });
+  await pool(legacyTodo, 16, async k => {
+    if (Date.now() >= stop) { left++; return; }
+    try {
+      const email = await s.get(keyId(k), { type: 'text', consistency: 'strong' });
+      const rec = email ? await s.get(orderId(email), { type: 'json', consistency: 'strong' }) : null;
+      const tag = email && emailTags.get(email);
+      if (!email) delete rows[k];
+      else rows[k] = { e: tag ? `order:${tag}` : null, m: email, r: rec && rec.key === k ? slimRow(rec, now) : null };
+      changed++;
+    } catch (err) { left++; }
+  });
+  const idx = { at: now, complete: left === 0, left, rows };
+  if (changed || old.complete !== idx.complete) await s.setJSON(ORDER_INDEX, idx).catch(() => {});
+  return idx;
+}
+
+/* every order as a slim row, newest first. complete is false while the index
+   is still being built (a fresh store, or a big change since the last run). */
+export async function orderRows(opts = {}) {
+  const idx = await refreshOrderIndex(opts);
+  const rows = Object.values(idx.rows).map(x => x.r).filter(Boolean).sort((a, b) => (b.created || 0) - (a.created || 0));
+  return { rows, complete: idx.complete, left: idx.left, at: idx.at };
+}
+
+/* kept for callers that only want the rows */
+export async function listOrders(opts) {
+  return (await orderRows(opts)).rows;
 }
 
 export function searchOrders(rows, q) {

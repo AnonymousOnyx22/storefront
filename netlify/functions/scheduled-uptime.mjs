@@ -8,7 +8,8 @@
 //   discord   the status bot sent a heartbeat in the last 20 minutes
 // it also refreshes the order count the header badge shows (at most hourly),
 // so the public /widget never has to list every order.
-import { store, siteUrl, notify } from '../lib/core.mjs';
+import { store, siteUrl, notify, refreshOrderIndex } from '../lib/core.mjs';
+import { s3Config } from '../lib/backup.mjs';
 import { available } from '../lib/payments.mjs';
 import { refreshOrderCount } from '../lib/public.mjs';
 
@@ -32,6 +33,27 @@ export async function runChecks() {
     r.discord = Boolean(bot && Date.now() - Date.parse(bot.pinged) < 20 * 60_000);
   } catch {}
   return r;
+}
+
+/* a backup that silently stopped (killed by the time limit, the schedule
+   off) leaves health:backup behind. older than 26 h: tell the owner, at most
+   every 6 hours. */
+const STALE_MS = 26 * 3_600_000;
+export async function backupStale(s = store(), now = Date.now()) {
+  let h = null;
+  try { h = JSON.parse((await s.get('health:backup', { type: 'text' })) || 'null'); } catch (e) { return null; }
+  const age = t => (t ? now - Date.parse(t) : Infinity);
+  const out = [];
+  if (age(h && h.lastOk) > STALE_MS) out.push(`last complete backup: ${(h && h.lastOk) || 'never'}`);
+  let offsite = false;
+  try { offsite = Boolean(s3Config()); } catch (e) { offsite = true; }
+  if (offsite && age(h && h.lastOffsite) > STALE_MS) out.push(`last off-site copy: ${(h && h.lastOffsite) || 'never'}`);
+  if (!out.length) return null;
+  const alerted = Number(await s.get('health:backup-alerted', { type: 'text' }).catch(() => 0)) || 0;
+  if (now - alerted < 6 * 3_600_000) return out;
+  await notify('BACKUP STALE', [...out, 'check the scheduled-backup log, or run a backup from the admin console'], 'error').catch(() => {});
+  await s.set('health:backup-alerted', String(now)).catch(() => {});
+  return out;
 }
 
 export default async () => {
@@ -61,6 +83,9 @@ export default async () => {
   try { await s.set('uptime:last-checkout', r.checkout ? 'up' : 'down'); } catch {}
   if (r.api) {
     try { await refreshOrderCount(s); } catch (e) { console.error('uptime: order count failed', e && e.message); }
+    try { await backupStale(s); } catch (e) { console.error('uptime: backup check failed', e && e.message); }
+    // keeps the admin order index warm, so the console reads only what changed
+    try { await refreshOrderIndex({ s, budgetMs: 12_000 }); } catch (e) { console.error('uptime: order index failed', e && e.message); }
   }
   return new Response(JSON.stringify({ ok: true, checks: r }));
 };

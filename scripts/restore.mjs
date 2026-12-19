@@ -1,6 +1,10 @@
 // restore the blob store from a backup. dry run unless --apply.
 //
-//   node scripts/restore.mjs <file.json.gz | file.json | backup:NAME> [--prefix order-k:] [--apply] [--force]
+//   node scripts/restore.mjs <file.json.gz[.enc] | file.json | backup:NAME> [--prefix order-k:] [--apply] [--force]
+//
+// pay: and mailq: records missing now were used up (paid, sent) and are not
+// created again unless --prefix names them (--prefix mailq: re-sends those
+// key emails). an encrypted off-site copy needs BACKUP_ENC_KEY.
 //
 // a file is an off-site copy (or a v1 json backup); backup:NAME is read from
 // the store itself (list them in the admin console). needs NETLIFY_SITE_ID
@@ -40,6 +44,7 @@ console.log(`backup taken ${snap.createdAt || 'unknown'}, ${out.total} records${
 console.log(`missing now (create):     ${out.create.n}`);
 console.log(`older now (overwrite):    ${out.overwrite.n}${out.force ? ' (forced)' : ''}`);
 console.log(`changed since (kept):     ${out.keptNewer.n}`);
+console.log(`used up, not recreated:   ${out.consumed.n}`);
 if (out.apply) console.log(`changed while restoring:  ${out.changed.n} (kept)`);
 console.log(`unchanged:                ${out.same}`);
 for (const [label, part] of [['create', out.create], ['overwrite', out.overwrite], ['kept', out.keptNewer], ['changed', out.changed]]) {
