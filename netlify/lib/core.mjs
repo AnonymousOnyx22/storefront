@@ -781,7 +781,10 @@ export function slimRow(acct, now = Date.now()) {
 
 export async function refreshOrderIndex({ s = store(), budgetMs = 6000, now = Date.now() } = {}) {
   const stop = Date.now() + budgetMs;
-  const old = (await s.get(ORDER_INDEX, { type: 'json', consistency: 'strong' }).catch(() => null)) || {};
+  // a store error throws: read as "no index", a short rebuild would be
+  // written over the good one. only an unparseable index is rebuilt.
+  const old = (await s.get(ORDER_INDEX, { type: 'json', consistency: 'strong' })
+    .catch(e => { if (e && e.name === 'SyntaxError') return null; throw e; })) || {};
   const rows = old.rows && typeof old.rows === 'object' ? old.rows : {};
   const listed = new Map();
   for await (const page of s.list({ prefix: 'order-k:', paginate: true })) {
