@@ -3,31 +3,18 @@
 // blob storage runs against @netlify/blobs' local server in a temp folder.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { BlobsServer } from '@netlify/blobs/server';
+import { startBlobs } from './_blobs.mjs';
 
-const dir = mkdtempSync(join(tmpdir(), 'slate-blobs-'));
-const token = 'test-token';
-const port = 18000 + Math.floor(Math.random() * 2000);
-const server = new BlobsServer({ directory: dir, token, port });
-let core;
+let core, stopBlobs;
 
 before(async () => {
-  await server.start();
-  process.env.NETLIFY_BLOBS_CONTEXT = Buffer.from(JSON.stringify({
-    siteID: 'test-site', token, edgeURL: `http://localhost:${port}`, uncachedEdgeURL: `http://localhost:${port}`,
-  })).toString('base64');
+  stopBlobs = await startBlobs();
   delete process.env.RESEND_API_KEY;
   delete process.env.DISCORD_WEBHOOK_URL;
   core = await import('../netlify/lib/core.mjs');
 });
 
-after(async () => {
-  await server.stop();
-  rmSync(dir, { recursive: true, force: true });
-});
+after(async () => { await stopBlobs(); });
 
 const DAY = 864e5;
 const call = async (mod, body, { method = 'POST', headers = {}, query = '' } = {}) => {

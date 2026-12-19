@@ -26,6 +26,13 @@ export async function startBlobs() {
   const dir = mkdtempSync(join(tmpdir(), 'slate-blobs-'));
   const token = 'test-token';
   const server = new BlobsServer({ directory: dir, token, port: 0 });
+  // the local server checks If-Match/If-None-Match and writes in separate
+  // steps, so two conditional PUTs can both succeed; netlify's store is
+  // atomic. one PUT at a time gives the tests the same behaviour.
+  if (typeof server.put !== 'function') throw new Error('blobs server has no put()');
+  const put = server.put.bind(server);
+  let tail = Promise.resolve();
+  server.put = req => { const run = tail.then(() => put(req)); tail = run.catch(() => {}); return run; };
   const info = await server.start();
   const port = info && info.port;
   if (!port && port !== 0) throw new Error('blobs server gave no port');
