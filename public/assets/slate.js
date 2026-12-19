@@ -181,11 +181,11 @@ function say(box, html) { box.insertAdjacentHTML('beforeend', `<div>${html}</div
   const HINT = {
     day:     'one day, unlimited spoofs. good for a single session or a test.',
     week:    'the 30 day key works out to $1.00 a day.',
-    month:   'permanent is $69.99 once and never expires.',
+    month:   `permanent is $${TIERS.life.price} once and never expires.`,
     life:    'nothing to renew, ever.',
     'flint-day':      'one day of Flint. good to try it out.',
     'flint-week':     'the 30 day key works out to $1.00 a day.',
-    'flint-month':    'permanent is $69.99 once and never expires.',
+    'flint-month':    `permanent is $${TIERS['flint-life'].price} once and never expires.`,
     'flint-life':     'nothing to renew, ever.',
     'bundle-day':     'both products, one day. 20% off combined price.',
     'bundle-week':    'both products, 7 days. 20% off combined price.',
