@@ -47,10 +47,10 @@ test('reseller and admin tier lists match core TIERS', () => {
   }
 });
 
-test('discord products embed matches core TIERS', () => {
+test('discord products embed reads its prices from core TIERS', () => {
   const src = read('scripts/discord-setup-products.mjs');
-  const want = { '1 day': 'day', '7 days': 'week', '30 days': 'month', permanent: 'life' };
-  const lines = [...src.matchAll(/'(1 day|7 days|30 days|permanent)\s+\$([\d.]+)'/g)];
-  assert.equal(lines.length, 4);
-  for (const [, label, price] of lines) assert.equal(money(price), money(TIERS[want[label]].price), label);
+  assert.match(src, /import \{[^}]*\bTIERS\b[^}]*\} from '\.\.\/netlify\/lib\/(core|tiers)\.mjs'/);
+  assert.match(src, /Object\.values\(TIERS\)/);
+  assert.doesNotMatch(src, /'(1 day|7 days|30 days|permanent)\s+\$[\d.]+'/, 'no hard-coded price line');
+  assert.doesNotMatch(src, /\$\d+\.\d\d\b/, 'no hard-coded price');
 });

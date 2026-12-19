@@ -40,6 +40,26 @@ test('preflight: a complete env is clear to sell and prints no part of a secret'
   assert.ok(!text.stdout.includes('tok_') && !text.stdout.includes('re_S'));
 });
 
+test('preflight: IP_HASH_SALT and BACKUP_ENC_KEY warn when unset, a bad key is a blocker', () => {
+  const unset = run({ ...BASE, BACKUP_S3_ENDPOINT: 'https://r2.test' }, ['--json']);
+  assert.equal(unset.code, 0, 'unset is a warning, not a blocker');
+  assert.equal(row(unset.rep, 'IP_HASH_SALT').state, 'off');
+  assert.match(row(unset.rep, 'IP_HASH_SALT').note, /public constant/);
+  assert.equal(row(unset.rep, 'BACKUP_ENC_KEY').state, 'off');
+  assert.match(row(unset.rep, 'BACKUP_ENC_KEY').note, /unencrypted/);
+  const key = 'ab'.repeat(32);
+  const set = run({ ...BASE, IP_HASH_SALT: 'salt-value-123', BACKUP_ENC_KEY: key }, ['--json']);
+  assert.equal(set.code, 0);
+  assert.equal(row(set.rep, 'IP_HASH_SALT').state, 'OK');
+  assert.equal(row(set.rep, 'BACKUP_ENC_KEY').state, 'OK');
+  assert.ok(!set.stdout.includes(key) && !set.stdout.includes('salt-value-123'), 'masked');
+  const b64 = run({ ...BASE, BACKUP_ENC_KEY: Buffer.alloc(32, 7).toString('base64') }, ['--json']);
+  assert.equal(row(b64.rep, 'BACKUP_ENC_KEY').state, 'OK');
+  const bad = run({ ...BASE, BACKUP_ENC_KEY: 'short' }, ['--json']);
+  assert.equal(row(bad.rep, 'BACKUP_ENC_KEY').state, 'WEAK');
+  assert.equal(bad.code, 1);
+});
+
 test('preflight: a TOTP secret with too few base32 characters is a blocker', () => {
   const weak = run({ ...BASE, ADMIN_TOTP_SECRET: 'abc' }, ['--json']);
   assert.equal(row(weak.rep, 'ADMIN_TOTP_SECRET').state, 'WEAK');
