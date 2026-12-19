@@ -101,9 +101,33 @@ async function readCapped(request) {
   return Buffer.concat(chunks).toString('utf8');
 }
 
-export const serve = handler => async (request, context) => {
+/* the json endpoints this site's pages call opt in with { browser: true }.
+   a third-party page can only post text/plain, form or multipart bodies
+   without a cors preflight, and no function answers one, so requiring
+   application/json stops it posting through visitors' browsers. a foreign
+   Origin is refused too; no Origin (curl, the apps) passes. */
+const guardFail = (status, error) => new Response(JSON.stringify({ error }), {
+  status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
+});
+const ownOrigins = () => new Set([siteUrl(), process.env.URL, process.env.DEPLOY_PRIME_URL, process.env.DEPLOY_URL]
+  .filter(Boolean).map(u => { try { return new URL(u).origin; } catch { return null; } }).filter(Boolean));
+function browserGuard(request) {
+  const type = String(request.headers.get('content-type') || '').toLowerCase();
+  if (!type.startsWith('application/json')) return guardFail(415, 'json_required');
+  const origin = request.headers.get('origin');
+  if (origin === null) return null;
+  const local = (process.env.CONTEXT === 'dev' || process.env.CONTEXT === 'local')
+    && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
+  return local || ownOrigins().has(origin) ? null : guardFail(403, 'bad_origin');
+}
+
+export const serve = (handler, { browser = false } = {}) => async (request, context) => {
   const url = new URL(request.url);
   const method = request.method.toUpperCase();
+  if (browser && method === 'POST') {
+    const no = browserGuard(request);
+    if (no) return no;
+  }
   const declared = Number(request.headers.get('content-length') || 0);
   if (declared > MAX_BODY) return tooLarge();
   const body = method === 'GET' || method === 'HEAD' ? '' : await readCapped(request);
@@ -875,7 +899,7 @@ export function adminTokenOk(headers = {}) {
 /* read a rate counter without adding to it. */
 export async function overLimit(key, max, windowMs) {
   try {
-    const rec = await store().get(`rl:${key}`, { type: 'json' });
+    const rec = await store().get(rlId(key), { type: 'json' });
     return Boolean(rec && Date.now() - rec.t <= windowMs && Number(rec.n) >= max);
   } catch (e) { return false; }
 }
@@ -1275,8 +1299,29 @@ export function clientIp(event) {
   return /^[0-9a-f:.]{3,45}$/i.test(ip) ? ip : 'unknown';
 }
 
+/* the secret behind every keyed hash of an ip or address kept in the store
+   (rate counters, ipTag, the terms record). IP_HASH_SALT only: the admin
+   token is not reused, so rotating it changes no stored hash. without it
+   the hashes still work but use a public constant. */
+let warnedSalt = false;
+export const hashSalt = () => {
+  const s = process.env.IP_HASH_SALT;
+  if (s) return s;
+  if (!warnedSalt) { warnedSalt = true; console.error('slate: IP_HASH_SALT is not set; ip hashes use a public constant'); }
+  return 'slate-ip';
+};
+export const hashTag = (v, n = 32) => createHmac('sha256', hashSalt()).update(String(v)).digest('hex').slice(0, n);
+
+/* a rate counter's blob name: the namespace (checkout, resend, ...) and a
+   keyed hash of the rest, so no ip, email or key sits in a blob name. */
+function rlId(key) {
+  const s = String(key);
+  const i = s.indexOf(':');
+  return `rl:${i > 0 ? s.slice(0, i) : 'x'}:${hashTag(s)}`;
+}
+
 export async function limited(key, max = 12, windowMs = 60_000) {
-  const id = `rl:${key}`;
+  const id = rlId(key);
   const now = Date.now();
   let rec = null;
   try {

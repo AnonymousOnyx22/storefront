@@ -24,9 +24,15 @@ const handle = async event => {
   const ip = clientIp(event);
   if (await limited(`gift:ip:${ip}`, 20, 600_000)) return json(429, { error: 'rate_limited' });
   if (await limited(`gift:${sender}:${ip}`, 10)) return json(429, { error: 'rate_limited' });
-  if (await limited(`gift:to:${canonEmail(recipient)}`, 5, 3_600_000)) return json(429, { error: 'rate_limited' });
+  // nothing reaches the recipient until a gift is paid, so this cap is per
+  // caller: on the address alone anyone could block gifts to it.
+  if (await limited(`gift:to:${canonEmail(recipient)}:${ip}`, 5, 3_600_000)) return json(429, { error: 'rate_limited' });
+  // the sender address goes to the processor, which may mail it. past this
+  // cap the invoice is still made, without the address.
+  const mailSender = !(await limited(`gift:from:${canonEmail(sender)}`, 10, 3_600_000));
 
   const provider = chooseProvider(body.provider);
+  if (body.provider && !provider) return json(409, { error: 'provider_unavailable' });
   if (!tosRecord(event, body)) return json(400, { error: 'tos_required' });
   if (!provider) return json(503, { error: 'no_payment' });
 
@@ -38,7 +44,7 @@ const handle = async event => {
   // still goes to the recipient (pending.email).
   let session;
   try {
-    session = await provider.create({ tier, email: sender, origin: originOf(event), price });
+    session = await provider.create({ tier, email: mailSender ? sender : undefined, origin: originOf(event), price });
     const pending = {
       email: recipient,
       tier,
@@ -60,4 +66,4 @@ const handle = async event => {
 };
 
 import { serve } from '../lib/core.mjs';
-export default serve(handle);
+export default serve(handle, { browser: true });

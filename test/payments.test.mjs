@@ -145,7 +145,7 @@ const nowpay = (ref, extra = {}) => {
   process.env.NOWPAYMENTS_IPN_SECRET = 'ipn';
   const sortDeep = v => Array.isArray(v) ? v.map(sortDeep)
     : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map(k => [k, sortDeep(v[k])])) : v;
-  const body = { order_id: ref, payment_status: 'finished', ...extra };
+  const body = { order_id: ref, payment_status: 'finished', price_amount: 999, price_currency: 'usd', payment_id: 1, ...extra };
   const sig = createHmac('sha512', 'ipn').update(JSON.stringify(sortDeep(body))).digest('hex');
   return [body, { query: '?p=nowpayments', headers: { 'x-nowpayments-sig': sig } }];
 };
@@ -250,7 +250,7 @@ test('cryptomus: the body sign is checked the way cryptomus makes it', async () 
   process.env.CRYPTOMUS_KEY = 'cm-key';
   const { providerById } = await import('../netlify/lib/payments.mjs');
   const p = providerById('cryptomus');
-  const body = { type: 'payment', uuid: 'u-1', order_id: 'cm-1', status: 'paid', url: 'https://pay.cryptomus.com/x/y', note: 'caf\u00e9' };
+  const body = { type: 'payment', uuid: 'u-1', order_id: 'cm-1', status: 'paid', amount: '14.24', currency: 'USD', url: 'https://pay.cryptomus.com/x/y', note: 'caf\u00e9' };
   const signed = JSON.stringify({ ...body, sign: cryptomusSign(body, 'cm-key') });
   assert.equal(p.verify(signed, {}), true);
   assert.equal(p.verify(JSON.stringify({ ...body, sign: cryptomusSign(body, 'wrong') }), {}), false);
@@ -263,6 +263,69 @@ test('cryptomus: the body sign is checked the way cryptomus makes it', async () 
   assert.equal(r.status, 200);
   assert.equal(r.data.issued, true);
   assert.equal((await core.getOrder('cm@test.dev')).tier, 'week');
+});
+
+test('a crypto callback for another amount or currency issues nothing', async () => {
+  const email = 'amount@test.dev';
+  const ref = 'amount-ref';
+  await core.putPending('nowpayments', ref, { email, tier: 'month', price: 28.49 });
+  const low = await call(HOOK, ...nowpay(ref, { price_amount: 1 }));
+  assert.equal(low.data.ignored, 'amount_mismatch');
+  assert.equal(await core.getOrder(email), null);
+  assert.ok(await core.store().get(core.payId('nowpayments', ref)), 'the pending order stays for a manual confirm');
+  const eur = await call(HOOK, ...nowpay(ref, { price_amount: 28.49, price_currency: 'eur' }));
+  assert.equal(eur.data.ignored, 'amount_mismatch');
+  assert.equal(await core.getOrder(email), null);
+  const none = await call(HOOK, ...nowpay(ref, { price_amount: undefined, price_currency: undefined }));
+  assert.equal(none.data.ignored, 'amount_mismatch', 'no amount is no match');
+  const ok = await call(HOOK, ...nowpay(ref, { price_amount: 28.49 }));
+  assert.equal(ok.data.issued, true);
+  const ev = (await core.getOrder(email)).evidence[0];
+  assert.equal(ev.paymentId, '1');
+  assert.equal(ev.amount, '28.49');
+  assert.equal(ev.currency, 'USD');
+
+  process.env.CRYPTOMUS_MERCHANT = 'm';
+  process.env.CRYPTOMUS_KEY = 'cm-key';
+  await core.putPending('cryptomus', 'cm-amt', { email: 'cm-amt@test.dev', tier: 'week', price: 14.24 });
+  const cm = (amount, currency = 'USD') => {
+    const b = { type: 'payment', uuid: 'u-amt', order_id: 'cm-amt', status: 'paid', amount, currency };
+    return JSON.stringify({ ...b, sign: cryptomusSign(b, 'cm-key') });
+  };
+  const cmLow = await call(HOOK, cm('1.00'));
+  assert.equal(cmLow.data.ignored, 'amount_mismatch');
+  assert.equal(await core.getOrder('cm-amt@test.dev'), null);
+  const cmOk = await call(HOOK, cm('14.24'));
+  assert.equal(cmOk.data.issued, true);
+  assert.equal((await core.getOrder('cm-amt@test.dev')).evidence[0].paymentId, 'u-amt');
+});
+
+test('a second nowpayments payment on a finished order alerts once', async () => {
+  process.env.DISCORD_WEBHOOK_ERRORS = 'https://discord.test/errors';
+  const posts = [];
+  globalThis.fetch = (url, opts = {}) => {
+    if (String(url).startsWith('https://discord.test')) { posts.push(String(opts.body)); return jsonRes({}); }
+    return realFetch(url, opts);
+  };
+  try {
+    const ref = 'repeat-ref';
+    await core.putPending('nowpayments', ref, { email: 'repeat@test.dev', tier: 'week', price: 14.24 });
+    const first = await call(HOOK, ...nowpay(ref, { payment_id: 101 }));
+    assert.equal(first.data.issued, true);
+    const keys = (await core.keysFor('repeat@test.dev')).length;
+    posts.length = 0;
+    const second = await call(HOOK, ...nowpay(ref, { payment_id: 102, actually_paid: 0.001, pay_currency: 'btc' }));
+    assert.equal(second.data.ignored, 'duplicate');
+    const alerts = () => posts.filter(p => p.includes('SECOND PAYMENT ON A FINISHED ORDER')).length;
+    assert.equal(alerts(), 1);
+    assert.equal((await core.keysFor('repeat@test.dev')).length, keys, 'no second key');
+    await call(HOOK, ...nowpay(ref, { payment_id: 102 }));
+    assert.equal(alerts(), 1, 'the same repeat alerts once');
+    await call(HOOK, ...nowpay(ref, { payment_id: 101 }));
+    assert.equal(alerts(), 1, 'a replay of the first payment is silent');
+  } finally {
+    delete process.env.DISCORD_WEBHOOK_ERRORS;
+  }
 });
 
 test('every invoice names its provider in the callback url', async () => {
@@ -439,12 +502,59 @@ test('checkout records terms acceptance and the price on the pending order', asy
   process.env.NOWPAYMENTS_API_KEY = 'k';
   process.env.NOWPAYMENTS_IPN_SECRET = 'ipn';
   globalThis.fetch = () => jsonRes({ invoice_url: 'https://nowpayments.io/i' });
-  const r = await call('../netlify/functions/checkout.mjs', { tier: 'month', email: 'tos@test.dev', tos: true, provider: 'nowpayments' }, { headers: { 'user-agent': 'test-ua' } });
+  const r = await call('../netlify/functions/checkout.mjs', { tier: 'month', email: 'tos@test.dev', tos: true, provider: 'nowpayments' }, { headers: { 'user-agent': 'test-ua', 'x-nf-client-connection-ip': '203.0.113.7' } });
   assert.equal(r.status, 200);
   const p = await core.store().get(core.payId('nowpayments', r.data.ref), { type: 'json' });
   assert.equal(p.price, 28.49);
   assert.equal(p.tos.ua, 'test-ua');
   assert.match(p.tos.ipHash, /^[0-9a-f]{16}$/);
+  assert.equal(p.tos.ipHashV, 2);
+  assert.notEqual(p.tos.ipHash, createHash('sha256').update('slate-tos:203.0.113.7').digest('hex').slice(0, 16), 'keyed, not a plain sha256');
+  assert.equal(p.tos.ipHash, core.hashTag('slate-tos:203.0.113.7', 16));
+});
+
+test('payop stays off without PAYOP_ENABLED', async () => {
+  const { providerById, available, chooseProvider } = await import('../netlify/lib/payments.mjs');
+  Object.assign(process.env, { PAYOP_PUBLIC_KEY: 'pk', PAYOP_SECRET: 'ps' });
+  delete process.env.PAYOP_ENABLED;
+  try {
+    const raw = JSON.stringify({ order: { id: 'po-1' }, status: 'success' });
+    const sig = createHmac('sha256', 'ps').update(raw).digest('hex');
+    assert.equal(providerById('payop').configured(), false);
+    assert.ok(!available().some(p => p.id === 'payop'));
+    assert.equal(chooseProvider('payop'), null);
+    assert.equal(providerById('payop').verify(raw, { signature: sig }), false);
+    process.env.PAYOP_ENABLED = '1';
+    assert.equal(providerById('payop').configured(), true);
+    assert.equal(providerById('payop').verify(raw, { signature: sig }), true);
+  } finally {
+    for (const k of ['PAYOP_PUBLIC_KEY', 'PAYOP_SECRET', 'PAYOP_ENABLED']) delete process.env[k];
+  }
+});
+
+test('a picked provider that is not live is refused, never swapped', async () => {
+  const { chooseProvider } = await import('../netlify/lib/payments.mjs');
+  const keep = {};
+  for (const k of ['PAYPAL_CLIENT_ID', 'PAYPAL_SECRET', 'PAYPAL_WEBHOOK_ID', 'CRYPTOMUS_MERCHANT', 'CRYPTOMUS_KEY']) { keep[k] = process.env[k]; delete process.env[k]; }
+  process.env.NOWPAYMENTS_API_KEY = 'k';
+  process.env.NOWPAYMENTS_IPN_SECRET = 'ipn';
+  let invoices = 0;
+  globalThis.fetch = () => { invoices++; return jsonRes({ invoice_url: 'https://nowpayments.io/i' }); };
+  try {
+    assert.equal(chooseProvider('cryptomus'), null);
+    assert.equal(chooseProvider().id, 'nowpayments');
+    const before = (await core.store().list({ prefix: 'pay:' })).blobs.length;
+    const r = await call('../netlify/functions/checkout.mjs', { tier: 'month', email: 'swap@test.dev', tos: true, provider: 'cryptomus' });
+    assert.equal(r.status, 409);
+    assert.equal(r.data.error, 'provider_unavailable');
+    assert.equal(invoices, 0, 'no invoice at another processor');
+    assert.equal((await core.store().list({ prefix: 'pay:' })).blobs.length, before, 'no pending order written');
+    const g = await call('../netlify/functions/gift.mjs', { tier: 'week', senderEmail: 'swap-a@test.dev', recipientEmail: 'swap-b@test.dev', tos: true, provider: 'cryptomus' });
+    assert.equal(g.status, 409);
+    assert.equal(g.data.error, 'provider_unavailable');
+  } finally {
+    for (const [k, v] of Object.entries(keep)) if (v !== undefined) process.env[k] = v;
+  }
 });
 
 test('upgrade takes toTier from the key page, binds the exact key, and refuses ended keys', async () => {
@@ -495,11 +605,56 @@ test('hammering sign-in for an email does not lock the owner out from their own 
   assert.equal(owner.status, 200);
 });
 
-test('resend cannot flood one inbox from many addresses', async () => {
+test('resend cannot flood one inbox from many addresses, and never locks the owner out', async () => {
   await core.issueKey('flood@test.dev', 'week', null);
-  let last;
-  for (let i = 0; i < 7; i++) last = await call('../netlify/functions/resend.mjs', { email: 'flood@test.dev' });
-  assert.equal(last.status, 429);
+  process.env.RESEND_API_KEY = 'test-resend';
+  let mails = 0;
+  globalThis.fetch = (url, opts = {}) => {
+    if (String(url).startsWith('https://api.resend.com')) { mails++; return jsonRes({ id: 'm' }); }
+    return realFetch(url, opts);
+  };
+  try {
+    for (let i = 0; i < 7; i++) assert.equal((await call('../netlify/functions/resend.mjs', { email: 'flood@test.dev' })).status, 200);
+    assert.equal(mails, 5);
+  } finally {
+    delete process.env.RESEND_API_KEY;
+  }
+});
+
+test('gift caps are per caller, and the sender cap only drops the address', async () => {
+  process.env.NOWPAYMENTS_API_KEY = 'k';
+  process.env.NOWPAYMENTS_IPN_SECRET = 'ipn';
+  const sent = [];
+  globalThis.fetch = (url, opts = {}) => {
+    if (String(url).includes('nowpayments.io')) { sent.push(JSON.parse(opts.body)); return jsonRes({ invoice_url: 'https://nowpayments.io/i' }); }
+    return realFetch(url, opts);
+  };
+  const gift = (sender, recipient, ip) => call('../netlify/functions/gift.mjs',
+    { tier: 'week', senderEmail: sender, recipientEmail: recipient, tos: true, provider: 'nowpayments' },
+    { headers: { 'x-nf-client-connection-ip': ip || freshIp() } });
+  const ipA = freshIp();
+  for (let i = 0; i < 5; i++) assert.equal((await gift(`g${i}@test.dev`, 'giftee@test.dev', ipA)).status, 200);
+  assert.equal((await gift('g5@test.dev', 'giftee@test.dev', ipA)).status, 429, 'one caller is capped');
+  assert.equal((await gift('g6@test.dev', 'giftee@test.dev')).status, 200, 'another caller is not');
+
+  sent.length = 0;
+  for (let i = 0; i < 10; i++) assert.equal((await gift('busy.sender@test.dev', `r${i}@test.dev`)).status, 200);
+  assert.ok(sent.every(b => b.customer_email === 'busy.sender@test.dev'));
+  const over = await gift('busy.sender@test.dev', 'r10@test.dev');
+  assert.equal(over.status, 200, 'past the sender cap the gift still goes through');
+  assert.equal(sent.at(-1).customer_email, undefined, 'without the address at the processor');
+  const p = await core.store().get(core.payId('nowpayments', over.data.ref), { type: 'json' });
+  assert.equal(p.senderEmail, 'busy.sender@test.dev');
+  assert.equal(p.email, 'r10@test.dev');
+
+  sent.length = 0;
+  const buy = () => call('../netlify/functions/checkout.mjs', { tier: 'week', email: 'many.invoices@test.dev', tos: true, provider: 'nowpayments' });
+  for (let i = 0; i < 30; i++) assert.equal((await buy()).status, 200);
+  const last = await buy();
+  assert.equal(last.status, 200, 'checkout is never refused on the address alone');
+  assert.equal(sent.at(-1).customer_email, undefined);
+  assert.equal(sent.at(-2).customer_email, 'many.invoices@test.dev');
+  assert.equal((await core.store().get(core.payId('nowpayments', last.data.ref), { type: 'json' })).email, 'many.invoices@test.dev');
 });
 
 /* ---------------- download ---------------- */

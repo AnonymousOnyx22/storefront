@@ -4,10 +4,9 @@
 // the processor is picked by env, not by code. wire any one of paypal,
 // payop (cards + local rails), nowpayments or cryptomus (crypto),
 // and checkout starts using it.
-import { createHash } from 'node:crypto';
 import {
   sellableTier, json, readBody, badJson, isEmail, normEmail, issueOrder,
-  sendKeyEmail, originOf, limited, putPending, rlHeaders, clientIp,
+  sendKeyEmail, originOf, limited, putPending, rlHeaders, clientIp, hashTag,
 } from '../lib/core.mjs';
 import { available, chooseProvider, methodList } from '../lib/payments.mjs';
 
@@ -20,14 +19,17 @@ export const demoAllowed = (env = process.env) =>
   env.SLATE_DEMO === '1' && (env.CONTEXT === 'dev' || env.CONTEXT === 'local');
 
 /* proof for a dispute that the buyer ticked the terms box: when, from what
-   browser, and a hash of the address (not the address itself). */
+   browser, and a keyed hash of the address (not the address itself). the
+   owner can hash a disputed ip with IP_HASH_SALT to compare. v2 is keyed;
+   v1 records were a plain sha256. */
 export function tosRecord(event, body) {
   if (body.tos !== true && body.tosAccepted !== true) return null;
   const h = event.headers || {};
   return {
     at: Date.now(),
     ua: String(h['user-agent'] || '').slice(0, 200),
-    ipHash: createHash('sha256').update(`slate-tos:${clientIp(event)}`).digest('hex').slice(0, 16),
+    ipHash: hashTag(`slate-tos:${clientIp(event)}`, 16),
+    ipHashV: 2,
   };
 }
 
@@ -64,19 +66,20 @@ const handle = async event => {
   const ip = clientIp(event);
   if (await limited(`checkout:ip:${ip}`, 20, 600_000)) return json(429, { error: 'rate_limited' }, rlHeaders(20, 0, 600));
   if (await limited(`checkout:${email}:${ip}`)) return json(429, { error: 'rate_limited' }, rlHeaders(12, 0, 60));
-  // every checkout makes an invoice that may mail the address: cap one
-  // address across all callers too, but loosely, so it cannot be used to
-  // lock a real buyer out for long.
-  if (await limited(`checkout:${email}`, 30, 600_000)) return json(429, { error: 'rate_limited' }, rlHeaders(30, 0, 600));
+  // every checkout makes an invoice that may mail the address. past this cap
+  // the invoice is still made, without the address, so strangers can neither
+  // flood the inbox through the processor nor lock the buyer out.
+  const mailBuyer = !(await limited(`checkout:${email}`, 30, 600_000));
 
   const provider = chooseProvider(body.provider);
+  if (body.provider && !provider) return json(409, { error: 'provider_unavailable' });
 
   if (provider) {
     try {
       const isCrypto = provider.id === 'nowpayments' || provider.id === 'cryptomus';
       const basePrice = tierDef.price;
       const price = isCrypto ? Math.round(basePrice * 0.95 * 100) / 100 : basePrice;
-      const session = await provider.create({ tier, email, origin: originOf(event), price });
+      const session = await provider.create({ tier, email: mailBuyer ? email : undefined, origin: originOf(event), price });
       const pending = { email, tier, price };
       if (discord) pending.discord = discord;
       if (isCrypto) pending.cryptoDiscount = true;
@@ -109,4 +112,4 @@ const handle = async event => {
 
 // v1 handler shim loses the blob context; serve() runs it as a v2 function.
 import { serve } from '../lib/core.mjs';
-export default serve(handle);
+export default serve(handle, { browser: true });

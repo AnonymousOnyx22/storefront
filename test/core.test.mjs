@@ -323,3 +323,99 @@ test('keysFor and renewal planning throw on a store error', async () => {
     await s.set(`keys:${email}`, list);
   }
 });
+
+test('rate counter names hold no ip, email or key', async () => {
+  const a = 'signin:a@b.co:203.0.113.9';
+  const b = 'activate:key:SLT-AAAA-BBBB-CCCC-DDDD';
+  for (let i = 0; i < 5; i++) { await core.limited(a, 5); await core.limited(b, 5); }
+  const { blobs } = await core.store().list({ prefix: 'rl:' });
+  const names = blobs.map(x => x.key);
+  assert.ok(names.length >= 2);
+  for (const n of names) {
+    assert.ok(!n.includes('203.0.113.9') && !n.includes('a@b.co') && !n.includes('SLT-'), n);
+    assert.match(n, /^rl:[a-z]+:[0-9a-f]{32}$/);
+  }
+  assert.ok(names.some(n => n.startsWith('rl:signin:')) && names.some(n => n.startsWith('rl:activate:')));
+  assert.equal(await core.overLimit(a, 5, 60_000), true, 'overLimit reads the same counter');
+  assert.equal(await core.overLimit('signin:other@b.co:203.0.113.9', 5, 60_000), false);
+});
+
+test('a stranger cannot use up a buyer\'s ticket quota', async () => {
+  const ticket = '../netlify/functions/ticket.mjs';
+  const body = { email: 'victim@test.dev', subject: 'help', body: 'please help me now' };
+  for (let i = 0; i < 5; i++) await call(ticket, body, { headers: { 'x-nf-client-connection-ip': '198.51.100.1' } });
+  const blocked = await call(ticket, body, { headers: { 'x-nf-client-connection-ip': '198.51.100.1' } });
+  assert.equal(blocked.status, 429, 'the caller who spent the quota is capped');
+  const owner = await call(ticket, body, { headers: { 'x-nf-client-connection-ip': '198.51.100.2' } });
+  assert.equal(owner.status, 200, 'another caller for the same address is not');
+});
+
+test('resend answers before it looks anything up, and never 429s on the address cap', async () => {
+  await core.issueKey('rs@test.dev', 'week', null);
+  process.env.RESEND_API_KEY = 'test-resend';
+  const real = globalThis.fetch;
+  let mails = 0;
+  globalThis.fetch = (url, opts = {}) => {
+    if (String(url).startsWith('https://api.resend.com')) { mails++; return Promise.resolve(new Response('{"id":"m"}', { status: 200 })); }
+    return real(url, opts);
+  };
+  try {
+    const handler = (await import('../netlify/functions/resend.mjs')).default;
+    const jobs = [];
+    const send = ip => handler(new Request('https://useslate.net/.netlify/functions/resend', {
+      method: 'POST', body: JSON.stringify({ email: 'rs@test.dev' }),
+      headers: { 'content-type': 'application/json', 'x-nf-client-connection-ip': ip },
+    }), { waitUntil: p => jobs.push(p) });
+    const res = await send('192.0.2.1');
+    assert.equal(res.status, 200);
+    assert.equal(mails, 0, 'nothing sent before the answer');
+    await Promise.all(jobs);
+    assert.equal(mails, 1);
+    for (let i = 2; i <= 7; i++) {
+      assert.equal((await send(`192.0.2.${i}`)).status, 200);
+      await Promise.all(jobs);
+    }
+    assert.equal(mails, 5, 'the address cap still holds the mail to five an hour');
+  } finally {
+    globalThis.fetch = real;
+    delete process.env.RESEND_API_KEY;
+  }
+});
+
+test('public posts need json and this site\'s origin', async () => {
+  process.env.SLATE_SITE_URL = 'https://useslate.net';
+  const ticket = '../netlify/functions/ticket.mjs';
+  const body = { email: 'csrf@test.dev', subject: 'help', body: 'please help me now' };
+  const tickets = async () => (await core.store().list({ prefix: 'ticket:' })).blobs.length;
+  try {
+    const before = await tickets();
+    const plain = await call(ticket, body, { headers: { 'content-type': 'text/plain', 'x-nf-client-connection-ip': '198.51.100.10' } });
+    assert.equal(plain.status, 415);
+    assert.equal(plain.data.error, 'json_required');
+    const foreign = await call(ticket, body, { headers: { origin: 'https://evil.example', 'x-nf-client-connection-ip': '198.51.100.11' } });
+    assert.equal(foreign.status, 403);
+    assert.equal(foreign.data.error, 'bad_origin');
+    assert.equal(await tickets(), before, 'nothing written');
+    const own = await call(ticket, body, { headers: { origin: 'https://useslate.net', 'x-nf-client-connection-ip': '198.51.100.12' } });
+    assert.equal(own.status, 200);
+    const none = await call(ticket, body, { headers: { 'x-nf-client-connection-ip': '198.51.100.13' } });
+    assert.equal(none.status, 200, 'no origin (curl, the apps) passes');
+    const app = await call('../netlify/functions/activate.mjs', { key: 'SLT-AAAA-AAAA-AAAA-AAAA', hwid: 'hwid-0009-aaaa' }, { headers: { 'content-type': 'text/plain' } });
+    assert.notEqual(app.status, 415, 'activate is not guarded');
+  } finally {
+    delete process.env.SLATE_SITE_URL;
+  }
+});
+
+test('verify takes the key in a POST body, and GET still answers', async () => {
+  const a = await core.issueKey('verify-post@test.dev', 'week', null);
+  const mod = '../netlify/functions/verify.mjs';
+  const post = await call(mod, { key: a.key });
+  assert.equal(post.status, 200);
+  assert.equal(post.data.valid, true);
+  const get = await call(mod, null, { method: 'GET', query: `?key=${a.key}` });
+  assert.equal(get.status, 200);
+  assert.deepEqual(get.data, post.data);
+  assert.equal((await call(mod, { key: a.key }, { method: 'PUT' })).status, 405);
+  assert.equal((await call(mod, { key: 'nope' })).status, 400);
+});

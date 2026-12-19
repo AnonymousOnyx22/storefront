@@ -20,7 +20,7 @@ The site for useslate.net: static HTML pages served by Netlify, with Netlify Fun
 - `DISCORD_WEBHOOK_ERRORS`: where outage and failure alerts go.
 - `LOG_MEMBERS` (status bot): member logging is on when `DISCORD_LOG_CHANNEL` is set. Turn on the Server Members intent for the bot, or set `LOG_MEMBERS=0`.
 - `DISCORD_WEBHOOK_SALES`: sale alerts. Sale and error alerts no longer fall back to the public `DISCORD_WEBHOOK_URL`, which is only for release notes.
-- `IP_HASH_SALT` (optional): random string used to hash IPs for rate limits. Falls back to `ADMIN_TOKEN`.
+- `IP_HASH_SALT`: random string used to hash IPs, emails and keys in rate-limit counters and terms records. Set it once and never change it. Without it the hashes use a public constant.
 - `BACKUP_S3_ENDPOINT`, `BACKUP_S3_BUCKET`, `BACKUP_S3_KEY_ID`, `BACKUP_S3_SECRET`, `BACKUP_S3_REGION` (optional): off-site copy of every backup to an S3-compatible bucket (`auto` region for Cloudflare R2). Leave unset to skip.
 - `BACKUP_KEEP` (default 30): in-store backups to keep.
 - `UPDATE_URL_HOSTS` (default `useslate.net`): hosts allowed in the auto-update manifest.
