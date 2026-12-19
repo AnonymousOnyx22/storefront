@@ -386,7 +386,7 @@ test('checkout records terms acceptance and the price on the pending order', asy
 test('upgrade takes toTier from the key page, binds the exact key, and refuses ended keys', async () => {
   for (const k of ['NOWPAYMENTS_API_KEY', 'PAYPAL_CLIENT_ID', 'CRYPTOMUS_KEY', 'PAYOP_SECRET']) delete process.env[k];
   const a = await core.issueKey('upg@test.dev', 'day', null);
-  const r = await call('../netlify/functions/upgrade.mjs', { email: a.email, key: a.key, toTier: 'week' });
+  const r = await call('../netlify/functions/upgrade.mjs', { email: a.email, key: a.key, toTier: 'week', tos: true });
   assert.equal(r.status, 200);
   assert.equal(r.data.target, 'week');
   assert.equal(r.data.diff, 8);
@@ -436,6 +436,39 @@ test('resend cannot flood one inbox from many addresses', async () => {
   let last;
   for (let i = 0; i < 7; i++) last = await call('../netlify/functions/resend.mjs', { email: 'flood@test.dev' });
   assert.equal(last.status, 429);
+});
+
+test('upgrade refuses a buyer who has not accepted the terms, and records it when they have', async () => {
+  const a = await core.issueKey('upg-tos@test.dev', 'day', null);
+  const no = await call('../netlify/functions/upgrade.mjs', { email: a.email, key: a.key, targetTier: 'week' });
+  assert.equal(no.status, 400);
+  assert.equal(no.data.error, 'tos_required');
+  process.env.NOWPAYMENTS_API_KEY = 'k';
+  process.env.NOWPAYMENTS_IPN_SECRET = 'ipn';
+  globalThis.fetch = () => jsonRes({ invoice_url: 'https://nowpayments.io/i' });
+  let yes;
+  try {
+    yes = await call('../netlify/functions/upgrade.mjs', { email: a.email, key: a.key, targetTier: 'week', tos: true, provider: 'nowpayments' }, { headers: { 'user-agent': 'test-ua' } });
+  } finally { delete process.env.NOWPAYMENTS_API_KEY; delete process.env.NOWPAYMENTS_IPN_SECRET; }
+  assert.equal(yes.status, 200);
+  const p = await core.store().get(core.payId('nowpayments', yes.data.ref), { type: 'json' });
+  assert.equal(p.upgrade, true);
+  assert.equal(p.key, a.key);
+  assert.equal(p.tos.ua, 'test-ua');
+});
+
+test('resend queues a key email that fails to send, and still gives the same answer', async () => {
+  const a = await core.issueKey('resend-fail@test.dev', 'week', null);
+  process.env.RESEND_API_KEY = 're_test';
+  globalThis.fetch = async (url, opts) => (String(url).startsWith('https://api.resend.com')
+    ? new Response('down', { status: 500 }) : realFetch(url, opts));
+  let r;
+  try { r = await call('../netlify/functions/resend.mjs', { email: a.email }); } finally { delete process.env.RESEND_API_KEY; }
+  assert.equal(r.status, 200);
+  assert.equal(r.data.ok, true);
+  const q = await core.store().get(`mailq:${a.key}`, { type: 'json' });
+  assert.ok(q, 'the failed send is on the retry queue');
+  assert.equal(q.kind, 'key');
 });
 
 /* ---------------- download ---------------- */

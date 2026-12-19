@@ -548,8 +548,9 @@ function say(box, html) { box.insertAdjacentHTML('beforeend', `<div>${html}</div
         const pick = prompt('upgrade to which tier? type the number:\n' + opts.map((o, i) => `${i + 1}. ${o.label} (+$${o.diff})`).join('\n'));
         const idx = parseInt(pick, 10) - 1;
         if (isNaN(idx) || !opts[idx]) break;
+        if (!confirm(`pay $${opts[idx].diff} to move this key to ${opts[idx].label}? by continuing you agree to the terms (useslate.net/terms) and the refund policy (useslate.net/refund).`)) break;
         b.disabled = true; out.textContent = '';
-        const r = await post('upgrade', { email: a.email, key: a.key, targetTier: opts[idx].tier });
+        const r = await post('upgrade', { email: a.email, key: a.key, targetTier: opts[idx].tier, tos: true });
         b.disabled = false;
         if (r.offline) { say(out, 'upgrade not available offline.'); break; }
         if (!r.ok) { say(out, humanError(r.error)); break; }
@@ -579,7 +580,7 @@ function say(box, html) { box.insertAdjacentHTML('beforeend', `<div>${html}</div
         const r = await post('resend', { email: a.email });
         if (r.offline) await steps(out, ['queueing email']);
         else if (!r.ok) { say(out, humanError(r.error)); b.disabled = false; break; }
-        say(out, `key sent to ${esc(a.email)}. check spam too.`); b.disabled = false; break;
+        say(out, `the key is on its way to ${esc(a.email)}. check spam too. nothing after 30 minutes? <a href="/help.html#contact">open a ticket</a>.`); b.disabled = false; break;
       }
       case 'out': signOut(); break;
     }
