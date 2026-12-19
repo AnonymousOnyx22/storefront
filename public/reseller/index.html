@@ -100,10 +100,6 @@
             <option value="week">onyx 7 days - $14.99</option>
             <option value="month">onyx 30 days - $29.99</option>
             <option value="life">onyx permanent - $69.99</option>
-            <option value="flint-day">flint 1 day - $6.99</option>
-            <option value="flint-week">flint 7 days - $14.99</option>
-            <option value="flint-month">flint 30 days - $29.99</option>
-            <option value="flint-life">flint permanent - $69.99</option>
           </select>
         </div>
         <div>
@@ -112,6 +108,12 @@
         </div>
         <div></div>
         <button id="preview-btn">preview</button>
+      </div>
+      <div class="r-buy" style="grid-template-columns:1fr;margin-top:8px">
+        <div>
+          <label>buyer emails, one per line, in key order (optional: each buyer gets their key by email and can use the my-key page)</label>
+          <textarea id="buy-emails" rows="3" style="background:#111;border:1px solid #333;color:#fff;font:13px/1.5 'IBM Plex Mono',monospace;padding:8px 10px;width:100%"></textarea>
+        </div>
       </div>
       <div id="buy-preview"></div>
       <div id="buy-error" class="r-error"></div>
@@ -133,6 +135,6 @@
   </div>
 </div>
 
-<script src="/reseller/reseller.js?v=20261219c"></script>
+<script src="/reseller/reseller.js?v=20261220"></script>
 </body>
 </html>
