@@ -1,9 +1,10 @@
 // POST /resend { email }
-// always the same answer, so the endpoint cannot be used to probe for orders.
+// always the same answer, at the same speed, so the endpoint cannot be used
+// to probe for orders: the lookup and the mail run after the reply.
 // every unrevoked key the address holds is sent (onyx and flint each have one).
 import { json, readBody, badJson, isEmail, normEmail, keysFor, sendKeyEmail, limited, clientIp } from '../lib/core.mjs';
 
-const handle = async event => {
+const handle = async (event, context) => {
   if (event.httpMethod !== 'POST') return json(405, { error: 'method_not_allowed' });
   if (badJson(event)) return json(400, { error: 'bad_json' });
 
@@ -13,12 +14,21 @@ const handle = async event => {
   const email = normEmail(readBody(event).email);
   if (!isEmail(email)) return json(400, { error: 'invalid_email' });
   if (await limited(`resend:${email}:${ip}`, 3, 600_000)) return json(429, { error: 'rate_limited' });
-  // the per-address cap counts every caller, so spreading requests over
-  // many addresses cannot flood one inbox.
-  if (await limited(`resend:${email}`, 5, 3_600_000)) return json(429, { error: 'rate_limited' });
 
-  const accts = (await keysFor(email)).filter(a => !a.revoked).slice(-5);
-  for (const acct of accts) await sendKeyEmail(acct);
+  const work = async () => {
+    // the per-address cap counts every caller, so many ips cannot flood one
+    // inbox. it only skips the send: a 429 would let a stranger lock a buyer
+    // out of resend.
+    if (await limited(`resend:${email}`, 5, 3_600_000)) return;
+    const accts = (await keysFor(email)).filter(a => !a.revoked).slice(-5);
+    for (const acct of accts) {
+      const sent = await sendKeyEmail(acct);
+      if (!sent.emailed) console.error('slate resend: key email failed', String(sent.reason || '').slice(0, 120));
+    }
+  };
+  const run = () => work().catch(e => console.error('slate resend:', e && e.message));
+  if (context && typeof context.waitUntil === 'function') context.waitUntil(run());
+  else await run();
 
   return json(200, { ok: true, message: 'if an order exists for that address, the key is on its way.' });
 };

@@ -541,11 +541,56 @@ test('hammering sign-in for an email does not lock the owner out from their own 
   assert.equal(owner.status, 200);
 });
 
-test('resend cannot flood one inbox from many addresses', async () => {
+test('resend cannot flood one inbox from many addresses, and never locks the owner out', async () => {
   await core.issueKey('flood@test.dev', 'week', null);
-  let last;
-  for (let i = 0; i < 7; i++) last = await call('../netlify/functions/resend.mjs', { email: 'flood@test.dev' });
-  assert.equal(last.status, 429);
+  process.env.RESEND_API_KEY = 'test-resend';
+  let mails = 0;
+  globalThis.fetch = (url, opts = {}) => {
+    if (String(url).startsWith('https://api.resend.com')) { mails++; return jsonRes({ id: 'm' }); }
+    return realFetch(url, opts);
+  };
+  try {
+    for (let i = 0; i < 7; i++) assert.equal((await call('../netlify/functions/resend.mjs', { email: 'flood@test.dev' })).status, 200);
+    assert.equal(mails, 5);
+  } finally {
+    delete process.env.RESEND_API_KEY;
+  }
+});
+
+test('gift caps are per caller, and the sender cap only drops the address', async () => {
+  process.env.NOWPAYMENTS_API_KEY = 'k';
+  process.env.NOWPAYMENTS_IPN_SECRET = 'ipn';
+  const sent = [];
+  globalThis.fetch = (url, opts = {}) => {
+    if (String(url).includes('nowpayments.io')) { sent.push(JSON.parse(opts.body)); return jsonRes({ invoice_url: 'https://nowpayments.io/i' }); }
+    return realFetch(url, opts);
+  };
+  const gift = (sender, recipient, ip) => call('../netlify/functions/gift.mjs',
+    { tier: 'week', senderEmail: sender, recipientEmail: recipient, tos: true, provider: 'nowpayments' },
+    { headers: { 'x-nf-client-connection-ip': ip || freshIp() } });
+  const ipA = freshIp();
+  for (let i = 0; i < 5; i++) assert.equal((await gift(`g${i}@test.dev`, 'giftee@test.dev', ipA)).status, 200);
+  assert.equal((await gift('g5@test.dev', 'giftee@test.dev', ipA)).status, 429, 'one caller is capped');
+  assert.equal((await gift('g6@test.dev', 'giftee@test.dev')).status, 200, 'another caller is not');
+
+  sent.length = 0;
+  for (let i = 0; i < 10; i++) assert.equal((await gift('busy.sender@test.dev', `r${i}@test.dev`)).status, 200);
+  assert.ok(sent.every(b => b.customer_email === 'busy.sender@test.dev'));
+  const over = await gift('busy.sender@test.dev', 'r10@test.dev');
+  assert.equal(over.status, 200, 'past the sender cap the gift still goes through');
+  assert.equal(sent.at(-1).customer_email, undefined, 'without the address at the processor');
+  const p = await core.store().get(core.payId('nowpayments', over.data.ref), { type: 'json' });
+  assert.equal(p.senderEmail, 'busy.sender@test.dev');
+  assert.equal(p.email, 'r10@test.dev');
+
+  sent.length = 0;
+  const buy = () => call('../netlify/functions/checkout.mjs', { tier: 'week', email: 'many.invoices@test.dev', tos: true, provider: 'nowpayments' });
+  for (let i = 0; i < 30; i++) assert.equal((await buy()).status, 200);
+  const last = await buy();
+  assert.equal(last.status, 200, 'checkout is never refused on the address alone');
+  assert.equal(sent.at(-1).customer_email, undefined);
+  assert.equal(sent.at(-2).customer_email, 'many.invoices@test.dev');
+  assert.equal((await core.store().get(core.payId('nowpayments', last.data.ref), { type: 'json' })).email, 'many.invoices@test.dev');
 });
 
 /* ---------------- download ---------------- */

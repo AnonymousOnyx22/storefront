@@ -33,7 +33,9 @@ const handle = async event => {
 
   if (!isEmail(email)) return json(400, { error: 'invalid_email' });
   if (!isKey(key)) return json(400, { error: 'invalid_key' });
-  if (await limited(`ref:${email}`, 20)) return json(429, { error: 'rate_limited' });
+  // checked before the key is, so per address and caller: a stranger cannot
+  // spend the owner's quota.
+  if (await limited(`ref:${email}:${clientIp(event)}`, 20)) return json(429, { error: 'rate_limited' });
 
   let acct = await getOrder(email);
   if (!acct || !safeEq(acct.key, key)) {

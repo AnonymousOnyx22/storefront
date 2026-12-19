@@ -23,7 +23,10 @@ const handle = async event => {
   if (subject.length < 3) return json(400, { error: 'subject_too_short' });
   if (text.length < 10) return json(400, { error: 'body_too_short' });
   if (key && !isKey(key)) return json(400, { error: 'invalid_key' });
-  if (await limited(`ticket:${email}`, 4, 600_000)) return json(429, { error: 'rate_limited' });
+  // per address and caller: a ticket mails no one, so a cap on the address
+  // alone would only let anyone keep a buyer from opening tickets. the
+  // per-ip cap above stops floods.
+  if (await limited(`ticket:${canonEmail(email)}:${ipTag(event)}`, 4, 600_000)) return json(429, { error: 'rate_limited' });
 
   /* anyone can type any key, so staff see whether it belongs to this email
      before trusting a claim about it. */

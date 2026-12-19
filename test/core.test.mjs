@@ -315,3 +315,45 @@ test('rate counter names hold no ip, email or key', async () => {
   assert.equal(await core.overLimit(a, 5, 60_000), true, 'overLimit reads the same counter');
   assert.equal(await core.overLimit('signin:other@b.co:203.0.113.9', 5, 60_000), false);
 });
+
+test('a stranger cannot use up a buyer\'s ticket quota', async () => {
+  const ticket = '../netlify/functions/ticket.mjs';
+  const body = { email: 'victim@test.dev', subject: 'help', body: 'please help me now' };
+  for (let i = 0; i < 5; i++) await call(ticket, body, { headers: { 'x-nf-client-connection-ip': '198.51.100.1' } });
+  const blocked = await call(ticket, body, { headers: { 'x-nf-client-connection-ip': '198.51.100.1' } });
+  assert.equal(blocked.status, 429, 'the caller who spent the quota is capped');
+  const owner = await call(ticket, body, { headers: { 'x-nf-client-connection-ip': '198.51.100.2' } });
+  assert.equal(owner.status, 200, 'another caller for the same address is not');
+});
+
+test('resend answers before it looks anything up, and never 429s on the address cap', async () => {
+  await core.issueKey('rs@test.dev', 'week', null);
+  process.env.RESEND_API_KEY = 'test-resend';
+  const real = globalThis.fetch;
+  let mails = 0;
+  globalThis.fetch = (url, opts = {}) => {
+    if (String(url).startsWith('https://api.resend.com')) { mails++; return Promise.resolve(new Response('{"id":"m"}', { status: 200 })); }
+    return real(url, opts);
+  };
+  try {
+    const handler = (await import('../netlify/functions/resend.mjs')).default;
+    const jobs = [];
+    const send = ip => handler(new Request('https://useslate.net/.netlify/functions/resend', {
+      method: 'POST', body: JSON.stringify({ email: 'rs@test.dev' }),
+      headers: { 'content-type': 'application/json', 'x-nf-client-connection-ip': ip },
+    }), { waitUntil: p => jobs.push(p) });
+    const res = await send('192.0.2.1');
+    assert.equal(res.status, 200);
+    assert.equal(mails, 0, 'nothing sent before the answer');
+    await Promise.all(jobs);
+    assert.equal(mails, 1);
+    for (let i = 2; i <= 7; i++) {
+      assert.equal((await send(`192.0.2.${i}`)).status, 200);
+      await Promise.all(jobs);
+    }
+    assert.equal(mails, 5, 'the address cap still holds the mail to five an hour');
+  } finally {
+    globalThis.fetch = real;
+    delete process.env.RESEND_API_KEY;
+  }
+});

@@ -66,10 +66,10 @@ const handle = async event => {
   const ip = clientIp(event);
   if (await limited(`checkout:ip:${ip}`, 20, 600_000)) return json(429, { error: 'rate_limited' }, rlHeaders(20, 0, 600));
   if (await limited(`checkout:${email}:${ip}`)) return json(429, { error: 'rate_limited' }, rlHeaders(12, 0, 60));
-  // every checkout makes an invoice that may mail the address: cap one
-  // address across all callers too, but loosely, so it cannot be used to
-  // lock a real buyer out for long.
-  if (await limited(`checkout:${email}`, 30, 600_000)) return json(429, { error: 'rate_limited' }, rlHeaders(30, 0, 600));
+  // every checkout makes an invoice that may mail the address. past this cap
+  // the invoice is still made, without the address, so strangers can neither
+  // flood the inbox through the processor nor lock the buyer out.
+  const mailBuyer = !(await limited(`checkout:${email}`, 30, 600_000));
 
   const provider = chooseProvider(body.provider);
   if (body.provider && !provider) return json(409, { error: 'provider_unavailable' });
@@ -79,7 +79,7 @@ const handle = async event => {
       const isCrypto = provider.id === 'nowpayments' || provider.id === 'cryptomus';
       const basePrice = tierDef.price;
       const price = isCrypto ? Math.round(basePrice * 0.95 * 100) / 100 : basePrice;
-      const session = await provider.create({ tier, email, origin: originOf(event), price });
+      const session = await provider.create({ tier, email: mailBuyer ? email : undefined, origin: originOf(event), price });
       const pending = { email, tier, price };
       if (discord) pending.discord = discord;
       if (isCrypto) pending.cryptoDiscount = true;
